@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { toast } from "react-toastify";
 import LoadingSpinner from "../components/LoadingSpinner";
@@ -48,6 +49,7 @@ const ArrowLeft = () => (
 );
 
 export default function OptionalGroups() {
+  const navigate = useNavigate();
   const [classes, setClasses] = useState([]);
   const [sections, setSections] = useState([]);
   const [subjects, setSubjects] = useState([]);
@@ -163,11 +165,14 @@ export default function OptionalGroups() {
   };
 
   const go = (key) => {
-    if (key === "subjects") window.location.href = `${import.meta.env.BASE_URL}school/subjects-master`;
-    else if (key === "classes") window.location.href = `${import.meta.env.BASE_URL}school/classes-subjects`;
-    else if (key === "compulsory") window.location.href = `${import.meta.env.BASE_URL}school/compulsory-subjects`;
-    else if (key === "teachers") window.location.href = `${import.meta.env.BASE_URL}school/teachers-assignment`;
-    else if (key === "flow") window.location.href = `${import.meta.env.BASE_URL}school/flow-simulator`;
+    const routes = {
+      subjects: "/school/subjects-master",
+      classes: "/school/classes-subjects",
+      compulsory: "/school/compulsory-subjects",
+      teachers: "/school/teachers-assignment",
+      flow: "/school/flow-simulator",
+    };
+    if (routes[key]) navigate(routes[key]);
   };
 
   if (loading) return <LoadingSpinner />;

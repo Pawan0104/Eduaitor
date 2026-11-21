@@ -23,7 +23,6 @@ export default function StreamManagement() {
     user?.role === "school_admin" || user?.role === "super_admin";
 
   const [streams, setStreams] = useState([]);
-  const [subjects, setSubjects] = useState([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showModal, setShowModal] = useState(false);
@@ -44,20 +43,8 @@ export default function StreamManagement() {
     }
   };
 
-  const fetchSubjects = async () => {
-    try {
-      const { data } = await axios.get(`${API}/subjects/all`, {
-        withCredentials: true,
-      });
-      setSubjects(data?.subjects || data?.data || []);
-    } catch {
-      setSubjects([]);
-    }
-  };
-
   useEffect(() => {
     fetchStreams();
-    fetchSubjects();
   }, []);
 
   const openCreate = () => {
@@ -84,26 +71,9 @@ export default function StreamManagement() {
     setForm(emptyForm());
   };
 
-  const toggleSubject = (subjectId) => {
-    const id = String(subjectId);
-    setForm((prev) => {
-      const has = prev.compulsorySubjectIds.includes(id);
-      return {
-        ...prev,
-        compulsorySubjectIds: has
-          ? prev.compulsorySubjectIds.filter((item) => item !== id)
-          : [...prev.compulsorySubjectIds, id],
-      };
-    });
-  };
-
   const saveStream = async () => {
     if (!form.name.trim()) {
       toast.error("Stream name is required");
-      return;
-    }
-    if (!form.compulsorySubjectIds.length) {
-      toast.error("Select at least one compulsory subject");
       return;
     }
     try {
@@ -113,8 +83,12 @@ export default function StreamManagement() {
         code: form.code.trim(),
         description: form.description.trim(),
         status: form.status,
-        compulsorySubjectIds: form.compulsorySubjectIds,
       };
+      if (!editing?._id) {
+        // Streams are created with a name only; subjects can be assigned later.
+        payload.compulsorySubjectIds = [];
+        payload.allowEmptyCompulsorySubjects = true;
+      }
       if (editing?._id) {
         await axios.put(`${API}/streams/update/${editing._id}`, payload, {
           withCredentials: true,
@@ -185,8 +159,7 @@ export default function StreamManagement() {
             Streams
           </h1>
           <p className="mt-0.5 text-sm text-[rgb(var(--text-muted))]">
-            Set compulsory subjects for each stream. Assign streams from Add
-            Class.
+            Manage school streams. Assign streams to classes from Subject Master.
           </p>
         </div>
         {canManage && (
@@ -207,8 +180,7 @@ export default function StreamManagement() {
           </p>
         ) : streams.length === 0 ? (
           <p className="px-5 py-10 text-center text-[rgb(var(--text-muted))]">
-            No streams yet. Add Science, Commerce or Arts and pick compulsory
-            subjects.
+            No streams yet. Add streams here or from Subject Master.
           </p>
         ) : (
           <div className="divide-y divide-[rgb(var(--border))]">
@@ -312,87 +284,6 @@ export default function StreamManagement() {
                   <option value="Inactive">Inactive</option>
                 </select>
               </label>
-
-              <div className="sm:col-span-2">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <p className="text-sm font-medium">Compulsory Subjects *</p>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setForm((prev) => ({
-                          ...prev,
-                          compulsorySubjectIds: subjects
-                            .filter(
-                              (sub) => (sub.status || "Active") === "Active",
-                            )
-                            .map((sub) => String(sub._id)),
-                        }))
-                      }
-                      className="text-[11px] font-semibold text-[rgb(var(--primary))]"
-                    >
-                      Select all
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setForm((prev) => ({
-                          ...prev,
-                          compulsorySubjectIds: [],
-                        }))
-                      }
-                      className="text-[11px] font-semibold text-[rgb(var(--text-muted))]"
-                    >
-                      Clear
-                    </button>
-                  </div>
-                </div>
-                <p className="mb-2 text-xs text-[rgb(var(--text-muted))]">
-                  Choose from subjects already added for this school.
-                </p>
-                {subjects.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-[rgb(var(--border))] px-3 py-4 text-sm text-[rgb(var(--text-muted))]">
-                    No subjects found. Add subjects first, then create the
-                    stream.
-                  </p>
-                ) : (
-                  <div className="max-h-48 space-y-2 overflow-y-auto rounded-xl border border-[rgb(var(--border))] p-3">
-                    {subjects
-                      .filter(
-                        (sub) =>
-                          (sub.status || "Active") === "Active" ||
-                          form.compulsorySubjectIds.includes(String(sub._id)),
-                      )
-                      .map((sub) => {
-                        const id = String(sub._id);
-                        const checked = form.compulsorySubjectIds.includes(id);
-                        return (
-                          <label
-                            key={id}
-                            className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm ${
-                              checked
-                                ? "border-[rgb(var(--primary))] bg-[rgba(var(--primary),0.06)]"
-                                : "border-[rgb(var(--border))]"
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleSubject(id)}
-                              className="h-4 w-4 accent-[rgb(var(--primary))]"
-                            />
-                            <span className="font-medium">{sub.name}</span>
-                            {sub.status === "Inactive" ? (
-                              <span className="text-[10px] text-[rgb(var(--text-muted))]">
-                                Inactive
-                              </span>
-                            ) : null}
-                          </label>
-                        );
-                      })}
-                  </div>
-                )}
-              </div>
 
               <label className="flex flex-col gap-2 text-sm font-medium sm:col-span-2">
                 Description

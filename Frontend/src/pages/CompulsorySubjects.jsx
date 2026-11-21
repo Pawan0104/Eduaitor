@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { toast } from "react-toastify";
 import LoadingSpinner from "../components/LoadingSpinner";
 import AcademicHeaderActions from "../components/AcademicHeaderActions";
 import EditClassModal from "../components/EditClassModal";
-import QuickAddStreams from "../components/QuickAddStreams";
 import { sortClassesByName } from "../utils/sortClasses";
 import { getSchoolStreamNames, resolveClassStreams } from "../utils/streamNames";
 
 const API = import.meta.env.VITE_API_URL;
 
 export default function CompulsorySubjects() {
+  const navigate = useNavigate();
   const [classes, setClasses] = useState([]);
   const [sections, setSections] = useState([]);
   const [subjects, setSubjects] = useState([]);
@@ -28,7 +29,6 @@ export default function CompulsorySubjects() {
   const [streamMode, setStreamMode] = useState("direct");
   const [availableClassStreams, setAvailableClassStreams] = useState([]);
   const [selectedStreams, setSelectedStreams] = useState([]);
-  const [customClassStreamName, setCustomClassStreamName] = useState("");
   const [streams, setStreams] = useState([]);
   const [creatingClass, setCreatingClass] = useState(false);
   // Rename modal state
@@ -134,101 +134,6 @@ export default function CompulsorySubjects() {
       (s) => String(s).toLowerCase() === String(name).trim().toLowerCase(),
     );
 
-  const findSchoolStream = (name) =>
-    streams.find(
-      (s) =>
-        String(s.name || "").trim().toLowerCase() ===
-        String(name || "").trim().toLowerCase(),
-    );
-
-  const addNewClassStreamToList = async (value) => {
-    const trimmed = String(value || "").trim();
-    if (!trimmed) return;
-    const key = trimmed.toLowerCase();
-
-    let saved = findSchoolStream(trimmed);
-
-    if (!saved) {
-      try {
-        const response = await axios.post(
-          `${API}/streams/create`,
-          {
-            name: trimmed,
-            status: "Active",
-            compulsorySubjectIds: [],
-            allowEmptyCompulsorySubjects: true,
-          },
-          { withCredentials: true },
-        );
-        const created = response.data?.data || response.data?.stream;
-        if (!created?._id) throw new Error("Stream was not saved");
-        saved = created;
-        setStreams((prev) => [...prev, created]);
-      } catch (err) {
-        const message = String(err?.response?.data?.message || "");
-        if (/already exists/i.test(message)) {
-          const refreshed = await axios
-            .get(`${API}/streams/all`, {
-              params: { status: "Active" },
-              withCredentials: true,
-            })
-            .catch(() => ({ data: {} }));
-          const list = refreshed.data?.streams || refreshed.data?.data || [];
-          saved = list.find(
-            (s) => String(s.name || "").trim().toLowerCase() === key,
-          );
-          if (saved) setStreams(list);
-        } else {
-          toast.error(message || "Could not save stream to the school.");
-          return;
-        }
-      }
-    }
-
-    if (!saved) {
-      toast.error("Could not save stream to the school.");
-      return;
-    }
-
-    const canonical = String(saved.name || trimmed).trim();
-    setAvailableClassStreams((prev) =>
-      getSchoolStreamNames([...prev.map((name) => ({ name })), saved]),
-    );
-    setSelectedStreams((prev) =>
-      prev.some((s) => String(s).toLowerCase() === key)
-        ? prev
-        : [...prev, canonical],
-    );
-    setCustomClassStreamName("");
-  };
-
-  const removeClassStreamFromList = async (name) => {
-    const key = String(name || "").trim().toLowerCase();
-    const saved = findSchoolStream(name);
-    if (saved?._id) {
-      try {
-        await axios.delete(`${API}/streams/delete/${saved._id}`, {
-          withCredentials: true,
-        });
-        setStreams((prev) => prev.filter((s) => s._id !== saved._id));
-        toast.success(`${name} deleted from school streams.`);
-      } catch (err) {
-        toast.error(
-          err?.response?.data?.message || `Could not delete ${name} from the school.`,
-        );
-        return;
-      }
-    } else {
-      toast.info(`${name} removed from this class only; no saved school stream found.`);
-    }
-    setAvailableClassStreams((prev) =>
-      prev.filter((s) => String(s).toLowerCase() !== key),
-    );
-    setSelectedStreams((prev) =>
-      prev.filter((s) => String(s).toLowerCase() !== key),
-    );
-  };
-
   const toggleClassStreamSelection = (name) => {
     const key = String(name).toLowerCase();
     setSelectedStreams((prev) => {
@@ -285,7 +190,6 @@ export default function CompulsorySubjects() {
     setStreamMode("direct");
     setAvailableClassStreams(getSchoolStreamNames(streams));
     setSelectedStreams([]);
-    setCustomClassStreamName("");
   };
 
   const createClassFromModal = async (assignSubjects = false) => {
@@ -349,15 +253,32 @@ export default function CompulsorySubjects() {
   if (loading) return <LoadingSpinner />;
 
   const toggleCommon = (id) => {
+    const key = String(id);
     const next = new Set(commonSelected);
-    if (next.has(id)) next.delete(id); else next.add(id);
+    if (next.has(key)) {
+      next.delete(key);
+    } else {
+      next.add(key);
+      // A subject chosen for the entire class cannot stay stream-specific.
+      setStreamSelected((prev) => {
+        const cleaned = {};
+        Object.entries(prev).forEach(([streamId, selected]) => {
+          const updated = new Set(selected);
+          updated.delete(key);
+          cleaned[streamId] = updated;
+        });
+        return cleaned;
+      });
+    }
     setCommonSelected(next);
   };
 
   const toggleStream = (streamId, subjId) => {
+    const key = String(subjId);
+    if (commonSelected.has(key)) return;
     const next = { ...streamSelected };
     const set = new Set(next[streamId] || []);
-    if (set.has(subjId)) set.delete(subjId); else set.add(subjId);
+    if (set.has(key)) set.delete(key); else set.add(key);
     next[streamId] = set;
     setStreamSelected(next);
   };
@@ -394,7 +315,17 @@ export default function CompulsorySubjects() {
           const activeCls = isActive ? "bg-[#4834b8] border-[#4834b8] text-white" : "bg-slate-50/70 border-slate-200 text-slate-700 hover:bg-slate-100";
           const badgeCls = isActive ? "bg-white text-[#4834b8]" : (["2","3","4"].includes(tab.badge) ? "bg-emerald-600 text-white" : (tab.badge === "check" ? "bg-emerald-600 text-white" : "bg-white border border-slate-300 text-slate-600"));
           return (
-            <button key={tab.key} type="button" onClick={() => { if (tab.key === "optional") { window.location.href = `${import.meta.env.BASE_URL}school/optional-groups`; return; } if (tab.key === "subjects") { window.location.href = `${import.meta.env.BASE_URL}school/subjects-master`; return; } if (tab.key === "classes") { window.location.href = `${import.meta.env.BASE_URL}school/classes-subjects`; return; } if (tab.key === "teachers") { window.location.href = `${import.meta.env.BASE_URL}school/teachers-assignment`; return; } if (tab.key === "flow") { window.location.href = `${import.meta.env.BASE_URL}school/flow-simulator`; return; } }} className={`px-3 py-2.5 rounded-lg border text-left transition flex items-start gap-2.5 cursor-pointer ${activeCls}`}>
+            <button key={tab.key} type="button" onClick={() => {
+              const stepRoutes = {
+                subjects: "/school/subjects-master",
+                classes: "/school/classes-subjects",
+                compulsory: "/school/compulsory-subjects",
+                optional: "/school/optional-groups",
+                teachers: "/school/teachers-assignment",
+                flow: "/school/flow-simulator",
+              };
+              if (tab.key !== "compulsory") navigate(stepRoutes[tab.key]);
+            }} className={`px-3 py-2.5 rounded-lg border text-left transition flex items-start gap-2.5 cursor-pointer ${activeCls}`}>
               <span className={`w-6 h-6 rounded-md text-xs font-mono font-bold flex items-center justify-center shrink-0 mt-0.5 ${badgeCls}`}>
                 {tab.badge === "book" && (<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg>)}
                 {["1","2","3","4"].includes(tab.badge) && tab.badge}
@@ -493,7 +424,7 @@ export default function CompulsorySubjects() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <input placeholder="Filter subjects..." className="pl-3 pr-3 py-1.5 border border-slate-300 rounded-lg w-44 focus:outline-none focus:border-[#4834b8] text-sm" type="text" />
-                <button type="button" onClick={() => (window.location.href = `${import.meta.env.BASE_URL}school/subjects-master`)} className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-[#4834b8] font-semibold inline-flex items-center gap-1.5 cursor-pointer text-xs">
+                <button type="button" onClick={() => (navigate("/school/subjects-master"))} className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-[#4834b8] font-semibold inline-flex items-center gap-1.5 cursor-pointer text-xs">
                   Open Subjects Master
                 </button>
               </div>
@@ -512,7 +443,7 @@ export default function CompulsorySubjects() {
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
                 {subjects.map((sub) => {
-                  const checked = commonSelected.has(sub._id);
+                  const checked = commonSelected.has(String(sub._id));
                   return (
                     <label key={sub._id} className={`p-2.5 rounded-lg border flex items-center gap-2.5 cursor-pointer transition ${checked ? "bg-indigo-50 border-[#4834b8] text-[#4834b8] font-semibold" : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
                       <input type="checkbox" checked={checked} onChange={() => toggleCommon(sub._id)} className="accent-[#4834b8] w-4 h-4" />
@@ -532,7 +463,7 @@ export default function CompulsorySubjects() {
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
                 <div>
                   <h4 className="text-sm font-bold text-slate-900">B. Stream Compulsory Subjects</h4>
-                  <p className="text-[11px] text-slate-500 mt-0.5">Mandatory for students in the selected Stream.</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">Mandatory for students in the selected Stream. Subjects selected in Common are disabled here.</p>
                 </div>
               </div>
               {streamList.length > 0 ? (
@@ -551,13 +482,31 @@ export default function CompulsorySubjects() {
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
                       {subjects.map((sub) => {
                         const set = streamSelected[selectedStream] || new Set();
-                        const checked = set.has(sub._id);
+                        const isCommon = commonSelected.has(String(sub._id));
+                        const checked = !isCommon && set.has(String(sub._id));
                         return (
-                          <label key={sub._id} className={`p-2.5 rounded-lg border flex items-center gap-2.5 cursor-pointer transition ${checked ? "bg-indigo-50 border-[#4834b8] text-[#4834b8] font-semibold" : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
-                            <input type="checkbox" checked={checked} onChange={() => toggleStream(selectedStream, sub._id)} className="accent-[#4834b8] w-4 h-4" />
+                          <label
+                            key={sub._id}
+                            title={isCommon ? "Already selected in Common Compulsory Subjects" : undefined}
+                            className={`p-2.5 rounded-lg border flex items-center gap-2.5 transition ${
+                              isCommon
+                                ? "bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-60"
+                                : checked
+                                  ? "bg-indigo-50 border-[#4834b8] text-[#4834b8] font-semibold cursor-pointer"
+                                  : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={isCommon}
+                              onChange={() => toggleStream(selectedStream, sub._id)}
+                              className="accent-[#4834b8] w-4 h-4"
+                            />
                             <div className="min-w-0">
                               <div className="truncate text-sm">{sub.name}</div>
                               <div className="text-[10px] font-mono text-slate-400">{sub.code || sub._id?.slice(-6)}</div>
+                              {isCommon && <div className="text-[10px] text-slate-400">In Common</div>}
                             </div>
                           </label>
                         );
@@ -570,7 +519,7 @@ export default function CompulsorySubjects() {
                   <p className="text-xs text-slate-400">No streams assigned to this class.</p>
                   <button
                     type="button"
-                    onClick={() => (window.location.href = `${import.meta.env.BASE_URL}school/classes-subjects`)}
+                    onClick={() => (navigate("/school/classes-subjects"))}
                     className="px-4 py-2 rounded-lg border border-[#4834b8] bg-white text-[#4834b8] text-xs font-bold hover:bg-indigo-50 cursor-pointer"
                   >
                     Configure Stream in Step 1
@@ -585,7 +534,7 @@ export default function CompulsorySubjects() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => (window.location.href = `${import.meta.env.BASE_URL}school/classes-subjects`)}
+                onClick={() => (navigate("/school/classes-subjects"))}
                 className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-arrow-left w-3.5 h-3.5" aria-hidden="true"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></svg>
@@ -595,7 +544,7 @@ export default function CompulsorySubjects() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => (window.location.href = `${import.meta.env.BASE_URL}school/optional-groups`)}
+                onClick={() => (navigate("/school/optional-groups"))}
                 className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <span>Next: Step 3 · Optional Groups</span>
@@ -753,80 +702,37 @@ export default function CompulsorySubjects() {
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">4. Does this Class have Academic Streams? (Optional)</label>
               <div className="flex gap-2">
-                <button type="button" onClick={() => { setStreamMode("direct"); setSelectedStreams([]); setCustomClassStreamName(""); }} className={`px-3 py-2 rounded-lg text-xs font-semibold border ${streamMode === "direct" ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-700 border-slate-300"}`}>No Streams (Direct Class)</button>
+                <button type="button" onClick={() => { setStreamMode("direct"); setSelectedStreams([]); }} className={`px-3 py-2 rounded-lg text-xs font-semibold border ${streamMode === "direct" ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-700 border-slate-300"}`}>No Streams (Direct Class)</button>
                 <button type="button" onClick={() => {
                   setStreamMode("streams");
                   setSelectedStreams((prev) => prev.length > 0 ? prev : [...availableClassStreams]);
                 }} className={`px-3 py-2 rounded-lg text-xs font-semibold border ${streamMode === "streams" ? "bg-[#4834b8] text-white border-[#4834b8]" : "bg-white text-slate-700 border-slate-300"}`}>Has Streams</button>
               </div>
               {streamMode === "streams" && (
-                <div className="mt-3 space-y-3">
+                <div className="mt-3">
                   <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                    <div className="flex items-center justify-between mb-2">
-                      <p className="text-[11px] font-semibold text-slate-600">
-                        Available streams for this class (live): {availableClassStreams.length}
-                      </p>
-                      <span className="text-[10px] text-slate-400">× remove · ☑ include</span>
-                    </div>
+                    <p className="mb-2 text-[11px] font-semibold text-slate-600">
+                      Available streams for this class: {availableClassStreams.length}
+                    </p>
                     {availableClassStreams.length === 0 ? (
-                      <p className="text-[11px] text-slate-400">No streams available. Add a new stream below.</p>
+                      <p className="text-[11px] text-slate-400">
+                        No streams available. Add streams from Subject Master.
+                      </p>
                     ) : (
                       <div className="space-y-1.5">
                         {availableClassStreams.map((name) => (
-                          <div key={name} className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-2 py-1.5">
-                            <button
-                              type="button"
-                              onClick={() => removeClassStreamFromList(name)}
-                              className="w-5 h-5 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-bold leading-none shrink-0"
-                              aria-label={`Remove ${name}`}
-                            >
-                              ×
-                            </button>
-                            <label className="flex items-center gap-2 flex-1 text-xs text-slate-700 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={isClassStreamSelected(name)}
-                                onChange={() => toggleClassStreamSelection(name)}
-                                className="w-3.5 h-3.5 accent-[#4834b8]"
-                              />
-                              <span className="truncate">{name}</span>
-                            </label>
-                          </div>
+                          <label key={name} className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={isClassStreamSelected(name)}
+                              onChange={() => toggleClassStreamSelection(name)}
+                              className="w-3.5 h-3.5 accent-[#4834b8]"
+                            />
+                            <span className="truncate">{name}</span>
+                          </label>
                         ))}
                       </div>
                     )}
-                    <QuickAddStreams
-                      availableStreams={availableClassStreams}
-                      onAdd={addNewClassStreamToList}
-                    />
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-semibold text-slate-500 mb-1.5">
-                      Add a new stream (appears in the list immediately)
-                    </p>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={customClassStreamName}
-                        onChange={(e) => setCustomClassStreamName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            addNewClassStreamToList(customClassStreamName);
-                          }
-                        }}
-                        placeholder="Add new Stream name"
-                        className="flex-1 px-3 py-2 rounded-lg text-xs border border-slate-300 bg-white text-slate-700"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => addNewClassStreamToList(customClassStreamName)}
-                        disabled={!customClassStreamName.trim()}
-                        className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#4834b8] text-white border border-[#4834b8] hover:bg-[#3a289c] disabled:opacity-50"
-                      >
-                        Add stream
-                      </button>
-                    </div>
                   </div>
                 </div>
               )}
