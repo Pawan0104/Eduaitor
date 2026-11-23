@@ -221,6 +221,7 @@ export default function Login() {
   };
 
   const handleDisableBiometric = async () => {
+    if (!window.confirm("Remove biometric login from this device? This cannot be undone.")) return;
     try {
       await disableBiometricLogin();
       await refreshBiometricStatus();

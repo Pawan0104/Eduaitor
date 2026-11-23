@@ -4,9 +4,11 @@ import axios from "axios";
 import { toast } from "react-toastify";
 import LoadingSpinner from "../components/LoadingSpinner";
 import AcademicHeaderActions from "../components/AcademicHeaderActions";
+import AcademicSetupNav from "../components/AcademicSetupNav";
 import EditClassModal from "../components/EditClassModal";
 import { sortClassesByName } from "../utils/sortClasses";
 import { getSchoolStreamNames, resolveClassStreams } from "../utils/streamNames";
+import useSelectedClassId, { getSelectedClassId } from "../hooks/useSelectedClassId";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -15,7 +17,7 @@ export default function CompulsorySubjects() {
   const [classes, setClasses] = useState([]);
   const [sections, setSections] = useState([]);
   const [subjects, setSubjects] = useState([]);
-  const [selectedClassId, setSelectedClassId] = useState("");
+  const [selectedClassId, setSelectedClassId] = useSelectedClassId();
   const [loading, setLoading] = useState(true);
   const [commonSelected, setCommonSelected] = useState(new Set());
   const [streamSelected, setStreamSelected] = useState({});
@@ -55,7 +57,11 @@ export default function CompulsorySubjects() {
       setSections(secRes.data.sections || secRes.data.data || []);
       setSubjects(subRes.data.subjects || subRes.data.data || []);
       setStreams(strmRes.data?.streams || strmRes.data?.data || []);
-      if (cls.length && !selectedClassId) setSelectedClassId(cls[0]._id);
+      if (cls.length) {
+        const stored = getSelectedClassId();
+        const next = cls.some((c) => c._id === stored) ? stored : cls[0]._id;
+        if (next !== selectedClassId) setSelectedClassId(next);
+      }
       return cls;
     } catch {
       toast.error("Failed to load data");
@@ -67,17 +73,37 @@ export default function CompulsorySubjects() {
   useEffect(() => { fetchAll(); }, []);
 
   const selectedClass = classes.find((c) => c._id === selectedClassId);
+  const streamsForClass = (cls) => resolveClassStreams(cls?.streamIds || [], streams);
 
-  // Load already-assigned common subjects whenever the class changes
+  // Load already-assigned common + stream subjects whenever the class/streams change
   useEffect(() => {
-    if (!selectedClass) { setCommonSelected(new Set()); return; }
+    if (!selectedClass) {
+      setCommonSelected(new Set());
+      setStreamSelected({});
+      return;
+    }
+
     const ids = new Set();
     (selectedClass.details || []).forEach((d) => (d.subjectTeachers || []).forEach((st) => {
       const sid = st.subjectId?._id || st.subjectId;
       if (sid) ids.add(String(sid));
     }));
     setCommonSelected(ids);
-  }, [selectedClassId]);
+
+    const classStreams = resolveClassStreams(selectedClass.streamIds || [], streams);
+    const initialStreamSelection = {};
+    classStreams.forEach((st) => {
+      initialStreamSelection[String(st._id)] = new Set(
+        (st.compulsorySubjectIds || [])
+          .map(String)
+          .filter((sid) => !ids.has(sid)),
+      );
+    });
+    setStreamSelected(initialStreamSelection);
+    setSelectedStream((prev) =>
+      classStreams.some((st) => String(st._id) === String(prev)) ? prev : classStreams[0]?._id || "",
+    );
+  }, [selectedClassId, streams]);
 
   const saveCommonSubjects = async () => {
     if (!selectedClass) { toast.error("Select a class first"); return; }
@@ -112,8 +138,35 @@ export default function CompulsorySubjects() {
       toast.error(err?.response?.data?.message || "Failed to save common subjects.");
     }
   };
-  const streamsForClass = (cls) => resolveClassStreams(cls?.streamIds || [], streams);
 
+  const saveStreamSubjects = async () => {
+    if (!selectedClass) { toast.error("Select a class first"); return; }
+    const classStreams = streamsForClass(selectedClass);
+    if (!classStreams.length) { toast.error("No streams assigned to this class"); return; }
+
+    try {
+      await Promise.all(
+        classStreams.map((st) =>
+          axios.put(
+            `${API}/streams/update/${st._id}`,
+            {
+              compulsorySubjectIds: Array.from(streamSelected[st._id] || []),
+              allowEmptyCompulsorySubjects: true,
+            },
+            { withCredentials: true },
+          ),
+        ),
+      );
+      const total = classStreams.reduce(
+        (sum, st) => sum + (streamSelected[st._id]?.size || 0),
+        0,
+      );
+      toast.success(`Saved ${total} stream compulsory subject mapping(s) for ${classStreams.length} stream(s).`);
+      await fetchAll();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to save stream subjects.");
+    }
+  };
   const totalSeats = sectionNames.length * (maxStrength || 0);
 
   const applySectionCount = (n) => {
@@ -302,45 +355,7 @@ export default function CompulsorySubjects() {
       </div>
 
       {/* Navbar */}
-      <nav aria-label="Academic Setup Steps" className="bg-white border border-slate-200 rounded-xl p-2 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
-        {[
-          { key: "subjects", title: "Subjects Master", subtitle: "Full-page subject catalog", badge: "book" },
-          { key: "classes", title: "Class & Sections", subtitle: "Structure, strength & streams", badge: "1" },
-          { key: "compulsory", title: "Compulsory Subjects", subtitle: "Class & Stream fixed", badge: "2", active: true },
-          { key: "optional", title: "Optional Groups", subtitle: "Common & Stream electives", badge: "3" },
-          { key: "teachers", title: "Teachers Assignment", subtitle: "Class & Subject Teachers", badge: "4" },
-          { key: "flow", title: "Flow Simulator", subtitle: "Test Class → Stream → Sec", badge: "eye" },
-        ].map((tab) => {
-          const isActive = tab.key === "compulsory";
-          const activeCls = isActive ? "bg-[#4834b8] border-[#4834b8] text-white" : "bg-slate-50/70 border-slate-200 text-slate-700 hover:bg-slate-100";
-          const badgeCls = isActive ? "bg-white text-[#4834b8]" : (["2","3","4"].includes(tab.badge) ? "bg-emerald-600 text-white" : (tab.badge === "check" ? "bg-emerald-600 text-white" : "bg-white border border-slate-300 text-slate-600"));
-          return (
-            <button key={tab.key} type="button" onClick={() => {
-              const stepRoutes = {
-                subjects: "/school/subjects-master",
-                classes: "/school/classes-subjects",
-                compulsory: "/school/compulsory-subjects",
-                optional: "/school/optional-groups",
-                teachers: "/school/teachers-assignment",
-                flow: "/school/flow-simulator",
-              };
-              if (tab.key !== "compulsory") navigate(stepRoutes[tab.key]);
-            }} className={`px-3 py-2.5 rounded-lg border text-left transition flex items-start gap-2.5 cursor-pointer ${activeCls}`}>
-              <span className={`w-6 h-6 rounded-md text-xs font-mono font-bold flex items-center justify-center shrink-0 mt-0.5 ${badgeCls}`}>
-                {tab.badge === "book" && (<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg>)}
-                {["1","2","3","4"].includes(tab.badge) && tab.badge}
-                {tab.badge === "eye" && (<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"></path><circle cx="12" cy="12" r="3"></circle></svg>)}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold truncate">{tab.title}</span>
-                </div>
-                <div className={`text-[10.5px] truncate mt-0.5 ${isActive ? "text-indigo-100" : "text-slate-500"}`}>{tab.subtitle}</div>
-              </div>
-            </button>
-          );
-        })}
-      </nav>
+      <AcademicSetupNav active="compulsory" />
 
       <div id="compulsory-subject-workspace" className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Classes Directory */}
@@ -465,6 +480,14 @@ export default function CompulsorySubjects() {
                   <h4 className="text-sm font-bold text-slate-900">B. Stream Compulsory Subjects</h4>
                   <p className="text-[11px] text-slate-500 mt-0.5">Mandatory for students in the selected Stream. Subjects selected in Common are disabled here.</p>
                 </div>
+                <button
+                  type="button"
+                  onClick={saveStreamSubjects}
+                  disabled={!streamList.length}
+                  className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Save Stream Subjects
+                </button>
               </div>
               {streamList.length > 0 ? (
                 <div className="space-y-3">

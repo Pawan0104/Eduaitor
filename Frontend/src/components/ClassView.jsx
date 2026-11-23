@@ -218,6 +218,17 @@ function SingleDetailView({ detail }) {
     ? Math.min((detail.studentCount / detail.capacity) * 100, 100)
     : 0;
 
+  const groupedSubjects = [];
+  (detail.subjectTeachers || []).forEach((st) => {
+    const key = String(st.subjectId?._id || st.subjectId || st.subjectId?.name || "");
+    let row = groupedSubjects.find((item) => item.key === key);
+    if (!row) {
+      row = { key, subject: st.subjectId, teachers: [] };
+      groupedSubjects.push(row);
+    }
+    if (st.teacherId) row.teachers.push(st.teacherId.fullName || st.teacherId);
+  });
+
   return (
     <div className="space-y-4">
       {/* info grid */}
@@ -290,24 +301,24 @@ function SingleDetailView({ detail }) {
           <h3 className="text-sm font-semibold ">
             Subjects
             <span className="ml-2 text-xs font-normal ">
-              ({detail.subjectTeachers?.length || 0} assigned)
+              ({groupedSubjects.length} assigned)
             </span>
           </h3>
         </div>
-        {!detail.subjectTeachers || detail.subjectTeachers.length === 0 ? (
+        {groupedSubjects.length === 0 ? (
           <p className="text-sm text-gray-400">No subjects assigned yet.</p>
         ) : (
           <div className="flex flex-wrap gap-2">
-            {detail.subjectTeachers.map((st, i) => (
+            {groupedSubjects.map((row) => (
               <div
-                key={i}
+                key={row.key}
                 className="text-xs font-medium px-3 py-1 rounded-full  border border-indigo-100 flex items-center gap-2"
               >
-                <span>{st.subjectId?.name}</span>
+                <span>{row.subject?.name}</span>
 
-                {st.teacherId && (
+                {row.teachers.length > 0 && (
                   <span className="text-[10px] ">
-                    ({st.teacherId.fullName})
+                    ({row.teachers.join(", ")})
                   </span>
                 )}
               </div>

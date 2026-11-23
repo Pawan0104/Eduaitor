@@ -470,6 +470,8 @@ function BlogFormModal({ blog, isStudent, onClose, onSave }) {
   };
 
   const removePreview = (index) => {
+    const fileName = files[index]?.name;
+    if (!window.confirm(`Remove image${fileName ? ` "${fileName}"` : ""}? This cannot be undone.`)) return;
     setFiles((prev) => prev.filter((_, i) => i !== index));
     setPreviews((prev) => prev.filter((_, i) => i !== index));
   };

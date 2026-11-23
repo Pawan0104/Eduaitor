@@ -1,11 +1,47 @@
 import Subject from "../models/subject.js";
 import Class from "../models/class.js";
 
+/* ── SUBJECT CODE HELPERS ── */
+const cleanCode = (value) =>
+  String(value || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+
+const baseCodeFromName = (name) => {
+  const words = String(name || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!words.length) return "SUB";
+  const raw = words.length > 1
+    ? words.map((word) => word[0]).join("")
+    : words[0].slice(0, 3);
+  return cleanCode(raw) || "SUB";
+};
+
+const codeExists = async (schoolId, code, excludeId) => {
+  const filter = { schoolId, code };
+  if (excludeId) filter._id = { $ne: excludeId };
+  return Subject.exists(filter);
+};
+
+const uniqueCodeFor = async (schoolId, name, excludeId) => {
+  const base = baseCodeFromName(name);
+  let candidate = base;
+  let suffix = 1;
+  while (await codeExists(schoolId, candidate, excludeId)) {
+    candidate = `${base}${suffix}`;
+    suffix += 1;
+  }
+  return candidate;
+};
+
 /* ── CREATE ── */
 export const createSubject = async (req, res) => {
   try {
     const schoolId = req.user?.school_id;
-    let { name, status } = req.body;
+    let { name, status, code } = req.body;
 
     if (!schoolId)
       return res.status(400).json({
@@ -27,10 +63,20 @@ export const createSubject = async (req, res) => {
         message: "Subject already exists in this school",
       });
 
+    const requestedCode = cleanCode(code);
+    if (requestedCode && (await codeExists(schoolId, requestedCode))) {
+      return res.status(400).json({
+        success: false,
+        message: "Subject code already exists in this school",
+      });
+    }
+    const finalCode = requestedCode || (await uniqueCodeFor(schoolId, name));
+
     const subject = await Subject.create({
       schoolId,
       name,
       status,
+      code: finalCode,
     });
 
     res.status(201).json({
@@ -95,6 +141,7 @@ export const getSubjects = async (req, res) => {
       return {
         _id: sub._id,
         name: sub.name,
+        code: sub.code || "",
         status: sub.status,
         classCount: usedIn.length,
         classes: usedIn,
@@ -111,7 +158,7 @@ export const getSubjects = async (req, res) => {
 export const updateSubject = async (req, res) => {
   try {
     const schoolId = req.user?.school_id;
-    let { name, status } = req.body;
+    let { name, status, code } = req.body;
 
     if (!schoolId)
       return res.status(400).json({
@@ -130,23 +177,40 @@ export const updateSubject = async (req, res) => {
         message: "Subject not found",
       });
 
-    if (name) {
-      name = name.trim();
-
-      const existing = await Subject.findOne({
-        schoolId,
-        name: { $regex: `^${name}$`, $options: "i" },
-        _id: { $ne: subject._id },
+    const finalName = name !== undefined ? String(name).trim() : subject.name;
+    if (!finalName) {
+      return res.status(400).json({
+        success: false,
+        message: "Subject name is required",
       });
-
-      if (existing)
-        return res.status(400).json({
-          success: false,
-          message: "Subject name already exists in this school",
-        });
     }
 
-    subject.name = name || subject.name;
+    const existing = await Subject.findOne({
+      schoolId,
+      name: { $regex: `^${finalName}$`, $options: "i" },
+      _id: { $ne: subject._id },
+    });
+
+    if (existing)
+      return res.status(400).json({
+        success: false,
+        message: "Subject name already exists in this school",
+      });
+
+    if (code !== undefined) {
+      const requestedCode = cleanCode(code);
+      if (requestedCode && (await codeExists(schoolId, requestedCode, subject._id))) {
+        return res.status(400).json({
+          success: false,
+          message: "Subject code already exists in this school",
+        });
+      }
+      subject.code = requestedCode || (await uniqueCodeFor(schoolId, finalName, subject._id));
+    } else if (!subject.code) {
+      subject.code = await uniqueCodeFor(schoolId, finalName, subject._id);
+    }
+
+    subject.name = finalName;
     subject.status = status || subject.status;
 
     await subject.save();
@@ -267,6 +331,7 @@ export const getAllSubjects = async (req, res) => {
       return {
         _id: sub._id,
         name: sub.name,
+        code: sub.code || "",
         status: sub.status,
         classCount: usedIn.length,
         classes: usedIn,

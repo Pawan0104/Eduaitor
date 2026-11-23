@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
-import { FaArrowLeft, FaEdit, FaPlus, FaStream, FaTrash } from "react-icons/fa";
+import { FaEdit, FaPlus, FaStream } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import AcademicHeaderActions from "../components/AcademicHeaderActions";
+import AcademicSetupNav from "../components/AcademicSetupNav";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -11,20 +13,18 @@ const emptyForm = () => ({
   name: "",
   code: "",
   description: "",
-  status: "Active",
-  compulsorySubjectIds: [],
 });
 
 export default function StreamManagement() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const isMobile = typeof window !== "undefined" && window.innerWidth <= 768;
   const canManage =
     user?.role === "school_admin" || user?.role === "super_admin";
 
   const [streams, setStreams] = useState([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState("");
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(emptyForm());
@@ -32,6 +32,7 @@ export default function StreamManagement() {
   const fetchStreams = async () => {
     try {
       setLoading(true);
+      // No status filter: Stream Master must list every stream, including inactive ones.
       const { data } = await axios.get(`${API}/streams/all`, {
         withCredentials: true,
       });
@@ -59,8 +60,6 @@ export default function StreamManagement() {
       name: stream.name || "",
       code: stream.code || "",
       description: stream.description || "",
-      status: stream.status || "Active",
-      compulsorySubjectIds: (stream.compulsorySubjectIds || []).map(String),
     });
     setShowModal(true);
   };
@@ -82,10 +81,10 @@ export default function StreamManagement() {
         name: form.name.trim(),
         code: form.code.trim(),
         description: form.description.trim(),
-        status: form.status,
       };
       if (!editing?._id) {
-        // Streams are created with a name only; subjects can be assigned later.
+        // Streams are created here first; classes assign from this master list.
+        payload.status = "Active";
         payload.compulsorySubjectIds = [];
         payload.allowEmptyCompulsorySubjects = true;
       }
@@ -109,16 +108,25 @@ export default function StreamManagement() {
     }
   };
 
-  const deleteStream = async (id) => {
-    if (!window.confirm("Delete this stream?")) return;
+  const toggleStreamStatus = async (stream) => {
+    const nextStatus = stream.status === "Inactive" ? "Active" : "Inactive";
     try {
-      await axios.delete(`${API}/streams/delete/${id}`, {
-        withCredentials: true,
-      });
-      toast.success("Stream deleted");
+      setTogglingId(stream._id);
+      await axios.put(
+        `${API}/streams/update/${stream._id}`,
+        { status: nextStatus },
+        { withCredentials: true },
+      );
+      toast.success(
+        nextStatus === "Inactive"
+          ? "Stream deactivated"
+          : "Stream reactivated",
+      );
       fetchStreams();
     } catch (error) {
-      toast.error(error.response?.data?.message || "Delete failed");
+      toast.error(error.response?.data?.message || "Could not update status");
+    } finally {
+      setTogglingId("");
     }
   };
 
@@ -127,117 +135,171 @@ export default function StreamManagement() {
       stream.compulsorySubjectNames ||
       stream.compulsorySubjects?.map((s) => s.name) ||
       [];
-    if (names.length) return names.join(", ");
-    return "None";
+    return names.length ? names.join(", ") : "None";
   };
 
   return (
     <div className="min-h-screen bg-[rgb(var(--bg))] p-4 text-[rgb(var(--text))] md:p-6">
-      {isMobile && (
-        <button
-          type="button"
-          onClick={() => navigate(-1)}
-          className="mb-4 flex items-center gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-1.5 text-sm font-bold"
-        >
-          <FaArrowLeft size={12} /> Back
-        </button>
-      )}
-
-      <div className="mb-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div>
-          {!isMobile && (
-            <button
-              type="button"
-              onClick={() => navigate("/school/menu")}
-              className="mb-3 flex items-center gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-1.5 text-sm font-bold"
-            >
-              <FaArrowLeft size={12} /> Back
-            </button>
-          )}
-          <h1 className="flex items-center gap-2 text-2xl font-bold md:text-3xl">
-            <FaStream className="text-[rgb(var(--primary))]" />
-            Streams
-          </h1>
-          <p className="mt-0.5 text-sm text-[rgb(var(--text-muted))]">
-            Manage school streams. Assign streams to classes from Subject Master.
-          </p>
+      <div className="space-y-6">
+        {/* Wizard header */}
+        <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-lg font-bold text-slate-900 tracking-tight">
+                Academic Curriculum &amp; Class Setup
+              </h2>
+              <span className="text-xs font-mono text-slate-400">·</span>
+              <span className="text-xs font-semibold text-[#4834b8]">
+                Subjects Master → Stream Master → Class → Stream Assignment → Sections
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Create and maintain the school-wide stream catalog here. Classes
+              only assign streams that already exist in this master list.
+            </p>
+          </div>
+          <AcademicHeaderActions />
         </div>
-        {canManage && (
+
+        <AcademicSetupNav active="streams" />
+
+        {/* Stream Master repository */}
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <FaStream className="text-[#4834b8]" />
+                Stream Master
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Add, edit, or deactivate streams. All streams are listed here,
+                including inactive ones.
+              </p>
+            </div>
+            {canManage && (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="px-3.5 py-1.5 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer text-xs"
+              >
+                <FaPlus size={12} /> Add Stream
+              </button>
+            )}
+          </div>
+
+          {loading ? (
+            <p className="py-10 text-center text-sm text-slate-400">
+              Loading streams…
+            </p>
+          ) : streams.length === 0 ? (
+            <p className="py-10 text-center text-sm text-slate-400">
+              No streams yet. Use <span className="font-semibold">Add Stream</span>{" "}
+              to create the first one.
+            </p>
+          ) : (
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-left border-collapse text-[rgb(var(--text))]">
+                <thead>
+                  <tr className="bg-[#5c5987] text-white font-semibold text-[11.5px]">
+                    <th className="py-2.5 px-3 w-12">#</th>
+                    <th className="py-2.5 px-3">Stream Name</th>
+                    <th className="py-2.5 px-3">Code</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3">Compulsory Subjects</th>
+                    <th className="py-2.5 px-3">Description</th>
+                    <th className="py-2.5 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {streams.map((stream, index) => {
+                    const isInactive = stream.status === "Inactive";
+                    return (
+                      <tr key={stream._id} className="hover:bg-slate-50/80 align-top">
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-500">
+                          {index + 1}
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-slate-900">
+                          {stream.name}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
+                          {stream.code || "—"}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                              isInactive
+                                ? "bg-slate-200 text-slate-600"
+                                : "bg-emerald-100 text-emerald-700"
+                            }`}
+                          >
+                            {isInactive ? "Inactive" : "Active"}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-[11px] text-slate-700 max-w-[220px]">
+                          <span className="line-clamp-2">{subjectLabel(stream)}</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-[11px] text-slate-500 max-w-[220px]">
+                          <span className="line-clamp-2">{stream.description || "—"}</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {canManage && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openEdit(stream)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-slate-50"
+                                >
+                                  <FaEdit size={11} /> Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={togglingId === stream._id}
+                                  onClick={() => toggleStreamStatus(stream)}
+                                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
+                                    isInactive
+                                      ? "border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                      : "border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
+                                  }`}
+                                >
+                                  {togglingId === stream._id
+                                    ? "Updating…"
+                                    : isInactive
+                                      ? "Reactivate"
+                                      : "Deactivate"}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Step navigation */}
+        <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex items-center justify-between gap-3 text-xs">
           <button
             type="button"
-            onClick={openCreate}
-            className="inline-flex items-center gap-2 self-start rounded-xl bg-[rgb(var(--primary))] px-4 py-2.5 text-sm font-medium text-white sm:self-auto"
+            onClick={() => navigate("/school/subjects-master")}
+            className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-slate-50"
           >
-            <FaPlus size={12} /> Add Stream
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></svg>
+            Previous: Subjects Master
           </button>
-        )}
-      </div>
-
-      <div className="overflow-hidden rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))]">
-        {loading ? (
-          <p className="px-5 py-10 text-center text-[rgb(var(--text-muted))]">
-            Loading streams…
-          </p>
-        ) : streams.length === 0 ? (
-          <p className="px-5 py-10 text-center text-[rgb(var(--text-muted))]">
-            No streams yet. Add streams here or from Subject Master.
-          </p>
-        ) : (
-          <div className="divide-y divide-[rgb(var(--border))]">
-            {streams.map((stream) => (
-              <div
-                key={stream._id}
-                className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-lg font-semibold">{stream.name}</p>
-                    {stream.code ? (
-                      <span className="rounded-full bg-[rgb(var(--bg))] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[rgb(var(--text-muted))]">
-                        {stream.code}
-                      </span>
-                    ) : null}
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                        stream.status === "Active"
-                          ? "bg-emerald-100 text-emerald-700"
-                          : "bg-slate-200 text-slate-600"
-                      }`}
-                    >
-                      {stream.status}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-sm text-[rgb(var(--text-muted))]">
-                    Compulsory subjects: {subjectLabel(stream)}
-                  </p>
-                  {stream.description ? (
-                    <p className="mt-1 text-sm text-[rgb(var(--text-muted))]">
-                      {stream.description}
-                    </p>
-                  ) : null}
-                </div>
-                {canManage && (
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(stream)}
-                      className="inline-flex items-center gap-2 rounded-xl border border-[rgb(var(--border))] px-3 py-2 text-sm font-medium"
-                    >
-                      <FaEdit size={12} /> Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteStream(stream._id)}
-                      className="inline-flex items-center gap-2 rounded-xl border border-red-200 px-3 py-2 text-sm font-medium text-red-500"
-                    >
-                      <FaTrash size={12} /> Delete
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+          <button
+            type="button"
+            onClick={() => navigate("/school/classes-subjects")}
+            className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            Next: Class &amp; Sections
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+          </button>
+        </div>
       </div>
 
       {showModal && (
@@ -247,6 +309,9 @@ export default function StreamManagement() {
               <h2 className="text-lg font-semibold">
                 {editing ? "Edit Stream" : "Add Stream"}
               </h2>
+              <p className="mt-0.5 text-xs text-[rgb(var(--text-muted))]">
+                Streams created here become available for class assignment.
+              </p>
             </div>
             <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-6 sm:grid-cols-2">
               <label className="flex flex-col gap-2 text-sm font-medium sm:col-span-2">
@@ -271,20 +336,6 @@ export default function StreamManagement() {
                   placeholder="e.g. SCI"
                 />
               </label>
-              <label className="flex flex-col gap-2 text-sm font-medium">
-                Status
-                <select
-                  value={form.status}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, status: e.target.value }))
-                  }
-                  className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))] px-3 py-2.5"
-                >
-                  <option value="Active">Active</option>
-                  <option value="Inactive">Inactive</option>
-                </select>
-              </label>
-
               <label className="flex flex-col gap-2 text-sm font-medium sm:col-span-2">
                 Description
                 <textarea

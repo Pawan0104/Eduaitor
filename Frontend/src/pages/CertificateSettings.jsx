@@ -196,6 +196,7 @@ export default function CertificateSettings() {
   };
 
   const clearLogo = async () => {
+    if (!window.confirm("Remove the custom logo and use the school logo? This cannot be undone.")) return;
     try {
       setUploading(true);
       const { data } = await axios.delete(

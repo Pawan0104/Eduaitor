@@ -24,7 +24,7 @@ export default function WorkflowActions({ post, onChanged, compact }) {
           <ActionButton onClick={() => busy(() => marketingApi.submit(id), "Submitted for approval")}>
             Send for Approval
           </ActionButton>
-          <ActionButton tone="danger" onClick={() => busy(() => marketingApi.discard(id), "Discarded")}>
+          <ActionButton tone="danger" onClick={() => { if (!window.confirm("Discard this post? This cannot be undone.")) return; busy(() => marketingApi.discard(id), "Discarded"); }}>
             Discard
           </ActionButton>
         </>
@@ -63,7 +63,7 @@ export default function WorkflowActions({ post, onChanged, compact }) {
           <ActionButton onClick={() => busy(() => marketingApi.retry(id), "Retry sent")}>
             Retry Publish
           </ActionButton>
-          <ActionButton tone="danger" onClick={() => busy(() => marketingApi.discard(id), "Discarded")}>
+          <ActionButton tone="danger" onClick={() => { if (!window.confirm("Discard this post? This cannot be undone.")) return; busy(() => marketingApi.discard(id), "Discarded"); }}>
             Discard
           </ActionButton>
         </>

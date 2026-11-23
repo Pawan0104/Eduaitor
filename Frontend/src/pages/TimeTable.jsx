@@ -172,6 +172,8 @@ export default function TimeTable() {
   };
 
   const deletePeriodSlot = (id) => {
+    const period = periodConfigs.find((p) => p.id === id);
+    if (!window.confirm(`Delete period "${period?.name || "this period"}"? This cannot be undone.`)) return;
     setPeriodConfigs((p) => p.filter((x) => x.id !== id));
     const updated = { ...assignments };
     DAYS.forEach((day) => {

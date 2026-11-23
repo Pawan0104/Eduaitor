@@ -387,6 +387,7 @@ export default function Assignment() {
   };
 
   const removeApproved = (idx) => {
+    if (!window.confirm(`Remove question ${idx + 1} from the approved list? This cannot be undone.`)) return;
     setApprovedQuestions((prev) => prev.filter((_, i) => i !== idx));
     if (isEditMode) setIsDirty(true);
   };

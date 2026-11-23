@@ -102,7 +102,13 @@ function EditModal({ entry, classes, onClose, onSaved }) {
     const sec = sections.find(
       (s) => s.sectionId?._id?.toString() === form.sectionId,
     );
-    setSubjects(sec?.subjectTeachers || []);
+    const seen = new Set();
+    setSubjects((sec?.subjectTeachers || []).filter((st) => {
+      const sid = String(st.subjectId?._id || st.subjectId || "");
+      if (!sid || seen.has(sid)) return false;
+      seen.add(sid);
+      return true;
+    }));
   }, [form.sectionId, sections]);
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));

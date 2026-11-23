@@ -440,7 +440,10 @@ const SchoolManagement = () => {
                     {logoPreview && (
                       <button
                         type="button"
-                        onClick={() => { setLogoFile(null); setLogoPreview(null); setDirty(true); }}
+                        onClick={() => {
+                          if (!window.confirm("Remove this logo? This cannot be undone.")) return;
+                          setLogoFile(null); setLogoPreview(null); setDirty(true);
+                        }}
                         className="text-xs text-red-400 hover:text-red-600 text-left"
                       >
                         Remove logo

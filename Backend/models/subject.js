@@ -7,6 +7,12 @@ const subjectSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    code: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: "",
+    },
     schoolId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "School",
@@ -23,5 +29,6 @@ const subjectSchema = new mongoose.Schema(
 
 // Same subject name allowed in different schools; unique within one school
 subjectSchema.index({ schoolId: 1, name: 1 }, { unique: true });
+subjectSchema.index({ schoolId: 1, code: 1 });
 
 export default mongoose.model("Subject", subjectSchema);

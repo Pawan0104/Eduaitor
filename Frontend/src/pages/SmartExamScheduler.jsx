@@ -504,6 +504,7 @@ export default function SmartExamScheduler() {
   };
 
   const removeRow = (i) => {
+    if (!window.confirm("Delete this exam schedule row? This cannot be undone.")) return;
     setRows((prev) => prev.filter((_, idx) => idx !== i));
   };
 

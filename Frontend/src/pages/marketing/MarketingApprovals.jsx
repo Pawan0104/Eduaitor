@@ -124,7 +124,10 @@ export default function MarketingApprovals() {
                 Review
               </button>
               <button
-                onClick={() => marketingApi.discard(p._id).then(load).catch(() => {})}
+                onClick={() => {
+                  if (!window.confirm("Discard this post? This cannot be undone.")) return;
+                  marketingApi.discard(p._id).then(load).catch(() => {});
+                }}
                 className="rounded-xl px-3.5 py-2 text-[12.5px] font-extrabold"
                 style={{ background: "#FEE2E2", color: "#B91C1C" }}
               >

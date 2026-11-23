@@ -367,6 +367,7 @@ export default function ExamPapers() {
   }
 
   function removeQuestion(idx) {
+    if (!window.confirm(`Remove question ${idx + 1} from this paper? This cannot be undone.`)) return;
     setPaper((prev) => ({ ...prev, questions: prev.questions.filter((_, i) => i !== idx) }));
   }
 

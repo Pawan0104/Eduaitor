@@ -520,11 +520,16 @@ const CreateNotification = ({ initialData = null, onSuccess = () => {}, onCancel
     e.target.value = "";
   };
 
-  const removePdf = (index) =>
+  const removePdf = (index) => {
+    if (!window.confirm(`Remove attachment "${pdfs[index]?.name || "this PDF"}"? This cannot be undone.`)) return;
     setPdfs((prev) => prev.filter((_, i) => i !== index));
+  };
 
-  const removeExistingAttachment = (publicId) =>
+  const removeExistingAttachment = (publicId) => {
+    const attachment = existingAttachments.find((a) => a.public_id === publicId);
+    if (!window.confirm(`Remove attachment "${attachment?.name || "document.pdf"}"? This cannot be undone.`)) return;
     setExistingAttachments((prev) => prev.filter((a) => a.public_id !== publicId));
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();

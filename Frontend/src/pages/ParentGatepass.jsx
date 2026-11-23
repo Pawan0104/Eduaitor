@@ -726,6 +726,7 @@ const ParentGatepass = () => {
                     {photoPreview && (
                       <button type="button"
                         onClick={() => {
+                          if (!window.confirm("Remove this photo? This cannot be undone.")) return;
                           setPhotoFile(null);
                           setPhotoPreview(null);
                         }}

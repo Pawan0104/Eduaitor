@@ -5,9 +5,11 @@ import { toast } from "react-toastify";
 import { useAuth } from "../context/AuthContext";
 import LoadingSpinner from "../components/LoadingSpinner";
 import AcademicHeaderActions from "../components/AcademicHeaderActions";
+import AcademicSetupNav from "../components/AcademicSetupNav";
 import EditClassModal from "../components/EditClassModal";
 import { sortClassesByName } from "../utils/sortClasses";
 import { getSchoolStreamNames } from "../utils/streamNames";
+import useSelectedClassId, { getSelectedClassId } from "../hooks/useSelectedClassId";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -20,7 +22,7 @@ export default function ClassesSubjects() {
   const [sections, setSections] = useState([]);
   const [streams, setStreams] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [selectedClassId, setSelectedClassId] = useState("");
+  const [selectedClassId, setSelectedClassId] = useSelectedClassId();
   const [activeTab, setActiveTab] = useState("classes");
 
   // New Class modal state
@@ -45,9 +47,9 @@ export default function ClassesSubjects() {
   const [newSectionNames, setNewSectionNames] = useState("");
   const [newSectionCapacity, setNewSectionCapacity] = useState(40);
   const [newSectionRoom, setNewSectionRoom] = useState("");
-  // Add Stream modal state
-  const [newStreamOpen, setNewStreamOpen] = useState(false);
-  const [newStreamName, setNewStreamName] = useState("");
+  // Assign existing stream to class modal state
+  const [assignStreamOpen, setAssignStreamOpen] = useState(false);
+  const [selectedStreamIds, setSelectedStreamIds] = useState([]);
   // Edit Section modal state
   const [editSectionOpen, setEditSectionOpen] = useState(false);
   const [editSectionClass, setEditSectionClass] = useState(null);
@@ -70,13 +72,6 @@ export default function ClassesSubjects() {
   // Full class-edit modal state
   const [editClassOpen, setEditClassOpen] = useState(false);
   const [editClassData, setEditClassData] = useState(null);
-  const [editClassName, setEditClassName] = useState("");
-  const [editClassStatus, setEditClassStatus] = useState("Active");
-  const [editClassSections, setEditClassSections] = useState([]);
-  const [editClassStreamIds, setEditClassStreamIds] = useState([]);
-  const [newEditSectionName, setNewEditSectionName] = useState("");
-  const [newEditStreamName, setNewEditStreamName] = useState("");
-  const [savingClass, setSavingClass] = useState(false);
 
   const fetchAll = async () => {
     try {
@@ -108,7 +103,10 @@ export default function ClassesSubjects() {
   }, []);
 
   useEffect(() => {
-    if (!selectedClassId && classes.length) setSelectedClassId(classes[0]._id);
+    if (!classes.length) return;
+    const stored = getSelectedClassId();
+    const next = classes.some((c) => c._id === stored) ? stored : classes[0]._id;
+    if (next !== selectedClassId) setSelectedClassId(next);
   }, [classes, selectedClassId]);
 
   const selectedClass = classes.find((c) => c._id === selectedClassId);
@@ -130,275 +128,90 @@ export default function ClassesSubjects() {
 
   const openEditClassModal = (cls) => {
     setEditClassData(cls);
-    setEditClassName(cls.name || "");
-    setEditClassStatus(cls.status || "Active");
-    setEditClassSections(
-      sectionsForClass(cls).map((d, index) => ({
-        key: d._id || `detail-${index}`,
-        detailId: d._id,
-        sectionId: d.sectionId?._id || d.sectionId || null,
-        name: d.sectionName || "",
-        capacity: d.capacity || 40,
-        roomNumber: d.roomNumber || "",
-        teacherId: d.teacherId?._id || d.teacherId || null,
-        subjectTeachers: d.subjectTeachers || [],
-      })),
-    );
-    const linked = streamsForClass(cls);
-    setEditClassStreamIds(
-      (linked.length ? linked : cls.streamIds || []).map((s) =>
-        String(s?._id || s),
-      ),
-    );
-    setNewEditSectionName("");
-    setNewEditStreamName("");
     setEditClassOpen(true);
   };
 
-  const updateEditSection = (index, field, value) => {
-    setEditClassSections((prev) =>
-      prev.map((section, idx) =>
-        idx === index ? { ...section, [field]: value } : section,
-      ),
-    );
-  };
-
-  const addEditSection = () => {
-    const name = String(newEditSectionName || "").trim();
-    if (!name) {
-      toast.error("Section name is required");
-      return;
-    }
-    if (
-      editClassSections.some(
-        (s) => String(s.name || "").trim().toLowerCase() === name.toLowerCase(),
-      )
-    ) {
-      toast.error("This section is already in the class");
-      return;
-    }
-    setEditClassSections((prev) => [
-      ...prev,
-      {
-        key: `new-${Date.now()}`,
-        detailId: null,
-        sectionId: null,
-        name,
-        capacity: 40,
-        roomNumber: "",
-        teacherId: null,
-        subjectTeachers: [],
-      },
-    ]);
-    setNewEditSectionName("");
-  };
-
-  const removeEditSection = (index) => {
-    setEditClassSections((prev) => prev.filter((_, idx) => idx !== index));
-  };
-
-  const toggleEditStream = (streamId) => {
-    const id = String(streamId);
-    setEditClassStreamIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
-  };
-
-  const addEditStream = async () => {
-    const name = String(newEditStreamName || "").trim();
-    if (!name) {
-      toast.error("Stream name is required");
-      return;
-    }
-    const key = name.toLowerCase();
-    let stream = streams.find(
-      (s) => String(s.name || "").trim().toLowerCase() === key,
-    );
-    if (!stream) {
-      try {
-        const response = await axios.post(
-          `${API}/streams/create`,
-          {
-            name,
-            status: "Active",
-            compulsorySubjectIds: [],
-            allowEmptyCompulsorySubjects: true,
-          },
-          { withCredentials: true },
-        );
-        stream = response.data?.data || response.data?.stream;
-        if (stream?._id) setStreams((prev) => [...prev, stream]);
-      } catch (err) {
-        toast.error(
-          err?.response?.data?.message || "Could not add stream to the school.",
-        );
-        return;
-      }
-    }
-    if (stream?._id && !editClassStreamIds.includes(String(stream._id))) {
-      setEditClassStreamIds((prev) => [...prev, String(stream._id)]);
-    }
-    setNewEditStreamName("");
-  };
-
-  const saveEditedClass = async () => {
-    if (!editClassData) return;
-    if (!editClassName.trim()) {
-      toast.error("Class name is required");
-      return;
-    }
-    if (editClassSections.some((s) => !String(s.name || "").trim())) {
-      toast.error("All section names are required");
-      return;
-    }
-    setSavingClass(true);
-    try {
-      const resolvedDetails = [];
-      for (const section of editClassSections) {
-        const name = String(section.name || "").trim();
-        let sectionId = section.sectionId;
-        const master = sections.find(
-          (s) => String(s._id) === String(sectionId),
-        );
-        if (master) {
-          const currentName = String(master.name || master.sectionName || "").trim();
-          if (currentName !== name) {
-            await axios.put(
-              `${API}/sections/update/${sectionId}`,
-              { name },
-              { withCredentials: true },
-            );
-          }
-        } else {
-          const existing = sections.find(
-            (s) =>
-              String(s.name || s.sectionName || "").trim().toLowerCase() ===
-              name.toLowerCase(),
-          );
-          if (existing) {
-            sectionId = existing._id;
-          } else {
-            const response = await axios.post(
-              `${API}/sections/create`,
-              { name, status: "Active" },
-              { withCredentials: true },
-            );
-            const created = response.data?.section || response.data?.data;
-            if (!created?._id) throw new Error(`Could not create section ${name}`);
-            sectionId = created._id;
-          }
-        }
-        resolvedDetails.push({
-          _id: section.detailId,
-          sectionId,
-          roomNumber: section.roomNumber || "",
-          teacherId: section.teacherId || null,
-          capacity: Number(section.capacity) || 40,
-          subjectTeachers: (section.subjectTeachers || []).map((st) => ({
-            subjectId: st.subjectId?._id || st.subjectId,
-            teacherId: st.teacherId?._id || st.teacherId || null,
-          })),
-        });
-      }
-
-      await axios.put(
-        `${API}/classes/update/${editClassData._id}`,
-        {
-          name: editClassName.trim(),
-          status: editClassStatus,
-          streamIds: editClassStreamIds,
-          details: resolvedDetails,
-        },
-        { withCredentials: true },
-      );
-      toast.success("Class updated successfully!");
-      setEditClassOpen(false);
-      setEditClassData(null);
-      await fetchAll();
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Failed to update class.");
-    } finally {
-      setSavingClass(false);
-    }
-  };
-
-  const openAddStreamModal = () => {
+  const openAssignStreamModal = () => {
     if (!selectedClass) {
       toast.error("Select a class first.");
       return;
     }
-    setNewStreamName("");
-    setNewStreamOpen(true);
-  };
-
-  const handleAddStreams = async () => {
-    const names = newStreamName.trim() ? [newStreamName.trim()] : [];
-    if (!names.length) {
-      toast.error("Stream name is required");
-      return;
-    }
-    try {
-      const existingByName = new Map(
-        streams.map((st) => [String(st.name || "").trim().toLowerCase(), st]),
-      );
-      const linkedIds = [
+    const alreadyLinked = new Set(
+      [
         ...(selectedClass.streamIds || []),
         ...streamsForClass(selectedClass),
       ]
-        .map((s) => s?._id || s)
-        .map(String)
-        .filter(Boolean);
-      const createdIds = [];
+        .map((s) => String(s?._id || s))
+        .filter(Boolean),
+    );
+    setSelectedStreamIds([...alreadyLinked]);
+    setAssignStreamOpen(true);
+  };
 
-      for (const name of names) {
-        const key = name.trim().toLowerCase();
-        let stream = existingByName.get(key);
-        if (!stream) {
-          const res = await axios.post(
-            `${API}/streams/create`,
-            {
-              name: name.trim(),
-              classIds: [selectedClass._id],
-              status: "Active",
-              compulsorySubjectIds: [],
-              allowEmptyCompulsorySubjects: true,
-            },
-            { withCredentials: true },
-          );
-          stream = res.data?.data || res.data?.stream;
-        }
-        if (stream?._id) {
-          createdIds.push(String(stream._id));
-          existingByName.set(key, stream);
-        }
-      }
+  const toggleAssignStream = (streamId) => {
+    const key = String(streamId);
+    setSelectedStreamIds((prev) =>
+      prev.includes(key) ? prev.filter((id) => id !== key) : [...prev, key],
+    );
+  };
 
+  const buildClassPayload = (cls, streamIds) => ({
+    name: cls.name,
+    status: cls.status || "Active",
+    streamIds,
+    details: (cls.details || []).map((d) => ({
+      _id: d._id,
+      sectionId: d.sectionId?._id || d.sectionId || null,
+      roomNumber: d.roomNumber || "",
+      teacherId: d.teacherId?._id || d.teacherId || null,
+      capacity: d.capacity || 40,
+      subjectTeachers: (d.subjectTeachers || []).map((st) => ({
+        subjectId: st.subjectId?._id || st.subjectId,
+        teacherId: st.teacherId?._id || st.teacherId || null,
+      })),
+    })),
+  });
+
+  const assignStreamsToClass = async () => {
+    if (!selectedClass) return;
+    if (!selectedStreamIds.length) {
+      toast.error("Select at least one stream");
+      return;
+    }
+    try {
       await axios.put(
         `${API}/classes/update/${selectedClass._id}`,
-        {
-          name: selectedClass.name,
-          status: selectedClass.status || "Active",
-          streamIds: [...new Set([...linkedIds, ...createdIds])],
-          details: (selectedClass.details || []).map((d) => ({
-            _id: d._id,
-            sectionId: d.sectionId?._id || d.sectionId || null,
-            roomNumber: d.roomNumber || "",
-            teacherId: d.teacherId?._id || d.teacherId || null,
-            capacity: d.capacity || 40,
-            subjectTeachers: (d.subjectTeachers || []).map((st) => ({
-              subjectId: st.subjectId?._id || st.subjectId,
-              teacherId: st.teacherId?._id || st.teacherId || null,
-            })),
-          })),
-        },
+        buildClassPayload(selectedClass, selectedStreamIds),
         { withCredentials: true },
       );
-
-      toast.success("Stream added successfully!");
-      setNewStreamOpen(false);
+      toast.success("Streams assigned to this class successfully!");
+      setAssignStreamOpen(false);
       await fetchAll();
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Failed to add stream.");
+      toast.error(err?.response?.data?.message || "Failed to assign streams.");
+    }
+  };
+
+  const unassignStreamFromClass = async (streamId, keepModalOpen = false) => {
+    if (!selectedClass) return;
+    const key = String(streamId);
+    const streamName = streams.find((s) => String(s._id) === key)?.name;
+    if (!window.confirm(`Remove stream "${streamName || "this stream"}" from this class? This cannot be undone.`)) return;
+    const nextStreamIds = (selectedClass.streamIds || [])
+      .map((s) => String(s?._id || s))
+      .filter((id) => id && id !== key);
+    try {
+      await axios.put(
+        `${API}/classes/update/${selectedClass._id}`,
+        buildClassPayload(selectedClass, nextStreamIds),
+        { withCredentials: true },
+      );
+      setSelectedStreamIds((prev) => prev.filter((id) => id !== key));
+      toast.success("Stream removed from this class.");
+      if (!keepModalOpen) setAssignStreamOpen(false);
+      await fetchAll();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to remove stream from class.");
     }
   };
 
@@ -571,72 +384,7 @@ export default function ClassesSubjects() {
       </div>
 
       {/* Horizontal navbar */}
-      <nav aria-label="Academic Setup Steps" className="bg-white border border-slate-200 rounded-xl p-2 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
-        {[
-          { key: "subjects", title: "Subjects Master", subtitle: "Full-page subject catalog", badge: "book", active: false },
-          { key: "classes", title: "Class & Sections", subtitle: "Structure, strength & streams", badge: "1", active: true },
-          { key: "compulsory", title: "Compulsory Subjects", subtitle: "Class & Stream fixed", badge: "2", active: false },
-          { key: "optional", title: "Optional Groups", subtitle: "Common & Stream electives", badge: "3", active: false },
-          { key: "teachers", title: "Teachers Assignment", subtitle: "Class & Subject Teachers", badge: "4", active: false },
-          { key: "flow", title: "Flow Simulator", subtitle: "Test Class → Stream → Sec", badge: "eye", active: false },
-        ].map((tab) => {
-          const isActive = activeTab === tab.key;
-          const activeCls = isActive ? "bg-[#4834b8] border-[#4834b8] text-white" : "bg-slate-50/70 border-slate-200 text-slate-700 hover:bg-slate-100";
-          const badgeCls = isActive ? "bg-white text-[#4834b8]" : (["check","2","3","4"].includes(tab.badge) ? "bg-emerald-600 text-white" : "bg-white border border-slate-300 text-slate-600");
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => {
-                const stepRoutes = {
-                  subjects: "/school/subjects-master",
-                  classes: "/school/classes-subjects",
-                  compulsory: "/school/compulsory-subjects",
-                  optional: "/school/optional-groups",
-                  teachers: "/school/teachers-assignment",
-                  flow: "/school/flow-simulator",
-                };
-                if (tab.key !== activeTab) navigate(stepRoutes[tab.key]);
-              }}
-              className={`px-3 py-2.5 rounded-lg border text-left transition flex items-start gap-2.5 cursor-pointer ${activeCls}`}
-            >
-              <span className={`w-6 h-6 rounded-md text-xs font-mono font-bold flex items-center justify-center shrink-0 mt-0.5 ${badgeCls}`}>
-                {tab.badge === "book" && (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg>
-                )}
-                {tab.badge === "1" && "1"}
-                {tab.badge === "check" && (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"></path></svg>
-                )}
-                {["2","3","4"].includes(tab.badge) && tab.badge}
-                {tab.badge === "eye" && (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                )}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  {tab.key === "classes" && (
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 opacity-85"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"></path><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"></path><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"></path></svg>
-                  )}
-                  {tab.key === "compulsory" && (
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 opacity-85"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-                  )}
-                  {tab.key === "optional" && (
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 opacity-85"><path d="M13 5h8"></path><path d="M13 12h8"></path><path d="M13 19h8"></path><path d="m3 17 2 2 4-4"></path><path d="m3 7 2 2 4-4"></path></svg>
-                  )}
-                  {tab.key === "teachers" && (
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 opacity-85"><path d="m16 11 2 2 4-4"></path><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle></svg>
-                  )}
-                  <span className="text-xs font-bold truncate">{tab.title}</span>
-                </div>
-                <div className={`text-[10.5px] truncate mt-0.5 ${isActive ? "text-indigo-100" : "text-slate-500"}`}>
-                  {tab.subtitle}
-                </div>
-              </div>
-            </button>
-          );
-        })}
-      </nav>
+      <AcademicSetupNav active="classes" />
 
       {activeTab !== "classes" && (
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
@@ -902,11 +650,11 @@ export default function ClassesSubjects() {
             </div>
             <button
               type="button"
-              onClick={openAddStreamModal}
+              onClick={openAssignStreamModal}
               className="px-3 py-1.5 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer text-[11px]"
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
-              <span>Add Stream</span>
+              <span>Assign Streams</span>
             </button>
           </div>
           <div className="space-y-2 max-h-[520px] overflow-y-auto pr-0.5">
@@ -914,14 +662,25 @@ export default function ClassesSubjects() {
               streamsForClass(selectedClass).map((st) => (
                 <div
                   key={st._id}
-                  className="rounded-lg border border-slate-200 bg-slate-50/40 p-3 text-xs"
+                  className="rounded-lg border border-slate-200 bg-slate-50/40 p-3 text-xs flex items-start justify-between gap-2"
                 >
-                  <div className="font-bold text-slate-900">{st.name}</div>
-                  {st.compulsorySubjectIds?.length ? (
-                    <div className="text-[10.5px] text-slate-500 mt-0.5">
-                      {st.compulsorySubjectIds.length} compulsory subjects
-                    </div>
-                  ) : null}
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 truncate">{st.name}</div>
+                    {st.compulsorySubjectIds?.length ? (
+                      <div className="text-[10.5px] text-slate-500 mt-0.5">
+                        {st.compulsorySubjectIds.length} compulsory subjects
+                      </div>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${st.name} from ${selectedClass.name}`}
+                    title={`Remove ${st.name} from this class`}
+                    onClick={() => unassignStreamFromClass(st._id)}
+                    className="p-1.5 shrink-0 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                  </button>
                 </div>
               ))
             ) : (
@@ -940,11 +699,11 @@ export default function ClassesSubjects() {
       <div className="flex items-center justify-between gap-3">
         <button
           type="button"
-          onClick={() => navigate("/school/subjects-master")}
+          onClick={() => navigate("/school/streams")}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 cursor-pointer"
         >
           <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></svg>
-          Subject Master
+          Stream Master
         </button>
         <button
           type="button"
@@ -1118,38 +877,88 @@ export default function ClassesSubjects() {
         </div>
       </div>
     )}
-    {newStreamOpen && (
+    {assignStreamOpen && selectedClass && (
       <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+        <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
             <div>
-              <h3 className="text-base font-bold text-slate-900">Add Stream</h3>
-              {selectedClass && (
-                <p className="text-xs text-slate-500 mt-0.5">For class: {selectedClass.name}</p>
+              <h3 className="text-base font-bold text-slate-900">Assign Streams to Class</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Choose from streams already created in Stream Master.
+              </p>
+            </div>
+            <button type="button" onClick={() => setAssignStreamOpen(false)} className="text-slate-400 hover:text-slate-600">✕</button>
+          </div>
+          <div className="p-5 space-y-4 overflow-y-auto">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Class (fixed)</label>
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <span className="text-sm font-bold text-slate-900 flex-1">{selectedClass.name}</span>
+                <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Locked</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                The class cannot be changed while assigning streams.
+              </p>
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-xs font-bold text-slate-700">Available Streams</p>
+                <span className="text-[10px] text-slate-400">{selectedStreamIds.length} selected</span>
+              </div>
+              {streams.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-5 text-center text-xs text-slate-400">
+                  No streams created yet. Add streams from Stream Master first.
+                </p>
+              ) : (
+                <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  {streams.map((st) => {
+                    const checked = selectedStreamIds.includes(String(st._id));
+                    return (
+                      <div
+                        key={st._id}
+                        className={`flex items-center gap-2 rounded-md border px-2.5 py-2 text-xs transition ${
+                          checked
+                            ? "border-[#4834b8] bg-indigo-50 text-[#4834b8] font-semibold"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <label className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleAssignStream(st._id)}
+                            className="w-3.5 h-3.5 accent-[#4834b8]"
+                          />
+                          <span className="truncate flex-1">{st.name}</span>
+                          {checked && <span className="text-[10px]">Assigned</span>}
+                        </label>
+                        {checked && (
+                          <button
+                            type="button"
+                            aria-label={`Remove ${st.name} from ${selectedClass.name}`}
+                            title="Remove from this class"
+                            onClick={() => unassignStreamFromClass(st._id, true)}
+                            className="p-1 shrink-0 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          >
+                            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
-            <button type="button" onClick={() => setNewStreamOpen(false)} className="text-slate-400 hover:text-slate-600">✕</button>
           </div>
-          <div className="p-5 space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Stream Name *</label>
-              <input
-                type="text"
-                value={newStreamName}
-                onChange={(e) => setNewStreamName(e.target.value)}
-                placeholder="Science , Commerce, Arts"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-          <div className="px-5 py-4 border-t border-slate-200 flex justify-end gap-2">
-            <button type="button" onClick={() => setNewStreamOpen(false)} className="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 rounded-lg">Cancel</button>
+          <div className="px-5 py-4 border-t border-slate-200 flex justify-end gap-2 shrink-0">
+            <button type="button" onClick={() => setAssignStreamOpen(false)} className="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 rounded-lg">Cancel</button>
             <button
               type="button"
-              onClick={handleAddStreams}
-              className="px-4 py-2 text-sm font-semibold text-white bg-[#4834b8] rounded-lg"
+              onClick={assignStreamsToClass}
+              disabled={streams.length === 0}
+              className="px-4 py-2 text-sm font-semibold text-white bg-[#4834b8] hover:bg-[#3a289c] rounded-lg disabled:opacity-50"
             >
-              Add Stream
+              Assign to Class
             </button>
           </div>
         </div>

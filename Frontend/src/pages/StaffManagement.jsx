@@ -1057,6 +1057,7 @@ if (form.staffRole === "other" && !form.staffRoleCustom.trim())
                     {photoPreview && (
                       <button type="button"
                         onClick={() => {
+                          if (!window.confirm("Remove this photo? This cannot be undone.")) return;
                           setPhotoFile(null);
                           setPhotoPreview(null);
                           setDirty(true);

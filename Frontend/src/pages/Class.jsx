@@ -305,6 +305,7 @@ export default function ClassPage() {
       toast.error("At least one entry is required");
       return;
     }
+    if (!window.confirm(`Remove section ${index + 1} from this class form? This cannot be undone.`)) return;
     setForm((p) => ({
       ...p,
       details: p.details.filter((_, i) => i !== index),

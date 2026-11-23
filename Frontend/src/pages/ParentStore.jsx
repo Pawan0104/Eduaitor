@@ -137,7 +137,8 @@ const ParentStore = () => {
     );
   };
 
-  const removeFromCart = (productId) => {
+  const removeFromCart = (productId, productName) => {
+    if (!window.confirm(`Remove "${productName}" from cart? This cannot be undone.`)) return;
     setCart((prev) => prev.filter((c) => c.product._id !== productId));
   };
 
@@ -431,7 +432,7 @@ const ParentStore = () => {
                     </p>
                     <button
                       type="button"
-                      onClick={() => removeFromCart(c.product._id)}
+                      onClick={() => removeFromCart(c.product._id, c.product.name)}
                       className="text-red-500 p-2"
                     >
                       <FaTrash size={12} />

@@ -48,6 +48,46 @@ const sectionDetailSchema = new mongoose.Schema(
   { _id: true },
 );
 
+const optionalGroupSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    scope: {
+      type: String,
+      enum: ["Common", "Stream"],
+      default: "Common",
+    },
+    streamId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Stream",
+      default: null,
+    },
+    streamName: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    subjectIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Subject",
+      },
+    ],
+    min: {
+      type: Number,
+      default: 1,
+    },
+    max: {
+      type: Number,
+      default: 1,
+    },
+  },
+  { _id: true },
+);
+
 const classSchema = new mongoose.Schema(
   {
     name: {
@@ -63,6 +103,12 @@ const classSchema = new mongoose.Schema(
     },
 
     details: [sectionDetailSchema],
+
+    /** Elective/optional subject groups configured for this class. */
+    optionalGroups: {
+      type: [optionalGroupSchema],
+      default: [],
+    },
 
     status: {
       type: String,

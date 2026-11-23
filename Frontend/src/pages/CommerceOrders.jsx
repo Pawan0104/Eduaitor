@@ -284,6 +284,7 @@ const CommerceOrders = () => {
   };
 
   const deleteOrder = async (order) => {
+    if (!window.confirm(`Delete order "${order.orderNumber || order.customerName || order._id}"? This cannot be undone.`)) return;
     try {
       await axios.delete(`${API}/commerce/orders/${order._id}`, {
         withCredentials: true,
@@ -646,12 +647,13 @@ const CommerceOrders = () => {
                   {form.lines.length > 1 && (
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        if (!window.confirm(`Remove line ${idx + 1} from this order? This cannot be undone.`)) return;
                         setForm((p) => ({
                           ...p,
                           lines: p.lines.filter((_, i) => i !== idx),
-                        }))
-                      }
+                        }));
+                      }}
                       className="text-red-500 text-sm"
                     >
                       Remove

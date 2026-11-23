@@ -5,7 +5,7 @@ import Teacher from "../models/teacher.js";
 import { MODULES, MODULE_KEYS } from "../constants/module.js";
 import {
   SUBMODULE_IDS,
-  SUBMODULES_BY_ID,
+  SUBMODULE_BY_ID,
   getSubmoduleIdsForModule,
 } from "../constants/submodules.js";
 import {
@@ -55,7 +55,7 @@ const validateSubmodulePermissions = (
   }
 
   const notAllowed = submodulePermissions.filter((id) => {
-    const submodule = SUBMODULES_BY_ID[id];
+    const submodule = SUBMODULE_BY_ID[id];
     if (!submodule?.module) return false;
     if (!modulePermissions.includes(submodule.module)) return true;
     if (schoolModules.length > 0 && !schoolModules.includes(submodule.module)) return true;

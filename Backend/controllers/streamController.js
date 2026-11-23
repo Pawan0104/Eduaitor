@@ -278,7 +278,10 @@ export const updateStream = async (req, res) => {
         schoolId,
         req.body.compulsorySubjectIds,
       );
-      if (!compulsorySubjectIds.length) {
+      if (
+        !compulsorySubjectIds.length &&
+        req.body?.allowEmptyCompulsorySubjects !== true
+      ) {
         return res.status(400).json({
           success: false,
           message: "Select at least one compulsory subject for this stream.",

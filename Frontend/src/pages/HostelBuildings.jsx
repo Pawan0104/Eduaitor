@@ -565,11 +565,13 @@ const HostelFormModal = ({ isEdit, form, setForm, staffList, onClose, onSubmit, 
       ),
     }));
 
-  const removeWarden = (index) =>
+  const removeWarden = (index) => {
+    if (!window.confirm("Remove this warden from the hostel? This cannot be undone.")) return;
     setForm((p) => ({
       ...p,
       wardens: p.wardens.filter((_, i) => i !== index),
     }));
+  };
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 overflow-y-auto">

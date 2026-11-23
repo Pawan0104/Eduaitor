@@ -111,6 +111,38 @@ const sanitizeDetails = (details = []) =>
     return cleaned;
   });
 
+/** Sanitize optional groups so malformed/legacy client payloads cannot corrupt the class. */
+const sanitizeOptionalGroups = (groups = []) =>
+  (Array.isArray(groups) ? groups : [])
+    .map((group) => {
+      const scope = group?.scope === "Stream" ? "Stream" : "Common";
+      const streamRef = group?.streamId ?? group?.stream?._id ?? group?.stream;
+      const min = Math.max(1, Number(group?.min) || 1);
+      const max = Math.max(min, Number(group?.max) || min);
+      const subjectIds = [
+        ...new Set(
+          (Array.isArray(group?.subjectIds) ? group.subjectIds : [])
+            .map(toIdOrNull)
+            .filter(Boolean),
+        ),
+      ];
+
+      const cleaned = {
+        name: String(group?.name || "").trim(),
+        scope,
+        streamId: scope === "Stream" ? toIdOrNull(streamRef) : null,
+        streamName: String(group?.streamName || "").trim(),
+        subjectIds,
+        min,
+        max,
+      };
+
+      const groupId = toIdOrNull(group?._id);
+      if (groupId) cleaned._id = groupId;
+      return cleaned;
+    })
+    .filter((group) => group.name && group.subjectIds.length);
+
 const escapeRegex = (value) =>
   String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -302,7 +334,7 @@ const teacherScopedClassFilter = async (req) => {
 export const createClass = async (req, res) => {
   try {
     const schoolId = req.user?.school_id;
-    let { name, details, status, streamIds } = req.body;
+    let { name, details, status, streamIds, optionalGroups } = req.body;
 
     if (!schoolId)
       return res.status(400).json({
@@ -360,6 +392,7 @@ export const createClass = async (req, res) => {
       name,
       schoolId,
       details: sanitized,
+      optionalGroups: sanitizeOptionalGroups(optionalGroups),
       status: status === "Inactive" ? "Inactive" : "Active",
     });
 
@@ -578,7 +611,7 @@ export const getClassesFlat = async (req, res) => {
 export const updateClass = async (req, res) => {
   try {
     const schoolId = req.user?.school_id;
-    const { name, details, status, streamIds } = req.body;
+    const { name, details, status, streamIds, optionalGroups } = req.body;
 
     if (!schoolId)
       return res.status(400).json({
@@ -686,6 +719,9 @@ export const updateClass = async (req, res) => {
     cls.name = name?.trim() || cls.name;
     cls.details = sanitized;
     cls.status = status === "Inactive" ? "Inactive" : status || cls.status;
+    if (optionalGroups !== undefined) {
+      cls.optionalGroups = sanitizeOptionalGroups(optionalGroups);
+    }
 
     await cls.save();
 

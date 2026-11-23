@@ -6,6 +6,7 @@ import { FiSearch } from "react-icons/fi";
 import { toast } from "react-toastify";
 import LoadingSpinner from "../components/LoadingSpinner";
 import AcademicHeaderActions from "../components/AcademicHeaderActions";
+import AcademicSetupNav from "../components/AcademicSetupNav";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -30,13 +31,6 @@ export default function SubjectsMaster() {
   // Delete subject modal state
   const [deleteSubjectOpen, setDeleteSubjectOpen] = useState(false);
   const [deleteSubject, setDeleteSubject] = useState(null);
-  // Add Stream modal state
-  const [addStreamOpen, setAddStreamOpen] = useState(false);
-  const [newStreamName, setNewStreamName] = useState("");
-  const [savingStream, setSavingStream] = useState(false);
-  const [existingStreams, setExistingStreams] = useState([]);
-  const [streamsLoading, setStreamsLoading] = useState(false);
-
   const fetchSubjects = async () => {
     try {
       setLoading(true);
@@ -52,61 +46,6 @@ export default function SubjectsMaster() {
   useEffect(() => {
     fetchSubjects();
   }, []);
-
-  const fetchStreams = async () => {
-    setStreamsLoading(true);
-    try {
-      const { data } = await axios.get(`${API}/streams/all`, {
-        withCredentials: true,
-      });
-      setExistingStreams(data?.streams || data?.data || []);
-    } catch {
-      toast.error("Failed to load streams");
-    } finally {
-      setStreamsLoading(false);
-    }
-  };
-
-  const openAddStream = () => {
-    setNewStreamName("");
-    setAddStreamOpen(true);
-    fetchStreams();
-  };
-
-  const saveStream = async () => {
-    const name = newStreamName.trim();
-    if (!name) {
-      toast.error("Stream name is required");
-      return;
-    }
-    const alreadyExists = existingStreams.some(
-      (st) => String(st.name || "").trim().toLowerCase() === name.toLowerCase(),
-    );
-    if (alreadyExists) {
-      toast.error("This stream already exists");
-      return;
-    }
-    setSavingStream(true);
-    try {
-      await axios.post(
-        `${API}/streams/create`,
-        {
-          name,
-          status: "Active",
-          compulsorySubjectIds: [],
-          allowEmptyCompulsorySubjects: true,
-        },
-        { withCredentials: true },
-      );
-      toast.success("Stream created. It is now available in Streams.");
-      setNewStreamName("");
-      await fetchStreams();
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Could not create stream");
-    } finally {
-      setSavingStream(false);
-    }
-  };
 
   const filtered = subjects.filter((s) => {
     const name = (s.name || "").toLowerCase();
@@ -144,6 +83,9 @@ export default function SubjectsMaster() {
         </div>
         <AcademicHeaderActions />
       </div>
+
+      {/* Wizard steps */}
+      <AcademicSetupNav active="subjects" />
 
       {/* Summary Stat Boxes */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -202,14 +144,6 @@ export default function SubjectsMaster() {
             <button type="button" onClick={() => { setNewSubjectName(""); setNewSubjectCode(""); setAddSubjectOpen(true); }} className="px-3.5 py-1.5 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer text-xs">
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
               Add Subject
-            </button>
-            <button type="button" onClick={openAddStream} className="px-3.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-[#4834b8] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer text-xs">
-              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
-              Add Stream
-            </button>
-            <button type="button" onClick={() => navigate("/school/compulsory-subjects")} className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-[#4834b8] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer text-xs">
-              Assign to Class
-              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
             </button>
           </div>
         </div>
@@ -305,16 +239,26 @@ export default function SubjectsMaster() {
       </div>
 
       {/* Bottom step navigation */}
-      <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex items-center justify-between gap-3 text-xs">
+      <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
         <span className="font-semibold text-slate-500">Subjects Master · Subject Catalog</span>
-        <button
-          type="button"
-          onClick={() => navigate("/school/classes-subjects")}
-          className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <span>Next: Step 1 . Class &amp; Section</span>
-          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate("/school/compulsory-subjects")}
+            className="px-4 py-2 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-[#4834b8] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>Assign to Class</span>
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/school/streams")}
+            className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>Next: Stream Master</span>
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+          </button>
+        </div>
       </div>
     </div>
     {addSubjectOpen && (
@@ -356,7 +300,7 @@ export default function SubjectsMaster() {
               onClick={async () => {
                 if (!newSubjectName.trim()) { toast.error("Subject name is required"); return; }
                 try {
-                  await axios.post(`${API}/subjects/create`, { name: newSubjectName.trim(), status: "Active" }, { withCredentials: true });
+                  await axios.post(`${API}/subjects/create`, { name: newSubjectName.trim(), code: newSubjectCode.trim(), status: "Active" }, { withCredentials: true });
                   toast.success("Subject added successfully!");
                   setAddSubjectOpen(false);
                   fetchSubjects();
@@ -450,7 +394,7 @@ export default function SubjectsMaster() {
               onClick={async () => {
                 if (!editSubjectName.trim()) { toast.error("Subject name is required"); return; }
                 try {
-                  await axios.put(`${API}/subjects/${editSubject._id}`, { name: editSubjectName.trim() }, { withCredentials: true });
+                  await axios.put(`${API}/subjects/update/${editSubject._id}`, { name: editSubjectName.trim(), code: editSubjectCode.trim() }, { withCredentials: true });
                   toast.success("Subject updated successfully!");
                   setEditSubjectOpen(false);
                   fetchSubjects();
@@ -484,7 +428,7 @@ export default function SubjectsMaster() {
               onClick={async () => {
                 if (!deleteSubject) return;
                 try {
-                  await axios.delete(`${API}/subjects/${deleteSubject._id}`, { withCredentials: true });
+                  await axios.delete(`${API}/subjects/delete/${deleteSubject._id}`, { withCredentials: true });
                   toast.success("Subject deleted successfully!");
                   setDeleteSubjectOpen(false);
                   setDeleteSubject(null);
@@ -496,82 +440,6 @@ export default function SubjectsMaster() {
               className="px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
             >
               Confirm Delete
-            </button>
-          </div>
-        </div>
-      </div>
-    )}
-    {addStreamOpen && (
-      <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl w-full max-w-md shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">Streams</h3>
-              <p className="text-xs text-slate-500 mt-0.5">Add a new stream or review streams already created.</p>
-            </div>
-            <button type="button" onClick={() => setAddStreamOpen(false)} className="text-slate-400 hover:text-slate-600">✕</button>
-          </div>
-          <div className="p-5 space-y-4 overflow-y-auto">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Stream Name *</label>
-              <input
-                type="text"
-                autoFocus
-                value={newStreamName}
-                onChange={(e) => setNewStreamName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    saveStream();
-                  }
-                }}
-                placeholder="e.g. Science, Commerce, Arts"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-xs font-bold text-slate-700">Already added streams</p>
-                <span className="text-[10px] text-slate-400">{existingStreams.length}</span>
-              </div>
-              {streamsLoading ? (
-                <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-4 text-center text-xs text-slate-400">
-                  Loading streams...
-                </p>
-              ) : existingStreams.length === 0 ? (
-                <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-4 text-center text-xs text-slate-400">
-                  No streams added yet.
-                </p>
-              ) : (
-                <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
-                  {existingStreams.map((st) => (
-                    <div
-                      key={st._id}
-                      className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5"
-                    >
-                      <span className="truncate text-sm text-slate-700">{st.name}</span>
-                      <span
-                        className={`text-[10px] font-semibold ${
-                          st.status === "Inactive" ? "text-slate-400" : "text-emerald-600"
-                        }`}
-                      >
-                        {st.status || "Active"}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-          <div className="px-5 py-4 border-t border-slate-200 flex justify-end gap-2 shrink-0">
-            <button type="button" onClick={() => setAddStreamOpen(false)} className="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 rounded-lg">Cancel</button>
-            <button
-              type="button"
-              onClick={saveStream}
-              disabled={savingStream}
-              className="px-4 py-2 text-sm font-semibold text-white bg-[#4834b8] hover:bg-[#3a289c] rounded-lg disabled:opacity-60"
-            >
-              {savingStream ? "Saving..." : "Add Stream"}
             </button>
           </div>
         </div>
