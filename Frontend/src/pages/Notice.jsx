@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useState, useEffect } from "react";
 import {
   FiBell,
@@ -127,7 +128,7 @@ export default function Notice() {
       });
 
       if (data.success) {
-        setClasses(data.classes || []);
+        setClasses(sortClassesByName(data.classes || []));
       } else {
         toast.error(data.message || "Failed to load classes");
       }

@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import {
@@ -66,7 +67,7 @@ function Syllabus() {
         const res = await axios.get(url, {
           withCredentials: true,
         });
-        setClasses(res.data.classes || []);
+        setClasses(sortClassesByName(res.data.classes || []));
       } catch (err) {
         console.error("Error fetching classes:", err);
       }

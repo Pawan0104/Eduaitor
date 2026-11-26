@@ -23,6 +23,7 @@ import ProfileSheet from "./ProfileSheet";
 import DomI18n from "./DomI18n";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { DashboardRoleProvider } from "../context/DashboardRoleContext.jsx";
 import { API } from "../config/api";
 
 /* ─── Role → menu hub path ──────────────────────────────────── */
@@ -195,11 +196,12 @@ const AdminLayout = () => {
   const closeSidebar = () => setSidebarOpen(false);
 
   return (
-    <div className="app-shell h-screen bg-[rgb(var(--bg))] overflow-hidden flex flex-col">
-      <Topbar
-        menuPath={menuPath}
-        onMenuClick={() => setSidebarOpen(true)}
-      />
+    <DashboardRoleProvider>
+      <div className="app-shell h-screen bg-[rgb(var(--bg))] overflow-hidden flex flex-col">
+        <Topbar
+          menuPath={menuPath}
+          onMenuClick={() => setSidebarOpen(true)}
+        />
 
       <div className="flex flex-1 overflow-hidden min-h-0 relative">
         {/* Slide-in sidebar drawer (all breakpoints) */}
@@ -213,7 +215,7 @@ const AdminLayout = () => {
             onClick={closeSidebar}
           />
           <aside
-            className={`absolute left-0 top-0 h-full w-72 max-w-[85vw] bg-[rgb(var(--surface))] shadow-2xl transform transition-transform duration-300 ease-out ${
+            className={`absolute left-0 top-0 h-full w-[236px] max-w-[85vw] bg-white shadow-2xl transform transition-transform duration-300 ease-out ${
               sidebarOpen ? "translate-x-0" : "-translate-x-full"
             }`}
           >
@@ -221,7 +223,12 @@ const AdminLayout = () => {
           </aside>
         </div>
 
-        <main className="app-main flex-1 overflow-y-auto overscroll-y-contain">
+        {/* Persistent reference-style sidebar on desktop */}
+        <div className="hidden lg:block lg:fixed lg:left-0 lg:top-16 lg:bottom-0 lg:z-30 lg:w-[236px] print:hidden">
+          <Sidebar closeSidebar={closeSidebar} unreadMessages={unreadMessages} />
+        </div>
+
+        <main className="app-main flex-1 overflow-y-auto overscroll-y-contain lg:ml-[236px]">
           <div className="app-main-pad px-3 sm:px-4 md:px-6 lg:px-8 py-3 lg:py-6 pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pb-8">
             <DomI18n className="max-w-400 mx-auto">
               <Outlet />
@@ -232,8 +239,9 @@ const AdminLayout = () => {
 
       <BottomNav items={navItems} className="lg:hidden" />
 
-      {showProfile && <ProfileSheet onClose={() => setShowProfile(false)} />}
-    </div>
+        {showProfile && <ProfileSheet onClose={() => setShowProfile(false)} />}
+      </div>
+    </DashboardRoleProvider>
   );
 };
 

@@ -22,6 +22,7 @@ import {
   isDuplicateKeyError,
   duplicateKeyMessage,
 } from "../utils/emailUnique.js";
+import { validateStaffDob } from "../utils/dobValidation.js";
 
 /* ================= GENERATE TEACHER ID ================= */
 
@@ -44,6 +45,13 @@ export const createTeacher = async (req, res) => {
         success: false,
         message: "School ID is required",
       });
+    }
+
+    if (req.body.dob !== undefined && req.body.dob !== null && String(req.body.dob).trim()) {
+      const dobError = validateStaffDob(req.body.dob, { label: "Teacher" });
+      if (dobError) {
+        return res.status(400).json({ success: false, message: dobError });
+      }
     }
 
     const files = req.files || {};
@@ -352,6 +360,13 @@ export const updateTeacher = async (req, res) => {
     const safeSchoolId = Array.isArray(schoolId) ? schoolId[0] : schoolId;
 
     const { photo: _photoFromBody, ...safeBody } = req.body;
+
+    if (safeBody.dob !== undefined && safeBody.dob !== null && String(safeBody.dob).trim()) {
+      const dobError = validateStaffDob(safeBody.dob, { label: "Teacher" });
+      if (dobError) {
+        return res.status(400).json({ success: false, message: dobError });
+      }
+    }
 
     const teacher = await Teacher.findOne({
       _id: req.params.id,

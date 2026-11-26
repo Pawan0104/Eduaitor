@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -118,7 +119,7 @@ export default function Assignment() {
         withCredentials: true,
       });
       const data = res.data.data || [];
-      setClasses(data);
+      setClasses(sortClassesByName(data));
       if (!data.length) setError("No classes found.");
     } catch (err) {
       setError(err?.response?.data?.message || "Failed to load classes");

@@ -74,6 +74,13 @@ const registrationSchema = new mongoose.Schema(
       default: null,
     },
     stream: { type: String, default: "" },
+    optionalSubjectIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Subject",
+        default: [],
+      },
+    ],
 
     parentName: { type: String, required: true, trim: true },
     parentMobile: { type: String, required: true, trim: true },

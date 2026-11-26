@@ -1,313 +1,336 @@
-import { Fragment, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "react-toastify";
 import {
   Check,
-  Eye,
-  Minus,
+  Loader2,
   Plus,
   RotateCcw,
+  Save,
   Search,
   Shield,
   ShieldCheck,
   Users,
   X,
 } from "lucide-react";
-import { SUBMODULES_BY_MODULE } from "../constants/submodules.js";
+import api from "../config/axios";
+import { useAuth } from "../context/AuthContext";
+import { MODULES } from "../constants/module.js";
+import ModulePermissionTree from "../components/ModulePermissionTree.jsx";
+import {
+  SUBMODULE_BY_ID,
+  getSubmoduleIdsForModule,
+} from "../constants/submodules.js";
+import { expandSubmoduleIds } from "../utils/submodulePermissions.js";
 
-const ROLES = [
-  { name: "School Admin", modules: 25, total: 25, category: "Admin", actions: 125, description: "Full school-wide administrator access to every ERP module and action." },
-  { name: "Principal / Vice Principal", modules: 25, total: 25, category: "Teaching", actions: 88, description: "Complete academic and administrative oversight with focused teaching controls." },
-  { name: "Teacher", modules: 13, total: 25, category: "Teaching", actions: 42, description: "Classroom teacher with attendance, timetable, syllabus, homework, exams, certificates & parent notices." },
-  { name: "Subject Teacher", modules: 10, total: 25, category: "Teaching", actions: 27, description: "Subject-level access for lesson planning, marks entry and homework." },
-  { name: "Academic Coordinator / HOD", modules: 16, total: 25, category: "Teaching", actions: 63, description: "Department head access to curriculum, exams, teachers and academic reports." },
-  { name: "PTI / Sports & Activity Coach", modules: 7, total: 25, category: "Teaching", actions: 19, description: "Sports, physical education and activity management access." },
-  { name: "Office Assistant / Clerk", modules: 8, total: 25, category: "Non-Teaching", actions: 26, description: "Front-office records, admissions support and daily school operations." },
-  { name: "Accountant / Fee Desk", modules: 6, total: 25, category: "Non-Teaching", actions: 19, description: "Fee collection, receipts, dues and account ledger access." },
-  { name: "Librarian", modules: 4, total: 25, category: "Non-Teaching", actions: 12, description: "Library catalog, book issue/return and overdue register access." },
-  { name: "Admission Counselor", modules: 5, total: 25, category: "Non-Teaching", actions: 14, description: "Lead management, enquiry follow-ups and admission form access." },
-  { name: "Transport & Fleet Incharge", modules: 4, total: 25, category: "Non-Teaching", actions: 13, description: "Bus routes, stops, drivers and vehicle log management access." },
-  { name: "Hostel Warden", modules: 5, total: 25, category: "Non-Teaching", actions: 18, description: "Hostel rooms, boarders, mess roster and gate pass access." },
-  { name: "IT & ERP Administrator", modules: 25, total: 25, category: "Non-Teaching", actions: 125, description: "Technical administrator with full ERP configuration and audit access." },
-  { name: "Lab Attendant / Support Staff", modules: 3, total: 25, category: "Non-Teaching", actions: 9, description: "Inventory and basic support-module access." },
-];
-
-const MODULE_ACCESS = [
-  { id: "student_management", name: "Student Management", category: "Academics", description: "Student directory, profiles, status updates, progression & class records.", access: [1, 0, 1, 0, 1] },
-  { id: "admissions_registrations", name: "Admissions & Registrations", category: "Finance & Admin", description: "Inquiry leads, admission forms, entrance verification & follow-ups.", access: [0, 0, 0, 0, 0] },
-  { id: "classes_sections", name: "Classes & Sections", category: "Academics", description: "Class structure, sections, capacity, streams & class teacher setup.", access: [1, 0, 0, 0, 0] },
-  { id: "subjects_groups", name: "Subjects & Groups", category: "Academics", description: "Subject master, common/stream compulsory & optional elective groups.", access: [1, 0, 0, 0, 0] },
-  { id: "staff_management", name: "Staff & Teacher Management", category: "Administration", description: "Teaching and non-teaching staff directory, onboarding & credentials.", access: [0, 0, 0, 0, 0] },
-  { id: "access_control", name: "Access Control & Roles", category: "Administration", description: "Role definitions and granular view/create/edit/delete/export permissions.", access: [0, 0, 0, 0, 0] },
-  { id: "attendance", name: "Attendance", category: "Academics", description: "Daily student & staff attendance marking, leaves & monthly summaries.", access: [1, 1, 1, 0, 1] },
-  { id: "timetable", name: "Timetable", category: "Academics", description: "Section-wise period schedules, teacher substitution & bell timings.", access: [1, 0, 0, 0, 0] },
-  { id: "syllabus", name: "Syllabus", category: "Academics", description: "Term-wise curriculum units, chapter progress & lesson plans.", access: [1, 1, 1, 0, 1] },
-  { id: "exam_management", name: "Exam Management", category: "Academics", description: "Exam schedules, marks entry, grade sheets & result publication.", access: [1, 1, 1, 0, 1] },
-  { id: "homework", name: "Homework", category: "Academics", description: "Daily class homework publishing and submission verification.", access: [1, 1, 1, 1, 1] },
-  { id: "assignments", name: "Assignments", category: "Academics", description: "Subject projects, practical assignments & rubric grading.", access: [1, 1, 1, 1, 1] },
-  { id: "diary", name: "Diary", category: "Academics", description: "Digital student diary notes and teacher-parent daily remarks.", access: [1, 1, 1, 1, 1] },
-  { id: "certificates", name: "Certificates", category: "Finance & Admin", description: "Bonafide, Character, Transfer Certificate (TC) & Migration issuance.", access: [1, 1, 0, 0, 1] },
-  { id: "fee_management", name: "Fee Management", category: "Finance & Admin", description: "Fee slabs, receipt collection, dues tracking & concession approvals.", access: [0, 0, 0, 0, 0] },
-  { id: "payroll_accounts", name: "Payroll & Accounts", category: "Finance & Admin", description: "Monthly staff salary sheets, vouchers & institutional ledger.", access: [0, 0, 0, 0, 0] },
-  { id: "commerce_suite", name: "School Commerce Suite", category: "Finance & Admin", description: "Uniform, books, stationery counter billing & stock reconciliation.", access: [0, 0, 0, 0, 0] },
-  { id: "transport_management", name: "Transport Management", category: "Operations", description: "Bus routes, stop allocations, driver rosters & vehicle logs.", access: [0, 0, 0, 0, 0] },
-  { id: "bus_gps", name: "Bus GPS Tracking", category: "Operations", description: "Live route status, trip alerts & pickup/drop verification.", access: [0, 0, 0, 0, 0] },
-  { id: "hostel_management", name: "Hostel Management", category: "Operations", description: "Hostel rooms, mess roster, warden duty log & boarder gate passes.", access: [0, 0, 0, 0, 0] },
-  { id: "library", name: "Library", category: "Operations", description: "Book catalog, barcode issue/return & overdue fine register.", access: [0, 0, 0, 0, 0] },
-  { id: "house_allocation", name: "House Allocation", category: "Operations", description: "Student house allotment, inter-house events & points tally.", access: [0, 0, 0, 0, 0] },
-  { id: "inventory_assets", name: "Inventory & Assets", category: "Operations", description: "Lab equipment, furniture stock, procurement & maintenance logs.", access: [0, 0, 0, 0, 0] },
-  { id: "notices_communication", name: "Notices & Communication", category: "Academics", description: "School circulars, SMS/WhatsApp alerts, calendar & event announcements.", access: [1, 1, 1, 0, 1] },
-  { id: "reports_analytics", name: "Reports & Analytics", category: "Finance & Admin", description: "Optional subject student lists, class strength & exportable registers.", access: [1, 0, 0, 0, 1] },
-];
-
-/** Link this screen's legacy module cards to the canonical sub-module registry. */
-const MODULE_KEY_BY_ACCESS_ID = {
-  student_management: "students",
-  admissions_registrations: "leads",
-  classes_sections: "classes",
-  subjects_groups: "classes",
-  staff_management: "staff",
-  access_control: "staff",
-  attendance: "attendance",
-  timetable: "timetable",
-  syllabus: "syllabus",
-  exam_management: "exams",
-  homework: "assignments",
-  assignments: "assignments",
-  diary: "diary",
-  certificates: "certificates",
-  fee_management: "fees",
-  payroll_accounts: "fees",
-  commerce_suite: "commerce",
-  transport_management: "transport",
-  bus_gps: "gpsTracking",
-  hostel_management: "hostel",
-  library: "library",
-  house_allocation: "house",
-  inventory_assets: null,
-  notices_communication: "notices",
-  reports_analytics: null,
+const emptyPermissionForm = {
+  name: "",
+  description: "",
+  permissions: [],
+  submodulePermissions: [],
 };
 
-const getChildrenForModule = (moduleId) => {
-  const key = MODULE_KEY_BY_ACCESS_ID[moduleId];
-  return key ? SUBMODULES_BY_MODULE[key] || [] : [];
+/** Backend treats an empty submodule list as "all under selected modules". */
+const normalizePermissionState = (permissions = [], submodulePermissions = null) => {
+  const modules = Array.isArray(permissions) ? permissions : [];
+  return {
+    permissions: [...modules],
+    submodulePermissions: expandSubmoduleIds(
+      modules,
+      Array.isArray(submodulePermissions) && submodulePermissions.length > 0
+        ? submodulePermissions
+        : null,
+    ),
+  };
 };
 
-const ACTION_LABELS = ["View", "Create", "Edit", "Delete", "Export"];
+const toggleModuleFor = (state, key) => {
+  const enabled = state.permissions.includes(key);
+  const children = getSubmoduleIdsForModule(key);
 
-const LEVELS = {
-  Full: [1, 1, 1, 1, 1],
-  Std: [1, 1, 1, 0, 1],
-  View: [1, 0, 0, 0, 0],
-  Off: [0, 0, 0, 0, 0],
+  return {
+    ...state,
+    permissions: enabled
+      ? state.permissions.filter((item) => item !== key)
+      : [...state.permissions, key],
+    submodulePermissions: enabled
+      ? state.submodulePermissions.filter((id) => !children.includes(id))
+      : [...new Set([...state.submodulePermissions, ...children])],
+  };
 };
 
-/** Sub-modules inherit their parent module's action grants by default. */
-const defaultSubmoduleMatrix = (parentMatrix) =>
-  MODULE_ACCESS.reduce((acc, m) => {
-    const inherited = parentMatrix?.[m.id] ? [...parentMatrix[m.id]] : [...LEVELS.View];
-    acc[m.id] = getChildrenForModule(m.id).reduce((rows, child) => {
-      rows[child.id] = [...inherited];
-      return rows;
-    }, {});
-    return acc;
-  }, {});
+const toggleSubmoduleFor = (state, id) => {
+  const parent = SUBMODULE_BY_ID[id]?.module;
+  const nextSubmodules = state.submodulePermissions.includes(id)
+    ? state.submodulePermissions.filter((item) => item !== id)
+    : [...state.submodulePermissions, id];
+  const parentStillGranted =
+    !parent ||
+    nextSubmodules.some((item) => SUBMODULE_BY_ID[item]?.module === parent);
 
-const STAFF = [
-  ["STF-020", "Mrs. Meenakshi Sharma", "Teacher", true],
-  ["STF-001", "Mrs. Sunita Sharma", "Teacher", true],
-  ["STF-002", "Mr. Arvind Joshi", "Teacher", false],
-  ["STF-003", "Pt. Rameshwar Dixit", "Academic Coordinator / HOD", true],
-  ["STF-004", "Acharya Vedprakash Shastri", "Academic Coordinator / HOD", false],
-  ["STF-005", "Mr. Vikram Singh Rathore", "Subject Teacher", false],
-  ["STF-006", "Mrs. Kavita Agarwal", "Teacher", false],
-  ["STF-007", "Dr. Mahendra Pareek", "Teacher", false],
-  ["STF-008", "Mr. Deepak Khandelwal", "Subject Teacher", false],
-  ["STF-009", "Dr. Anjali Choudhary", "Subject Teacher", false],
-  ["STF-010", "Mr. Manoj Kumar Saini", "Teacher", false],
-  ["STF-011", "Mr. Sanjay Taparia", "Teacher", false],
-  ["STF-012", "Mrs. Priya Bhargava", "Subject Teacher", false],
-  ["STF-013", "Mr. Raghuveer Singh", "Teacher", false],
-  ["STF-014", "Ms. Rekha Vyas", "Subject Teacher", false],
-  ["STF-015", "Mr. Rohitashva Verma", "Subject Teacher", true],
-  ["STF-016", "Mr. Rajendra Poonia", "PTI / Sports & Activity Coach", false],
-  ["STF-017", "Mr. Pankaj Sharma", "Office Assistant / Clerk", false],
-  ["STF-018", "Mr. Mohan Lal Jangid", "Accountant / Fee Desk", false],
-  ["STF-019", "Mrs. Geeta Devi", "Librarian", false],
-];
-
-const effectiveLabel = (a) => {
-  if (a.every((v) => !v)) return "No Access";
-  if (a.every((v) => v)) return "Full Access";
-  if (a[0] && !a[1] && !a[2] && !a[3] && !a[4]) return "View Only";
-  return a
-    .map((v, i) => (v ? ACTION_LABELS[i] : null))
-    .filter(Boolean)
-    .join(" · ");
+  return {
+    ...state,
+    permissions: parentStillGranted
+      ? state.permissions
+      : state.permissions.filter((key) => key !== parent),
+    submodulePermissions: nextSubmodules,
+  };
 };
 
-const defaultMatrixFor = (role) => {
-  if ((role.baseRole || role.name) === "Teacher") {
-    return MODULE_ACCESS.reduce((acc, m) => ({ ...acc, [m.id]: [...m.access] }), {});
-  }
-  return MODULE_ACCESS.reduce((acc, m, i) => {
-    const on = i < role.modules;
-    const base =
-      role.category === "Admin"
-        ? [1, 1, 1, 1, 1]
-        : role.category === "Teaching"
-          ? [1, 1, 1, 0, 1]
-          : [1, 0, 0, 0, 0];
-    return { ...acc, [m.id]: on ? [...base] : [0, 0, 0, 0, 0] };
-  }, {});
+const applyAllFor = (modules, enabled) => {
+  const keys = enabled ? modules.map((m) => m.key) : [];
+  return {
+    permissions: keys,
+    submodulePermissions: enabled
+      ? keys.flatMap((key) => getSubmoduleIdsForModule(key))
+      : [],
+  };
 };
+
+const sameList = (a = [], b = []) =>
+  JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 
 const AccessControlRbac = () => {
-  const navigate = useNavigate();
+  const { user } = useAuth();
+  const authModules = useMemo(
+    () => MODULES.filter((m) => user?.subscribed_modules?.includes(m.key)),
+    [user?.subscribed_modules],
+  );
+
   const [activeTab, setActiveTab] = useState("roles");
-  const [roleFilter, setRoleFilter] = useState("All");
-  const [selectedRoleName, setSelectedRoleName] = useState("Teacher");
-  const [moduleFilter, setModuleFilter] = useState("All");
-  const [moduleQuery, setModuleQuery] = useState("");
-  const [roles, setRoles] = useState(ROLES);
-  const initialMatrix = useMemo(() => defaultMatrixFor(ROLES[2]), []);
-  const [matrix, setMatrix] = useState(initialMatrix);
-  const [expandedModules, setExpandedModules] = useState(() => new Set());
-  const [submoduleMatrix, setSubmoduleMatrix] = useState(() =>
-    defaultSubmoduleMatrix(initialMatrix),
-  );
+  const [roles, setRoles] = useState([]);
+  const [modules, setModules] = useState(authModules);
+  const [staff, setStaff] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [roleForm, setRoleForm] = useState(emptyPermissionForm);
+
   const [createOpen, setCreateOpen] = useState(false);
-  const [newRole, setNewRole] = useState({
-    name: "",
-    category: "Teaching",
-    basedOn: "Teacher",
-    description: "",
-  });
+  const [newRole, setNewRole] = useState({ name: "", description: "", basedOn: "" });
 
-  const selectedRole = roles.find((r) => r.name === selectedRoleName) || ROLES[2];
+  const [staffQuery, setStaffQuery] = useState("");
+  const [accessModal, setAccessModal] = useState(null);
 
-  const filteredRoles = useMemo(
-    () => roles.filter((r) => roleFilter === "All" || r.category === roleFilter),
-    [roles, roleFilter],
-  );
+  const selectedRole = roles.find((r) => String(r._id) === String(selectedRoleId));
 
-  const visibleModules = useMemo(() => {
-    const q = moduleQuery.trim().toLowerCase();
-    return MODULE_ACCESS.filter((m) => {
-      if (moduleFilter !== "All" && m.category !== moduleFilter) return false;
-      if (!q) return true;
-      return `${m.name} ${m.description}`.toLowerCase().includes(q);
-    });
-  }, [moduleFilter, moduleQuery]);
+  const load = async () => {
+    try {
+      setLoading(true);
+      const [rolesRes, modulesRes, staffRes] = await Promise.all([
+        api.get("/school-staff-roles"),
+        api.get("/school-staff-roles/modules"),
+        api.get("/staff").catch(() => ({ data: { data: [] } })),
+      ]);
 
-  const enabledModules = Object.values(matrix).filter((a) => a.some(Boolean)).length;
-  const actionGrants = Object.values(matrix).reduce((sum, a) => sum + a.filter(Boolean).length, 0);
-
-  const submoduleMatrixForLevel = (level) =>
-    MODULE_ACCESS.reduce((acc, m) => {
-      acc[m.id] = getChildrenForModule(m.id).reduce((rows, child) => {
-        rows[child.id] = [...LEVELS[level]];
-        return rows;
-      }, {});
-      return acc;
-    }, {});
-
-  const toggleExpanded = (moduleId) => {
-    setExpandedModules((current) => {
-      const next = new Set(current);
-      if (next.has(moduleId)) next.delete(moduleId);
-      else next.add(moduleId);
-      return next;
-    });
+      const apiRoles = rolesRes.data?.data || [];
+      const apiModules = modulesRes.data?.data || [];
+      setRoles(apiRoles);
+      setModules(apiModules.length ? apiModules : authModules);
+      setStaff(staffRes.data?.data || []);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to load access control data");
+    } finally {
+      setLoading(false);
+    }
   };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!roles.length) {
+      setSelectedRoleId("");
+      return;
+    }
+    if (!roles.some((role) => String(role._id) === String(selectedRoleId))) {
+      setSelectedRoleId(String(roles[0]._id));
+    }
+  }, [roles, selectedRoleId]);
+
+  useEffect(() => {
+    if (!selectedRole) {
+      setRoleForm(emptyPermissionForm);
+      return;
+    }
+    setRoleForm({
+      name: selectedRole.name || "",
+      description: selectedRole.description || "",
+      ...normalizePermissionState(
+        selectedRole.permissions || [],
+        selectedRole.submodulePermissions || [],
+      ),
+    });
+  }, [selectedRole]);
+
+  const roleDirty = useMemo(() => {
+    if (!selectedRole) return false;
+    const baseline = normalizePermissionState(
+      selectedRole.permissions || [],
+      selectedRole.submodulePermissions || [],
+    );
+    return (
+      roleForm.name !== (selectedRole.name || "") ||
+      roleForm.description !== (selectedRole.description || "") ||
+      !sameList(roleForm.permissions, baseline.permissions) ||
+      !sameList(roleForm.submodulePermissions, baseline.submodulePermissions)
+    );
+  }, [selectedRole, roleForm]);
+
+  const filteredStaff = useMemo(() => {
+    const q = staffQuery.trim().toLowerCase();
+    if (!q) return staff;
+    return staff.filter((member) =>
+      `${member.fullName || ""} ${member.staffId || ""} ${member.email || ""} ${member.customRoleName || ""}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [staff, staffQuery]);
+
+  const individualOverrides = staff.filter(
+    (member) =>
+      member.model !== "Driver" &&
+      !member.customRoleId &&
+      Array.isArray(member.permissions) &&
+      member.permissions.length > 0,
+  ).length;
 
   const selectRole = (role) => {
-    const nextMatrix = defaultMatrixFor(role);
-    setSelectedRoleName(role.name);
-    setMatrix(nextMatrix);
-    setSubmoduleMatrix(defaultSubmoduleMatrix(nextMatrix));
-    setModuleFilter("All");
-    setModuleQuery("");
+    setSelectedRoleId(String(role._id));
   };
 
-  const setLevel = (moduleId, level) => {
-    setMatrix((p) => ({ ...p, [moduleId]: [...LEVELS[level]] }));
-    setSubmoduleMatrix((p) => ({
-      ...p,
-      [moduleId]: getChildrenForModule(moduleId).reduce((rows, child) => {
-        rows[child.id] = [...LEVELS[level]];
-        return rows;
-      }, {}),
-    }));
+  const saveRole = async () => {
+    if (!selectedRole) return toast.error("Select a role first");
+    if (!roleForm.name.trim()) return toast.error("Role name is required");
+    if (roleForm.permissions.length === 0) {
+      return toast.error("Select at least one module permission");
+    }
+
+    try {
+      setSaving(true);
+      await api.put(`/school-staff-roles/${selectedRole._id}`, {
+        name: roleForm.name.trim(),
+        description: roleForm.description.trim(),
+        permissions: roleForm.permissions,
+        submodulePermissions: roleForm.submodulePermissions,
+      });
+      toast.success("Role permissions saved — assigned staff were updated");
+      await load();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not save role permissions");
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const toggleAction = (moduleId, index) =>
-    setMatrix((p) => ({
-      ...p,
-      [moduleId]: p[moduleId].map((v, i) => (i === index ? (v ? 0 : 1) : v)),
-    }));
-
-  const toggleSubmoduleAction = (moduleId, childId, index) =>
-    setSubmoduleMatrix((p) => ({
-      ...p,
-      [moduleId]: {
-        ...p[moduleId],
-        [childId]: (p[moduleId]?.[childId] || []).map((v, i) =>
-          i === index ? (v ? 0 : 1) : v,
-        ),
-      },
-    }));
-
-  const setSubmoduleLevel = (moduleId, childId, level) =>
-    setSubmoduleMatrix((p) => ({
-      ...p,
-      [moduleId]: {
-        ...p[moduleId],
-        [childId]: [...LEVELS[level]],
-      },
-    }));
-
-  const applySubmoduleLevel = (moduleId, level) =>
-    setSubmoduleMatrix((p) => ({
-      ...p,
-      [moduleId]: getChildrenForModule(moduleId).reduce((rows, child) => {
-        rows[child.id] = [...LEVELS[level]];
-        return rows;
-      }, {}),
-    }));
-
-  const applyAll = (level) => {
-    setMatrix(
-      MODULE_ACCESS.reduce((acc, m) => ({ ...acc, [m.id]: [...LEVELS[level]] }), {}),
-    );
-    setSubmoduleMatrix(submoduleMatrixForLevel(level));
+  const resetRole = () => {
+    if (!selectedRole) return;
+    setRoleForm({
+      name: selectedRole.name || "",
+      description: selectedRole.description || "",
+      ...normalizePermissionState(
+        selectedRole.permissions || [],
+        selectedRole.submodulePermissions || [],
+      ),
+    });
   };
 
-  const resetDefault = () => {
-    const nextMatrix = defaultMatrixFor(selectedRole);
-    setMatrix(nextMatrix);
-    setSubmoduleMatrix(defaultSubmoduleMatrix(nextMatrix));
+  const openCreateRole = () => {
+    setNewRole({
+      name: "",
+      description: "",
+      basedOn: selectedRole ? String(selectedRole._id) : String(roles[0]?._id || ""),
+    });
+    setCreateOpen(true);
   };
 
-  const createRole = () => {
+  const createRole = async () => {
     const name = newRole.name.trim();
-    if (!name) return;
-    const base = roles.find((r) => r.name === newRole.basedOn) || ROLES[2];
-    const created = {
-      name,
-      modules: base.modules,
-      total: 25,
-      category: newRole.category,
-      actions: base.actions,
-      description:
-        newRole.description.trim() ||
-        `Custom ${newRole.category.toLowerCase()} role based on ${base.name}.`,
-      baseRole: base.name,
+    if (!name) return toast.error("Role name is required");
+    if (modules.length === 0) return toast.error("No modules are available for this school");
+
+    const baseRole = roles.find((r) => String(r._id) === String(newRole.basedOn));
+    const baseState = baseRole
+      ? normalizePermissionState(baseRole.permissions || [], baseRole.submodulePermissions || [])
+      : applyAllFor(modules, true);
+    const permissions = baseState.permissions.length
+      ? baseState.permissions
+      : modules.map((m) => m.key);
+    const submodulePermissions = permissions.length
+      ? baseState.submodulePermissions
+      : permissions.flatMap((key) => getSubmoduleIdsForModule(key));
+
+    try {
+      setSaving(true);
+      const res = await api.post("/school-staff-roles", {
+        name,
+        description: newRole.description.trim(),
+        permissions,
+        submodulePermissions,
+        isActive: true,
+      });
+      const createdId = String(res.data?.data?._id || "");
+      toast.success("Role created");
+      setCreateOpen(false);
+      await load();
+      if (createdId) setSelectedRoleId(createdId);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not create role");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openManageAccess = (member) => {
+    if (member.model === "Driver") {
+      toast.info("Drivers do not carry ERP module permissions.");
+      return;
+    }
+    setAccessModal({
+      member,
+      ...normalizePermissionState(member.permissions || [], member.submodulePermissions || []),
+    });
+  };
+
+  const saveAccess = async () => {
+    if (!accessModal) return;
+    if (accessModal.permissions.length === 0) {
+      return toast.error("Select at least one module permission");
+    }
+
+    const { member } = accessModal;
+    const payload = {
+      permissions: accessModal.permissions,
+      submodulePermissions: accessModal.submodulePermissions,
+      // Direct per-person access must win over any legacy role link; saving a
+      // role later will not silently overwrite these individual choices.
+      customRoleId: "",
     };
-    setRoles((p) => (p.some((r) => r.name === name) ? p : [...p, created]));
-    selectRole(created);
-    setNewRole({ name: "", category: newRole.category, basedOn: newRole.basedOn, description: "" });
-    setCreateOpen(false);
+
+    if (member.model === "Teacher") {
+      payload.subjects = member.subjects || [];
+      payload.assignedClasses = (member.assignedClasses || []).map((item) =>
+        typeof item === "object" ? item._id : item,
+      );
+    }
+
+    try {
+      setSaving(true);
+      const url =
+        member.model === "Teacher"
+          ? `/teachers/${member._id}`
+          : `/staff/${member._id}`;
+      await api.put(url, payload);
+      toast.success(`Access saved for ${member.fullName || member.email || "user"}`);
+      setAccessModal(null);
+      await load();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not save user access");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const tabButton = (active) =>
@@ -315,10 +338,8 @@ const AccessControlRbac = () => {
       active ? "bg-white text-[#4834b8] shadow-xs" : "text-slate-600 hover:text-slate-900"
     }`;
 
-  const filterButton = (active) =>
-    `px-2.5 py-1 rounded-md font-semibold transition cursor-pointer whitespace-nowrap ${
-      active ? "bg-white text-[#4834b8] shadow-xs" : "text-slate-600 hover:text-slate-900"
-    }`;
+  const permissionCountLabel = (state) =>
+    `${state.permissions.length}/${modules.length} modules · ${state.submodulePermissions.length} sub-modules`;
 
   return (
     <div className="space-y-4">
@@ -332,24 +353,16 @@ const AccessControlRbac = () => {
             </h2>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Manage default <strong className="text-slate-700">Role Templates</strong> as well as{" "}
-            <strong className="text-slate-700">Individual Staff Overrides</strong> (grant more or
-            restrict fewer modules/actions than a user's base role).
+            Save role templates and individual staff overrides. Changes apply
+            immediately to menus and API access.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => navigate("/teacher/menu")}
-            className="px-3.5 py-2 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-[#4834b8] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span>Preview App as Teacher</span>
-          </button>
-          <button
-            type="button"
             onClick={() => setCreateOpen(true)}
-            className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            disabled={modules.length === 0}
+            className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>Create Role</span>
@@ -378,56 +391,40 @@ const AccessControlRbac = () => {
             className={tabButton(activeTab === "staff")}
           >
             <Users className="w-3.5 h-3.5" />
-            <span>Staff / User-Based Access ({STAFF.length})</span>
+            <span>Staff / User-Based Access ({staff.length})</span>
           </button>
         </div>
         <div className="text-[11.5px] text-slate-500 flex items-center gap-2">
           <span>
-            Customized Staff Accounts:{" "}
-            <strong className="font-mono tabular-nums text-slate-900">
-              {STAFF.filter((s) => s[3]).length}
-            </strong>{" "}
-            / <span className="font-mono tabular-nums">{STAFF.length}</span>
+            Individual staff overrides:{" "}
+            <strong className="font-mono tabular-nums text-slate-900">{individualOverrides}</strong>{" "}
+            / <span className="font-mono tabular-nums">{staff.filter((s) => s.model !== "Driver").length}</span>
           </span>
         </div>
       </div>
 
-      {activeTab === "roles" ? (
+      {loading ? (
+        <div className="bg-white border border-slate-200 rounded-xl py-16 flex items-center justify-center gap-2 text-sm text-slate-500">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          Loading access control…
+        </div>
+      ) : activeTab === "roles" ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {/* Defined roles */}
           <div className="lg:col-span-4 xl:col-span-3 bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="p-3.5 border-b border-slate-200 space-y-2.5 bg-slate-50/70">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800">Defined Roles ({roles.length})</span>
-                <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                  Active: School Admin
-                </span>
-              </div>
-              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-[11px]">
-                {["All", "Admin", "Teaching", "Non-Teaching"].map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setRoleFilter(f)}
-                    className={`flex-1 py-1 px-1.5 rounded-md font-semibold transition cursor-pointer whitespace-nowrap ${
-                      roleFilter === f
-                        ? "bg-white text-[#4834b8] shadow-xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    {f}
-                  </button>
-                ))}
-              </div>
+            <div className="p-3.5 border-b border-slate-200 bg-slate-50/70">
+              <span className="text-xs font-bold text-slate-800">
+                Defined Roles ({roles.length})
+              </span>
             </div>
-            <div className="divide-y divide-slate-100 max-h-[650px] overflow-y-auto">
-              {filteredRoles.map((r) => {
-                const active = r.name === selectedRoleName;
+            <div className="divide-y divide-slate-100 max-h-[640px] overflow-y-auto">
+              {roles.map((role) => {
+                const active = String(role._id) === String(selectedRoleId);
                 return (
                   <button
-                    key={r.name}
+                    key={role._id}
                     type="button"
-                    onClick={() => selectRole(r)}
+                    onClick={() => selectRole(role)}
                     className={`w-full text-left px-3.5 py-3 transition cursor-pointer flex flex-col gap-1 ${
                       active
                         ? "bg-indigo-50/80 text-slate-900"
@@ -438,327 +435,157 @@ const AccessControlRbac = () => {
                       <span
                         className={`text-xs font-bold truncate ${active ? "text-[#4834b8]" : "text-slate-900"}`}
                       >
-                        {r.name}
+                        {role.name}
                       </span>
                       <span className="text-[10.5px] font-mono font-semibold text-slate-500 tabular-nums shrink-0">
-                        {r.modules}/{r.total}
+                        {role.permissions?.length || 0}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                      <span>
-                        {r.category} · <span className="font-mono tabular-nums">{r.actions}</span>{" "}
-                        actions
-                      </span>
-                      {r.name === "School Admin" && (
-                        <span className="font-semibold text-emerald-700">Current View</span>
+                      <span>{role.isSystem ? "System role" : "Custom role"}</span>
+                      {role.staffCount > 0 && (
+                        <span className="font-semibold text-emerald-700">
+                          {role.staffCount} assigned
+                        </span>
                       )}
                     </div>
                   </button>
                 );
               })}
+              {roles.length === 0 && (
+                <div className="px-4 py-8 text-center text-xs text-slate-400">
+                  No roles yet. Create one to get started.
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Role detail + matrix */}
+          {/* Role detail + permission tree */}
           <div className="lg:col-span-8 xl:col-span-9 space-y-4">
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1 max-w-2xl">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <Shield className="w-4 h-4 text-[#4834b8]" />
-                    <h3 className="text-base font-bold text-slate-900">{selectedRole.name}</h3>
-                    <span className="text-slate-300" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="text-xs font-semibold text-slate-600">{selectedRole.category}</span>
+                    <h3 className="text-base font-bold text-slate-900">
+                      {roleForm.name || "Select a role"}
+                    </h3>
+                    {roleDirty && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
+                        Unsaved changes
+                      </span>
+                    )}
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">{selectedRole.description}</p>
-                </div>
-                <div className="flex items-center gap-4 text-xs">
-                  <div>
-                    <div className="text-[11px] text-slate-500">Enabled Modules</div>
-                    <div className="text-base font-bold font-mono tabular-nums text-slate-900">
-                      {enabledModules} / 25
-                    </div>
-                  </div>
-                  <div className="border-l border-slate-200 pl-4">
-                    <div className="text-[11px] text-slate-500">Action Grants</div>
-                    <div className="text-base font-bold font-mono tabular-nums text-[#4834b8]">
-                      {actionGrants} / 125
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg overflow-x-auto max-w-full">
-                    {["All", "Academics", "Finance & Admin", "Operations", "Administration"].map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => setModuleFilter(f)}
-                        className={filterButton(moduleFilter === f)}
-                      >
-                        {f}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="relative w-56">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={moduleQuery}
-                      onChange={(e) => setModuleQuery(e.target.value)}
-                      placeholder="Filter modules..."
-                      aria-label="Filter modules in matrix"
-                      className="w-full pl-8 pr-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-xs text-slate-900 focus:outline-none focus:border-[#4834b8]"
-                    />
-                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {roleForm.description || "Choose modules and sub-modules, then save."}
+                  </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => applyAll("Full")}
-                    className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold cursor-pointer whitespace-nowrap"
-                  >
-                    Grant All Full
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyAll("View")}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer whitespace-nowrap"
-                  >
-                    All View Only
-                  </button>
-                  <button
-                    type="button"
-                    onClick={resetDefault}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    onClick={resetRole}
+                    disabled={!selectedRole}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset Default</span>
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={saveRole}
+                    disabled={saving || !selectedRole}
+                    className="px-4 py-1.5 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    {saving ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5" />
+                    )}
+                    Save Changes
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="text-[11px] text-slate-500">
+                  <strong className="font-mono tabular-nums text-slate-900">
+                    {permissionCountLabel(roleForm)}
+                  </strong>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRoleForm((state) => ({
+                        ...state,
+                        ...applyAllFor(modules, true),
+                      }))
+                    }
+                    disabled={!selectedRole}
+                    className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-800 font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Grant All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRoleForm((state) => ({
+                        ...state,
+                        ...applyAllFor(modules, false),
+                      }))
+                    }
+                    disabled={!selectedRole}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Clear All
                   </button>
                 </div>
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-[#5c5987] text-white font-semibold">
-                      <th className="py-2.5 px-3.5">ERP Module &amp; Scope</th>
-                      <th className="py-2.5 px-3">Effective Access</th>
-                      <th className="py-2.5 px-2.5 text-center whitespace-nowrap">View</th>
-                      <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Create</th>
-                      <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Edit</th>
-                      <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Delete</th>
-                      <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Export</th>
-                      <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Quick Level</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {visibleModules.map((m, i) => {
-                      const a = matrix[m.id];
-                      const label = effectiveLabel(a);
-                      const children = getChildrenForModule(m.id);
-                      const isOpen = expandedModules.has(m.id);
-                      const grantedChildren = children.filter((child) =>
-                        (submoduleMatrix[m.id]?.[child.id] || []).some(Boolean),
-                      ).length;
-
-                      return (
-                        <Fragment key={m.id}>
-                          <tr
-                            data-testid={`matrix-row-${m.id}`}
-                            className={`hover:bg-indigo-50/25 transition ${i % 2 ? "bg-slate-50/60" : ""}`}
-                          >
-                            <td className="py-2.5 px-3.5">
-                              <div className="flex items-start gap-2">
-                                {children.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleExpanded(m.id)}
-                                    aria-label={`${isOpen ? "Collapse" : "Expand"} ${m.name} sub-modules`}
-                                    title={
-                                      isOpen
-                                        ? "Collapse sub-modules"
-                                        : "Expand sub-modules"
-                                    }
-                                    className="mt-0.5 h-5 w-5 shrink-0 inline-flex items-center justify-center rounded border border-slate-300 bg-white text-slate-600 hover:border-[#4834b8] hover:text-[#4834b8] cursor-pointer"
-                                  >
-                                    {isOpen ? (
-                                      <Minus className="w-3 h-3" />
-                                    ) : (
-                                      <Plus className="w-3 h-3" />
-                                    )}
-                                  </button>
-                                )}
-                                <div className="min-w-0">
-                                  <div className="font-bold text-slate-900">
-                                    {m.name}
-                                  </div>
-                                  <div className="text-[11px] text-slate-500">
-                                    {m.category} · {m.description}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              <span
-                                className={`text-[11px] font-semibold ${
-                                  label === "No Access" ? "text-slate-400" : "text-[#4834b8]"
-                                }`}
-                              >
-                                {label}
-                              </span>
-                            </td>
-                            {a.map((v, idx) => (
-                              <td key={idx} className="py-2.5 px-2.5 text-center">
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(v)}
-                                  onChange={() => toggleAction(m.id, idx)}
-                                  aria-label={`${selectedRole.name} ${m.name} ${ACTION_LABELS[idx]}`}
-                                  className="w-4 h-4 rounded border-slate-300 text-[#4834b8] focus:ring-[#4834b8] cursor-pointer disabled:opacity-50"
-                                />
-                              </td>
-                            ))}
-                            <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1">
-                                {["Full", "Std", "View", "Off"].map((lvl) => (
-                                  <button
-                                    key={lvl}
-                                    type="button"
-                                    onClick={() => setLevel(m.id, lvl)}
-                                    className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-[11px] font-semibold text-slate-700 hover:text-[#4834b8] cursor-pointer disabled:opacity-50"
-                                  >
-                                    {lvl}
-                                  </button>
-                                ))}
-                              </div>
-                            </td>
-                          </tr>
-
-                          {isOpen && children.length > 0 && (
-                            <tr className={i % 2 ? "bg-slate-50/60" : ""}>
-                              <td colSpan={8} className="py-2.5 pl-10 pr-3.5">
-                                <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-                                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
-                                    <span className="text-[11px] font-bold text-slate-700">
-                                      Sub-modules ({grantedChildren}/{children.length})
-                                    </span>
-                                    <div className="inline-flex items-center gap-1">
-                                      {["Full", "Std", "View", "Off"].map((lvl) => (
-                                        <button
-                                          key={lvl}
-                                          type="button"
-                                          onClick={() => applySubmoduleLevel(m.id, lvl)}
-                                          className="px-2 py-0.5 rounded border border-slate-200 bg-white text-[10px] font-semibold text-slate-600 hover:border-[#4834b8] hover:text-[#4834b8] cursor-pointer"
-                                        >
-                                          All {lvl}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  </div>
-                                  <div className="overflow-x-auto">
-                                    <table className="w-full text-left border-collapse text-[11px]">
-                                      <thead className="bg-slate-50 text-slate-600">
-                                        <tr>
-                                          <th className="py-1.5 pl-3 font-semibold">Sub-module</th>
-                                          <th className="py-1.5 px-2 font-semibold">Effective Access</th>
-                                          {ACTION_LABELS.map((label) => (
-                                            <th key={label} className="py-1.5 px-2 text-center font-semibold">
-                                              {label}
-                                            </th>
-                                          ))}
-                                          <th className="py-1.5 pr-3 text-right font-semibold">Quick Level</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody className="divide-y divide-slate-100">
-                                        {children.map((child) => {
-                                          const childActions =
-                                            submoduleMatrix[m.id]?.[child.id] || [0, 0, 0, 0, 0];
-                                          const childLabel = effectiveLabel(childActions);
-                                          return (
-                                            <tr key={child.id} className="hover:bg-indigo-50/20">
-                                              <td className="py-1.5 pl-3 font-semibold text-slate-700">
-                                                <span className="mr-1 text-slate-400">↳</span>
-                                                {child.label}
-                                              </td>
-                                              <td className="py-1.5 px-2 whitespace-nowrap">
-                                                <span
-                                                  className={`font-semibold ${
-                                                    childLabel === "No Access"
-                                                      ? "text-slate-400"
-                                                      : "text-[#4834b8]"
-                                                  }`}
-                                                >
-                                                  {childLabel}
-                                                </span>
-                                              </td>
-                                              {childActions.map((v, idx) => (
-                                                <td key={idx} className="py-1.5 px-2 text-center">
-                                                  <input
-                                                    type="checkbox"
-                                                    checked={Boolean(v)}
-                                                    onChange={() =>
-                                                      toggleSubmoduleAction(m.id, child.id, idx)
-                                                    }
-                                                    aria-label={`${m.name} - ${child.label} ${ACTION_LABELS[idx]}`}
-                                                    className="w-3.5 h-3.5 rounded border-slate-300 text-[#4834b8] focus:ring-[#4834b8] cursor-pointer"
-                                                  />
-                                                </td>
-                                              ))}
-                                              <td className="py-1.5 pr-3 text-right whitespace-nowrap">
-                                                <div className="inline-flex items-center gap-1">
-                                                  {["Full", "Std", "View", "Off"].map((lvl) => (
-                                                    <button
-                                                      key={lvl}
-                                                      type="button"
-                                                      onClick={() =>
-                                                        setSubmoduleLevel(m.id, child.id, lvl)
-                                                      }
-                                                      className="px-1.5 py-0.5 rounded border border-slate-200 bg-white text-[10px] font-semibold text-slate-600 hover:border-[#4834b8] hover:text-[#4834b8] cursor-pointer"
-                                                    >
-                                                      {lvl}
-                                                    </button>
-                                                  ))}
-                                                </div>
-                                              </td>
-                                            </tr>
-                                          );
-                                        })}
-                                      </tbody>
-                                    </table>
-                                  </div>
-                                </div>
-                              </td>
-                            </tr>
-                          )}
-                        </Fragment>
-                      );
-                    })}
-                    {visibleModules.length === 0 && (
-                      <tr>
-                        <td colSpan={8} className="py-10 text-center text-slate-400">
-                          No modules match the current filter.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <div className="text-xs font-bold text-slate-800">
+                  Module &amp; Sub-module Permissions
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Expand a module to fine-tune its screens.
+                </div>
               </div>
+              {selectedRole ? (
+                <ModulePermissionTree
+                  modules={modules}
+                  permissions={roleForm.permissions}
+                  submodulePermissions={roleForm.submodulePermissions}
+                  onToggleModule={(key) => setRoleForm((state) => toggleModuleFor(state, key))}
+                  onToggleSubmodule={(id) =>
+                    setRoleForm((state) => toggleSubmoduleFor(state, id))
+                  }
+                />
+              ) : (
+                <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-10 text-center text-xs text-slate-500">
+                  Create or select a role to configure permissions.
+                </div>
+              )}
             </div>
           </div>
         </div>
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
-            <div className="text-xs font-bold text-slate-800">Staff / User-Based Access ({STAFF.length})</div>
-            <div className="text-[11px] text-slate-500">
-              Customized Staff Accounts: <strong className="font-mono text-slate-900">4</strong> /{" "}
-              {STAFF.length}
+          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs font-bold text-slate-800">
+              Staff / User-Based Access ({staff.length})
+            </div>
+            <div className="relative w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={staffQuery}
+                onChange={(e) => setStaffQuery(e.target.value)}
+                placeholder="Search staff, code or role…"
+                aria-label="Search staff users"
+                className="w-full pl-8 pr-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-xs text-slate-900 focus:outline-none focus:border-[#4834b8]"
+              />
             </div>
           </div>
           <div className="overflow-x-auto">
@@ -767,43 +594,160 @@ const AccessControlRbac = () => {
                 <tr className="bg-[#5c5987] text-white font-semibold">
                   <th className="py-2.5 px-3.5">Code</th>
                   <th className="py-2.5 px-3">Staff Name</th>
-                  <th className="py-2.5 px-3">Base Role</th>
-                  <th className="py-2.5 px-3">Overrides</th>
+                  <th className="py-2.5 px-3">Access Source</th>
+                  <th className="py-2.5 px-3">Modules</th>
                   <th className="py-2.5 px-3.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {STAFF.map(([code, name, role, customized]) => (
-                  <tr key={code} className="hover:bg-indigo-50/25 transition">
-                    <td className="py-2.5 px-3.5 font-mono font-bold text-slate-700">{code}</td>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">{name}</td>
-                    <td className="py-2.5 px-3 text-slate-600">{role}</td>
-                    <td className="py-2.5 px-3">
-                      <span
-                        className={`text-[11px] font-bold ${
-                          customized ? "text-[#4834b8]" : "text-slate-400"
-                        }`}
-                      >
-                        {customized ? "Customized" : "Base role only"}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const r = roles.find((x) => x.name === role) || ROLES[2];
-                          setActiveTab("roles");
-                          selectRole(r);
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-[#4834b8] text-[11px] font-bold cursor-pointer"
-                      >
-                        Manage Access
-                      </button>
+                {filteredStaff.map((member) => {
+                  const isDriver = member.model === "Driver";
+                  return (
+                    <tr key={`${member.model}-${member._id}`} className="hover:bg-indigo-50/25 transition">
+                      <td className="py-2.5 px-3.5 font-mono font-bold text-slate-700">
+                        {member.staffId || member.email || "-"}
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-slate-900">
+                        {member.fullName || "-"}
+                        <div className="text-[10.5px] font-normal text-slate-500">
+                          {member.model || "Staff"}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600">
+                        {isDriver
+                          ? "Transport record"
+                          : member.customRoleName || "Individual permissions"}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`text-[11px] font-bold ${
+                            member.permissions?.length ? "text-[#4834b8]" : "text-slate-400"
+                          }`}
+                        >
+                          {isDriver ? "N/A" : `${member.permissions?.length || 0} enabled`}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => openManageAccess(member)}
+                          disabled={isDriver}
+                          title={isDriver ? "Drivers do not have ERP module permissions" : undefined}
+                          className="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-[#4834b8] text-[11px] font-bold cursor-pointer"
+                        >
+                          Manage Access
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredStaff.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-10 text-center text-slate-400">
+                      {staff.length === 0
+                        ? "No staff users found."
+                        : "No staff users match your search."}
                     </td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Manage access modal */}
+      {accessModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Users size={18} className="text-[#4834b8]" />
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Manage Access — {accessModal.member.fullName || accessModal.member.email}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {accessModal.member.customRoleName || "Individual permissions"} ·{" "}
+                    {accessModal.member.staffId || accessModal.member.model}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAccessModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] text-slate-500 font-semibold">
+                  {permissionCountLabel(accessModal)}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAccessModal((state) => ({ ...state, ...applyAllFor(modules, true) }))
+                    }
+                    className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 font-semibold cursor-pointer"
+                  >
+                    Grant All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAccessModal((state) => ({ ...state, ...applyAllFor(modules, false) }))
+                    }
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 font-semibold cursor-pointer"
+                  >
+                    Clear All
+                  </button>
+                </div>
+              </div>
+              <ModulePermissionTree
+                modules={modules}
+                permissions={accessModal.permissions}
+                submodulePermissions={accessModal.submodulePermissions}
+                onToggleModule={(key) =>
+                  setAccessModal((state) => toggleModuleFor(state, key))
+                }
+                onToggleSubmodule={(id) =>
+                  setAccessModal((state) => toggleSubmoduleFor(state, id))
+                }
+              />
+            </div>
+            <div className="px-5 py-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-[11px] text-slate-500 inline-flex items-center gap-1">
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                Saving creates an individual override for this user.
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAccessModal(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={saveAccess}
+                  disabled={saving || accessModal.permissions.length === 0}
+                  className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {saving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  Save Access
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -839,38 +783,25 @@ const AccessControlRbac = () => {
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
                 />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Staff Category <span className="text-rose-600">*</span>
-                  </label>
-                  <select
-                    value={newRole.category}
-                    onChange={(e) => setNewRole((p) => ({ ...p, category: e.target.value }))}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-[#4834b8] cursor-pointer"
-                  >
-                    <option value="Teaching">Teaching</option>
-                    <option value="Non-Teaching">Non-Teaching</option>
-                    <option value="Admin">Admin</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Start Permissions From</label>
-                  <select
-                    value={newRole.basedOn}
-                    onChange={(e) => setNewRole((p) => ({ ...p, basedOn: e.target.value }))}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-[#4834b8] cursor-pointer"
-                  >
-                    {roles.map((r) => (
-                      <option key={r.name} value={r.name}>
-                        {r.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Start Permissions From
+                </label>
+                <select
+                  value={newRole.basedOn}
+                  onChange={(e) => setNewRole((p) => ({ ...p, basedOn: e.target.value }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-[#4834b8] cursor-pointer"
+                >
+                  {roles.map((role) => (
+                    <option key={role._id} value={role._id}>
+                      {role.name}
+                    </option>
+                  ))}
+                  {roles.length === 0 && <option value="">All available modules</option>}
+                </select>
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Role Scope Description</label>
+                <label className="block font-semibold text-slate-700 mb-1">Role Description</label>
                 <textarea
                   rows={3}
                   value={newRole.description}
@@ -890,24 +821,21 @@ const AccessControlRbac = () => {
               </button>
               <button
                 type="button"
-                disabled={!newRole.name.trim() || !newRole.category}
+                disabled={saving || !newRole.name.trim() || modules.length === 0}
                 onClick={createRole}
-                className={`px-4 py-2 rounded-lg text-white text-xs font-bold ${
-                  newRole.name.trim() && newRole.category
-                    ? "bg-[#4834b8] hover:bg-[#3a289c] cursor-pointer"
-                    : "bg-slate-300 cursor-not-allowed"
+                className={`px-4 py-2 rounded-lg text-white text-xs font-bold inline-flex items-center gap-1.5 ${
+                  saving || !newRole.name.trim() || modules.length === 0
+                    ? "bg-slate-300 cursor-not-allowed"
+                    : "bg-[#4834b8] hover:bg-[#3a289c] cursor-pointer"
                 }`}
               >
+                {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Create Role
               </button>
             </div>
           </div>
         </div>
       )}
-
-      <div className="hidden">
-        <Check />
-      </div>
     </div>
   );
 };

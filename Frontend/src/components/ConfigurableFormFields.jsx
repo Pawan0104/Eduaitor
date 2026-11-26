@@ -58,19 +58,73 @@ export const hydrateCustomValues = (steps = [], customFields = []) => {
   return values;
 };
 
+const digitsOf = (value) => String(value ?? "").replace(/\D/g, "");
+
+const parseConfigurableDate = (value) => {
+  const match = String(value || "")
+    .slice(0, 10)
+    .match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return new Date(NaN);
+  const [, year, month, day] = match;
+  const parsed = new Date(Number(year), Number(month) - 1, Number(day));
+  if (
+    parsed.getFullYear() !== Number(year) ||
+    parsed.getMonth() !== Number(month) - 1 ||
+    parsed.getDate() !== Number(day)
+  ) {
+    return new Date(NaN);
+  }
+  return parsed;
+};
+
 export const validateConfigurableFields = (
   steps = [],
   values = {},
   customValues = {},
 ) => {
   for (const field of visibleFieldsFromSteps(steps)) {
-    if (!field.required) continue;
     if (field.type === "checkbox") continue;
+    const label = field.label || field.key;
+    const labelText = String(label).toLowerCase();
+    const keyText = String(field.key || "").toLowerCase();
     const raw = isCustomFieldKey(field.key)
       ? customValues?.[field.key]
       : values?.[field.key];
-    if (raw === null || raw === undefined || String(raw).trim() === "") {
-      return `${field.label || field.key} is required`;
+    const empty = raw === null || raw === undefined || String(raw).trim() === "";
+
+    if (field.required && empty) {
+      return `${label} is required`;
+    }
+    if (empty) continue;
+
+    if (
+      field.type === "tel" ||
+      keyText.includes("mobile") ||
+      labelText.includes("mobile") ||
+      labelText.includes("phone")
+    ) {
+      if (digitsOf(raw).length !== 10) {
+        return `${label} must be 10 digits`;
+      }
+    }
+    if (keyText.includes("aadhaar") || labelText.includes("aadhaar")) {
+      if (digitsOf(raw).length !== 12) {
+        return `${label} must be 12 digits`;
+      }
+    }
+    if (field.type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(String(raw).trim())) {
+      return `Enter a valid email for ${label}`;
+    }
+    if (field.type === "date" || keyText === "dob" || labelText.includes("birth")) {
+      const parsed = parseConfigurableDate(raw);
+      if (Number.isNaN(parsed.getTime())) {
+        return `Enter a valid date for ${label}`;
+      }
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      if (parsed >= today) {
+        return `${label} must be a past date`;
+      }
     }
   }
   return null;
@@ -206,6 +260,7 @@ const ConfigurableFormFields = ({
   renderBuiltin = {},
   excludeKeys = [],
   inputClass = DEFAULT_INPUT,
+  afterStep = {},
 }) => {
   const excluded = new Set(excludeKeys);
   const ctx = { values, customValues, onChangeBuiltin, onChangeCustom, renderBuiltin, inputClass };
@@ -227,6 +282,7 @@ const ConfigurableFormFields = ({
       return;
     }
 
+    const after = afterStep?.[step.key];
     elements.push(
       <div
         key={`section-${step.key || stepIndex}`}
@@ -243,6 +299,7 @@ const ConfigurableFormFields = ({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {fieldElements}
         </div>
+        {after ? <div className="mt-3">{after}</div> : null}
       </div>,
     );
   });

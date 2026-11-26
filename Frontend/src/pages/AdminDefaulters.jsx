@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import React, { useState, useEffect, useCallback } from "react";
 import axios from "axios";
 import { FaArrowLeft } from "react-icons/fa";
@@ -29,7 +30,7 @@ const AdminDefaulters = () => {
   // Load classes when school is selected
   useEffect(() => {
     if (!selectedSchoolId) {
-      setClasses([]);
+      setClasses(sortClassesByName([]));
       return;
     }
     axios
@@ -37,8 +38,8 @@ const AdminDefaulters = () => {
         params: { schoolId: selectedSchoolId },
         withCredentials: true,
       })
-      .then((r) => setClasses(r.data.classes || []))
-      .catch(() => setClasses([]));
+      .then((r) => setClasses(sortClassesByName(r.data.classes || [])))
+      .catch(() => setClasses(sortClassesByName([])));
   }, [selectedSchoolId, API]);
 
   const fetchDefaulters = useCallback(async () => {

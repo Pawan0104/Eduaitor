@@ -371,6 +371,7 @@
 
 // export default CreateNotification;
 import { useState, useEffect, useMemo, useRef } from "react";
+import { sortClassesByName } from "../utils/sortClasses";
 import axios from "axios";
 import { toast } from "react-toastify";
 
@@ -460,7 +461,7 @@ const CreateNotification = ({ initialData = null, onSuccess = () => {}, onCancel
   useEffect(() => {
     axios
       .get(`${API}/classes/flat`, { withCredentials: true })
-      .then((r) => setClassesFlat(r.data.classes))
+      .then((r) => setClassesFlat(sortClassesByName(r.data.classes)))
       .catch(() => {});
   }, []);
 
@@ -473,9 +474,7 @@ const CreateNotification = ({ initialData = null, onSuccess = () => {}, onCancel
       }
       map[c.classId].sections.push(c);
     });
-    return Object.values(map).sort((a, b) =>
-      a.className.localeCompare(b.className, undefined, { numeric: true })
-    );
+    return sortClassesByName(Object.values(map));
   }, [classesFlat]);
 
   const toggleRole = (role) =>

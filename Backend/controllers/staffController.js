@@ -30,6 +30,7 @@ import {
   isDuplicateKeyError,
   duplicateKeyMessage,
 } from "../utils/emailUnique.js";
+import { validateStaffDob } from "../utils/dobValidation.js";
 
 /** Resolve permissions from custom role or client payload; enforce school modules. */
 const resolveStaffPermissions = async ({
@@ -187,6 +188,10 @@ export const createStaff = async (req, res, next) => {
     if (!email?.trim())     return res.status(400).json({ success: false, message: "Email is required" });
     if (!staffRole)         return res.status(400).json({ success: false, message: "Job title is required" });
     if (!password?.trim())  return res.status(400).json({ success: false, message: "Password is required" });
+    if (dob !== undefined && dob !== null && String(dob).trim()) {
+      const dobError = validateStaffDob(dob, { label: "Staff member" });
+      if (dobError) return res.status(400).json({ success: false, message: dobError });
+    }
     if (staffRole === "other" && !staffRoleCustom?.trim()) {
       return res.status(400).json({ success: false, message: "Please specify the custom job title" });
     }
@@ -479,6 +484,11 @@ export const updateStaff = async (req, res, next) => {
     const staff = await Staff.findOne({ _id: req.params.id, schoolId });
     if (!staff) {
       return res.status(404).json({ success: false, message: "Staff member not found" });
+    }
+
+    if (dob !== undefined && dob !== null && String(dob).trim()) {
+      const dobError = validateStaffDob(dob, { label: "Staff member" });
+      if (dobError) return res.status(400).json({ success: false, message: dobError });
     }
 
     // ── 2. BUILD UPDATE OBJECT ────────────────────

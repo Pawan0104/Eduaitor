@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { sortClassesByName } from "../utils/sortClasses";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { FaArrowLeft, FaChevronDown, FaChevronUp } from "react-icons/fa";
@@ -143,7 +144,7 @@ export default function ClassAttendanceMarking() {
           return;
         }
         setIsClassTeacher(true);
-        const cls     = res.data.classes[0];
+        const cls     = sortClassesByName(res.data.classes ?? [])[0];
         const detail  = cls.details?.[0] || {};
         setAssignedClass({ _id: cls._id, name: cls.name });
         setAssignedSection({

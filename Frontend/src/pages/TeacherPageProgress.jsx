@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -62,7 +63,7 @@ export default function TeacherPageProgress() {
       const res = await axios.get(`${API}/classes/teacher/my-classes`, {
         withCredentials: true,
       });
-      setClasses(res.data.classes || res.data.data || []);
+      setClasses(sortClassesByName(res.data.classes || res.data.data || []));
     } catch {
       toast.error("Failed to load classes");
     }

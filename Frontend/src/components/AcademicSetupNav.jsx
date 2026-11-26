@@ -2,12 +2,11 @@ import { useNavigate } from "react-router-dom";
 
 const STEPS = [
   { key: "subjects", title: "Subjects Master", subtitle: "Full-page subject catalog", badge: "book" },
-  { key: "streams", title: "Stream Master", subtitle: "Create, edit & deactivate streams", badge: "S" },
+  { key: "streams", title: "Stream Master", subtitle: "Create, edit & delete streams", badge: "S" },
   { key: "classes", title: "Class & Sections", subtitle: "Structure, strength & streams", badge: "1" },
   { key: "compulsory", title: "Compulsory Subjects", subtitle: "Class & Stream fixed", badge: "2" },
   { key: "optional", title: "Optional Groups", subtitle: "Common & Stream electives", badge: "3" },
   { key: "teachers", title: "Teachers Assignment", subtitle: "Class & Subject Teachers", badge: "4" },
-  { key: "flow", title: "Flow Simulator", subtitle: "Test Class → Stream → Sec", badge: "eye" },
 ];
 
 const STEP_ROUTES = {
@@ -17,7 +16,6 @@ const STEP_ROUTES = {
   compulsory: "/school/compulsory-subjects",
   optional: "/school/optional-groups",
   teachers: "/school/teachers-assignment",
-  flow: "/school/flow-simulator",
 };
 
 function StepIcon({ stepKey }) {
@@ -74,7 +72,7 @@ export default function AcademicSetupNav({ active }) {
   const navigate = useNavigate();
 
   return (
-    <nav aria-label="Academic Setup Steps" className="bg-white border border-slate-200 rounded-xl p-2 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-2">
+    <nav aria-label="Academic Setup Steps" className="bg-white border border-slate-200 rounded-xl p-2 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
       {STEPS.map((tab) => {
         const isActive = active === tab.key;
         const activeCls = isActive
@@ -103,13 +101,7 @@ export default function AcademicSetupNav({ active }) {
                   <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path>
                 </svg>
               )}
-              {tab.badge === "eye" && (
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"></path>
-                  <circle cx="12" cy="12" r="3"></circle>
-                </svg>
-              )}
-              {!["book", "eye"].includes(tab.badge) && tab.badge}
+              {tab.badge !== "book" && tab.badge}
             </span>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">

@@ -41,6 +41,18 @@ const periodConfigSchema = new mongoose.Schema({
   name: String,
   start: String,
   end: String,
+  /** Reference timetable options: source school/class period metadata. */
+  schoolPeriodId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "SchoolPeriod",
+    default: null,
+  },
+  half: {
+    type: String,
+    enum: ["First Half", "Second Half", ""],
+    default: "",
+  },
+  order: { type: Number, default: 0 },
 });
 
 const timetableSchema = new mongoose.Schema(
@@ -60,6 +72,12 @@ const timetableSchema = new mongoose.Schema(
     },
     detailId: {
       type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
+    /** Shift used for this timetable (reference timetable workflow). */
+    shiftId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "TimetableShift",
       default: null,
     },
     periodConfigs: [periodConfigSchema],

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { getSchoolStreamNames } from "../utils/streamNames";
+import { notifyAcademicDataChanged } from "../utils/academicDataEvents";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -152,6 +153,7 @@ export default function NewClassModal({ open, onClose, onCreated }) {
         { withCredentials: true },
       );
       toast.success("Class created successfully!");
+      notifyAcademicDataChanged();
       if (onCreated) await onCreated();
       close();
     } catch (err) {
@@ -282,14 +284,13 @@ export default function NewClassModal({ open, onClose, onCreated }) {
         </div>
         <div className="px-5 py-4 border-t border-slate-200 flex justify-end gap-2 shrink-0 bg-white">
           <button type="button" onClick={close} className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg">Cancel</button>
-          <button type="button" onClick={createClass} disabled={creating} className="px-4 py-2 text-sm font-semibold text-[#4834b8] bg-white border border-[#4834b8] rounded-lg disabled:opacity-60">Create Class</button>
           <button
             type="button"
             onClick={createClass}
             disabled={creating}
             className="px-4 py-2 text-sm font-semibold text-white bg-[#4834b8] rounded-lg inline-flex items-center gap-1.5 disabled:opacity-60"
           >
-            {creating ? "Creating…" : "Create Class & Assign Subjects →"}
+            {creating ? "Creating…" : "Create Class"}
           </button>
         </div>
       </div>

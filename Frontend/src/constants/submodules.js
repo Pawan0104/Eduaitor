@@ -12,6 +12,12 @@ export const SUB_MODULES = [
   // ── General utilities ──────────────────────────────────────────────────
   { id: "home.hub", label: "Home / Menu Hub", module: null, routes: ["/menu", "/dashboard", "/school/menu", "/school/dashboard", "/teacher/menu", "/teacher/dashboard", "/staff/menu", "/staff/dashboard", "/parent/menu", "/parent/dashboard", "/student/menu", "/student/dashboard"], api: [] },
   { id: "notifications.alerts", label: "Notifications", module: null, routes: ["/school/notification", "/teacher/notification", "/staff/notification", "/parent/notification", "/student/notification"], api: ["/notifications/*"] },
+  // ── Finance & Office (reference desk) ──────────────────────────────────
+  { id: "finance.feeManagement", label: "Fee Management", module: "fees", routes: ["/school/fee-management", "/school/fees"], api: ["/fees/*", "/fee-collect/*", "/fee-history/*", "/fee-structure/*"] },
+  { id: "finance.schoolCommerce", label: "School Commerce", module: "commerce", routes: ["/school/commerce-suite"], api: ["/commerce/*"] },
+  { id: "finance.certificates", label: "Certificates & TC", module: "certificates", routes: ["/school/certificates"], api: ["/certificates/*"] },
+  { id: "finance.documents", label: "Student Documents", module: "documents", routes: ["/school/documents"], api: ["/students/documents/*"] },
+
   { id: "notifications.smart", label: "Smart Notifications", module: "notices", routes: ["/school/smart-notifications", "/staff/smart-notifications"], api: ["/smart-notifications/*"] },
   { id: "helpSupport.general", label: "Help / Support", module: null, routes: ["/school/help", "/teacher/help", "/staff/help", "/parent/help", "/student/help"], api: [] },
   { id: "helpSupport.requests", label: "Help Requests", module: "message", routes: ["/messages", "/messages/:threadId"], api: ["/message-signal/*"] },
@@ -23,10 +29,10 @@ export const SUB_MODULES = [
   { id: "students.all", label: "All Students", module: "students", routes: ["/school/students", "/teacher/students", "/staff/students"], api: ["/students/*"] },
   { id: "students.add", label: "Add Student", module: "students", routes: ["/school/student-manage", "/school/student-manage/:id", "/staff/student-manage", "/staff/student-manage/:id"], api: ["/students/*"] },
   { id: "students.bulkUpload", label: "Bulk Upload", module: "students", routes: ["/school/students/bulk-upload"], api: ["/students/bulk*"] },
-  { id: "students.documents", label: "Student Documents", module: "documents", routes: ["/school/documents", "/staff/documents"], api: ["/students/documents/*"] },
-  { id: "students.certificates", label: "Certificates", module: "certificates", routes: ["/school/certificates"], api: ["/certificates/*"] },
+  { id: "students.documents", label: "Student Documents (Legacy)", module: "documents", routes: ["/staff/documents"], api: ["/students/documents/*"] },
+  { id: "students.certificates", label: "Certificates (Legacy)", module: "certificates", routes: [], api: [] },
   { id: "students.documentDesigns", label: "Document Designs", module: "certificates", routes: ["/school/certificates/settings"], api: ["/certificates/settings/*"] },
-  { id: "students.admissionForm", label: "Admission Form", module: "students", routes: ["/school/admission-form", "/staff/admission-form"], api: ["/admission-form/*"] },
+  { id: "students.admissionForm", label: "Admission Form", module: "students", routes: ["/school/admission-form", "/school/admission-form/settings", "/staff/admission-form", "/staff/admission-form/settings"], api: ["/admission-form/*"] },
   { id: "students.profileView", label: "Student Profile", module: "students", routes: ["/school/student-view/:id", "/teacher/student-view/:id", "/staff/student-view/:id", "/parent/student"], api: ["/students/*"] },
   { id: "students.credentials", label: "Student Credentials", module: "students", routes: ["/parent/credentials"], api: ["/students/*"] },
   { id: "students.academicSessions", label: "Academic Sessions", module: "students", routes: ["/school/academic-sessions", "/staff/academic-sessions"], api: ["/academic-years/*", "/terms/*"] },
@@ -47,6 +53,12 @@ export const SUB_MODULES = [
 
   // ── Attendance & leave ─────────────────────────────────────────────────
   { id: "attendance.principalReport", label: "Attendance Report", module: "attendance", routes: ["/school/attendance"], api: ["/class-attendance/*"] },
+  { id: "attendance.combinedDashboard", label: "Combined Attendance Dashboard", module: "attendance", routes: ["/school/attendance/dashboard"], api: ["/class-attendance/*", "/staff-attendance/*", "/hostel/*", "/transport/*"] },
+  { id: "attendance.studentHub", label: "Student Attendance", module: "attendance", routes: ["/school/attendance/student"], api: ["/class-attendance/*", "/attendance/*", "/leave-request/*"] },
+  { id: "attendance.staffHub", label: "Staff Attendance", module: "attendance", routes: ["/school/staff-attendance"], api: ["/staff-attendance/*", "/staff-leave/*"] },
+  { id: "attendance.transport", label: "Transport Attendance", module: "attendance", routes: ["/school/transport-attendance"], api: ["/transport/*"] },
+  { id: "attendance.hostel", label: "Hostel Attendance", module: "attendance", routes: ["/school/hostel-attendance"], api: ["/hostel/residents/*"] },
+  { id: "attendance.hostelOuting", label: "Hostel Outing", module: "attendance", routes: ["/school/hostel-outing"], api: ["/hostel/residents/*"] },
   { id: "attendance.studentDetail", label: "Student Attendance Detail", module: "attendance", routes: ["/school/attendance/student/:studentId", "/teacher/attendance/student/:studentId"], api: ["/class-attendance/*", "/attendance/*"] },
   { id: "attendance.markClass", label: "Mark Class Attendance", module: "attendance", routes: ["/teacher/attendance/mark"], api: ["/class-attendance/*"] },
   { id: "attendance.teacherReport", label: "Teacher Attendance Report", module: "attendance", routes: ["/teacher/attendance/report"], api: ["/class-attendance/*"] },
@@ -55,7 +67,7 @@ export const SUB_MODULES = [
   { id: "attendance.myLeave", label: "My Leave", module: "staffLeave", routes: ["/school/my-leave", "/teacher/my-leave", "/staff/my-leave"], api: ["/staff-leave/*"] },
   { id: "attendance.staffLeaveAdmin", label: "Staff Leave Administration", module: "staffLeave", routes: ["/school/staff-leave", "/staff/staff-leave"], api: ["/staff-leave/*"] },
   { id: "attendance.staffSelf", label: "Mark My Attendance", module: "attendance", routes: ["/staff/attendance"], api: ["/staff-attendance/*"] },
-  { id: "attendance.staffManage", label: "Staff Attendance", module: "attendance", routes: ["/staff/attendance/manage", "/school/staff-attendance"], api: ["/staff-attendance/*"] },
+  { id: "attendance.staffManage", label: "Staff Attendance (Manage)", module: "attendance", routes: ["/staff/attendance/manage"], api: ["/staff-attendance/*"] },
   { id: "attendance.studentView", label: "My Attendance", module: "attendance", routes: ["/student/attendance"], api: ["/attendance/*"] },
   { id: "attendance.parentView", label: "Child Attendance", module: "attendance", routes: ["/parent/attendance"], api: ["/attendance/*"] },
 

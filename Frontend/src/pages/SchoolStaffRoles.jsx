@@ -25,6 +25,7 @@ const API = import.meta.env.VITE_API_URL;
 
 const emptyForm = {
   name: "",
+  department: "",
   description: "",
   permissions: [],
   submodulePermissions: [],
@@ -97,6 +98,7 @@ export default function SchoolStaffRoles() {
     setEditingId(role._id);
     setForm({
       name: role.name || "",
+      department: role.department || "",
       description: role.description || "",
       permissions: role.permissions || [],
       submodulePermissions: role.submodulePermissions || [],
@@ -276,6 +278,11 @@ export default function SchoolStaffRoles() {
                   <h3 className="font-bold text-[rgb(var(--text))]">
                     {role.name}
                   </h3>
+                  {role.department ? (
+                    <span className="inline-block mt-1 text-[10px] font-bold uppercase tracking-wide text-[#4834b8] bg-indigo-50 px-2 py-0.5 rounded-full">
+                      {role.department}
+                    </span>
+                  ) : null}
                   {role.description ? (
                     <p className="text-xs text-[rgb(var(--text-muted))] mt-1">
                       {role.description}
@@ -405,6 +412,20 @@ export default function SchoolStaffRoles() {
                   }
                   className="w-full rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))] px-3 py-2 text-sm"
                   placeholder="e.g. Fee Clerk"
+                />
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs font-bold uppercase text-[rgb(var(--text-muted))]">
+                  Department
+                </span>
+                <input
+                  value={form.department}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, department: e.target.value }))
+                  }
+                  className="w-full rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))] px-3 py-2 text-sm"
+                  placeholder="e.g. Finance & Accounts"
                 />
               </label>
 

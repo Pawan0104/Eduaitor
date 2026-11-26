@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { FaArrowLeft, FaPlus, FaTrash } from "react-icons/fa";
@@ -45,7 +46,7 @@ const Teachers = () => {
         withCredentials: true,
       });
 
-      setClasses(res.data.classes || []);
+      setClasses(sortClassesByName(res.data.classes || []));
     } catch (error) {
       console.error("Failed to load classes:", error);
     }
@@ -248,7 +249,7 @@ const Teachers = () => {
                   <td className="p-4">
                     {teacher.assignedClasses?.length > 0 ? (
                       <div className="flex flex-wrap gap-1">
-                        {teacher.assignedClasses.slice(0, 2).map((c) => (
+                        {sortClassesByName(teacher.assignedClasses).slice(0, 2).map((c) => (
                           <span
                             key={c._id}
                             className="px-2 py-1 text-xs bg-indigo-100 text-indigo-700 rounded"

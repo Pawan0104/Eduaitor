@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -50,7 +51,7 @@ export default function ReportCard() {
         const { data } = await axios.get(url, {
           withCredentials: true,
         });
-        setClasses(data.classes || data.data || data || []);
+        setClasses(sortClassesByName(data.classes || data.data || data || []));
       } catch {
         toast.error("Failed to load classes");
       }

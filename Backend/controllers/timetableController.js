@@ -50,7 +50,7 @@ const buildSchedule = (assignments) =>
 export const saveTimetable = async (req, res) => {
   try {
     const schoolId = req.user?.school_id;
-    const { classId, detailId, periodConfigs, assignments } =
+    const { classId, detailId, shiftId, periodConfigs, assignments } =
       req.body; // ← schoolId
 
     if (!schoolId)
@@ -91,6 +91,7 @@ export const saveTimetable = async (req, res) => {
     if (timetable) {
       timetable.periodConfigs = periodConfigs;
       timetable.schedule = schedule;
+      if (shiftId !== undefined) timetable.shiftId = shiftId || null;
       await timetable.save();
       return res.json({
         success: true,
@@ -99,7 +100,12 @@ export const saveTimetable = async (req, res) => {
       });
     }
 
-    timetable = await Timetable.create({ ...filter, periodConfigs, schedule });
+    timetable = await Timetable.create({
+      ...filter,
+      ...(shiftId ? { shiftId } : {}),
+      periodConfigs,
+      schedule,
+    });
     res.json({ success: true, message: "Timetable created", data: timetable });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -131,6 +137,7 @@ export const getTimetable = async (req, res) => {
         schoolId: timetable.schoolId,
         classId: timetable.classId,
         detailId: timetable.detailId,
+        shiftId: timetable.shiftId,
         periodConfigs: timetable.periodConfigs,
         assignments: buildAssignments(timetable.schedule),
       },

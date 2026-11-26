@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -193,7 +194,7 @@ const LeadManagement = () => {
       const [leadRes, classRes, streamRes, assigneeRes] = await Promise.all(requestList);
 
       setLeads(leadRes.data.data || []);
-      setClasses(classRes?.data?.classes || []);
+      setClasses(sortClassesByName(classRes?.data?.classes || []));
       setStreams(streamRes?.data?.streams || streamRes?.data?.data || []);
       setAssignees(assigneeRes?.data?.data || []);
     } catch (error) {
@@ -301,13 +302,17 @@ const LeadManagement = () => {
     return counts;
   }, [leads]);
 
+  /** Streams linked to a class, from either side of the class–stream link. */
   const streamsForClass = (classId) => {
     const selected = String(classId || "");
+    if (!selected) return [];
+    const cls = (classes || []).find((c) => String(c._id) === selected);
+    const assignedIds = new Set(
+      (cls?.streamIds || []).map((s) => String(s?._id || s)).filter(Boolean),
+    );
     return (streams || []).filter((item) => {
       const linked = (item.classIds || []).map(String);
-      if (!linked.length) return true;
-      if (!selected) return true;
-      return linked.includes(selected);
+      return assignedIds.has(String(item._id)) || linked.includes(selected);
     });
   };
 
@@ -1378,7 +1383,8 @@ const LeadManagement = () => {
                         name="streamId"
                         value={form.streamId}
                         onChange={handleChange}
-                        className="px-3 py-2.5 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))]"
+                        disabled={!form.classId}
+                        className="px-3 py-2.5 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))] disabled:opacity-60"
                       >
                         <option value="">
                           {form.classId

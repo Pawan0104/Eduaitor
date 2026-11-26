@@ -1,4 +1,5 @@
-import { useState, useEffect, createContext, useContext, useMemo } from "react";
+import { sortClassesByName } from "../utils/sortClasses";
+import { useState, useEffect, useCallback, createContext, useContext, useMemo } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
@@ -13,6 +14,7 @@ import {
   ADMISSION_DEFAULTS_VERSION,
 } from "../lib/admissionFormDefaults";
 import { INDIA_STATES, districtsForState } from "../lib/indiaLocations";
+import { ACADEMIC_DATA_CHANGED } from "../utils/academicDataEvents";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -64,7 +66,12 @@ const errorFieldKey = (error) => {
   if (text.includes("mother name")) return "motherName";
   if (text.includes("mother mobile")) return "motherMobile";
   if (text.includes("mother email")) return "motherEmail";
-  if (text.includes("guardian mobile")) return "guardianMobile";
+  if (
+    text.includes("guardian mobile") ||
+    text.includes("guardian / alternate") ||
+    text.includes("alternate mobile")
+  )
+    return "guardianMobile";
   if (text.includes("guardian relation")) return "guardianRelation";
   if (text.includes("guardian email")) return "guardianEmail";
   if (text.includes("guardian")) return "guardianName";
@@ -90,6 +97,95 @@ const CUSTOM_ERROR_PREFIX = "CF::";
 
 const isEmptyCustomValue = (value) =>
   value === undefined || value === null || value === "" || value === false;
+
+/** `<input type="date">` values are local calendar dates, not UTC instants. */
+const parseDateInput = (value) => {
+  const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return new Date(NaN);
+  const [, year, month, day] = match;
+  const parsed = new Date(Number(year), Number(month) - 1, Number(day));
+  if (
+    parsed.getFullYear() !== Number(year) ||
+    parsed.getMonth() !== Number(month) - 1 ||
+    parsed.getDate() !== Number(day)
+  ) {
+    return new Date(NaN);
+  }
+  return parsed;
+};
+
+const MIN_ADMISSION_AGE_YEARS = 3;
+
+const getDobError = (value, required = false) => {
+  if (!String(value || "").trim()) {
+    return required ? "Date of Birth required" : "";
+  }
+  const selectedDob = parseDateInput(value);
+  if (Number.isNaN(selectedDob.getTime())) {
+    return "Enter a valid date of birth";
+  }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  if (selectedDob >= today) return "Date of Birth must be a past date";
+  const minAgeDate = new Date(
+    today.getFullYear() - MIN_ADMISSION_AGE_YEARS,
+    today.getMonth(),
+    today.getDate(),
+  );
+  if (selectedDob > minAgeDate) {
+    return `Age must be above ${MIN_ADMISSION_AGE_YEARS} years`;
+  }
+  return "";
+};
+
+const digitsOnly = (value) => String(value ?? "").replace(/\D/g, "");
+
+const getMobileError = (value, label = "Mobile number") => {
+  if (!String(value || "").trim()) return "";
+  return digitsOnly(value).length === 10
+    ? ""
+    : `${label} must be 10 digits`;
+};
+
+const getAadhaarError = (value) => {
+  if (!String(value || "").trim()) return "";
+  return digitsOnly(value).length === 12
+    ? ""
+    : "Aadhaar number must be 12 digits";
+};
+
+const normalizeSubjectId = (value) =>
+  String(value?._id || value?.subjectId?._id || value?.subjectId || value || "");
+
+const getCustomFieldError = (field, value) => {
+  if (isEmptyCustomValue(value)) return "";
+  const label = field?.label || "This field";
+  const labelText = String(label).toLowerCase();
+
+  if (field?.type === "email") {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(String(value).trim())
+      ? ""
+      : `Enter a valid email for ${label}`;
+  }
+  if (
+    field?.type === "tel" ||
+    labelText.includes("mobile") ||
+    labelText.includes("phone") ||
+    labelText.includes("contact number")
+  ) {
+    return getMobileError(value, label);
+  }
+  if (labelText.includes("aadhaar") || labelText.includes("aadhar")) {
+    return getAadhaarError(value);
+  }
+  if (field?.type === "date" || labelText.includes("birth")) {
+    if (labelText.includes("birth")) return getDobError(value, false);
+    return Number.isNaN(parseDateInput(value).getTime())
+      ? `Enter a valid date for ${label}`
+      : "";
+  }
+  return "";
+};
 
 /** Built-in steps that render the prototype admission-form sections. */
 const PROTOTYPE_SECTION_KEYS = new Set([
@@ -262,6 +358,9 @@ const ADMISSION_LABEL_ALIASES = {
   parentguardianname: "fatherName",
   fathermobile: "fatherMobile",
   parentmobile: "fatherMobile",
+  alternatemobile: "guardianMobile",
+  alternatemobilenumber: "guardianMobile",
+  alternatecontactnumber: "guardianMobile",
   fatheremail: "fatherEmail",
   parentemail: "fatherEmail",
   previousschool: "previousSchoolName",
@@ -350,6 +449,13 @@ const collectFunnelFields = (lead, registration) => {
       "parentMobile",
       "Parent Mobile",
       registration.parentMobile,
+      "tel",
+    );
+    pushSourceField(
+      items,
+      "alternateMobile",
+      "Alternate Mobile",
+      registration.alternateMobile,
       "tel",
     );
     pushSourceField(
@@ -649,6 +755,7 @@ const StudentManagement = () => {
 
   const [classes, setClasses] = useState([]);
   const [streams, setStreams] = useState([]);
+  const [subjectCatalog, setSubjectCatalog] = useState([]);
   const [sections, setSections] = useState([]);
 
   const [feeStructure, setFeeStructure] = useState([]);
@@ -705,8 +812,13 @@ const StudentManagement = () => {
     return (def?.fields || []).filter((field) => !field.builtin);
   };
 
-  const setCustomValue = (key, value) =>
-    setForm((prev) => ({ ...prev, custom: { ...prev.custom, [key]: value } }));
+  const setCustomValue = (key, value, field) => {
+    setForm((prev) => ({
+      ...prev,
+      custom: { ...prev.custom, [key]: value },
+    }));
+    setFieldError(key, getCustomFieldError(field, value));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -919,37 +1031,43 @@ const StudentManagement = () => {
     };
   }, [form.classId, form.sectionId, step, isEdit, isSinglePage]);
 
-  /* FETCH CLASS */
-  useEffect(() => {
-    const fetchClasses = async () => {
-      try {
-        const res = await axios.get(`${API}/classes/all`, {
-          withCredentials: true,
-        });
-
-        setClasses(res.data.classes || []);
-      } catch (err) {
-        console.error(err);
-        toast.error("Failed to load classes");
-      }
-    };
-
-    const fetchStreams = async () => {
-      try {
-        const res = await axios.get(`${API}/streams/all`, {
+  /* FETCH CLASSES & STREAMS — refreshed on focus and after wizard changes */
+  const refreshAcademicOptions = useCallback(async () => {
+    try {
+      const [classRes, streamRes, subjectRes] = await Promise.all([
+        axios.get(`${API}/classes/all`, { withCredentials: true }),
+        axios.get(`${API}/streams/all`, {
           params: { status: "Active" },
           withCredentials: true,
-        });
-        setStreams(res.data?.streams || res.data?.data || []);
-      } catch (err) {
-        console.error(err);
-        setStreams([]);
-      }
-    };
-
-    fetchClasses();
-    fetchStreams();
+        }),
+        axios.get(`${API}/subjects/all`, { withCredentials: true }),
+      ]);
+      setClasses(sortClassesByName(classRes.data.classes || []));
+      setStreams(streamRes.data?.streams || streamRes.data?.data || []);
+      setSubjectCatalog(subjectRes.data?.subjects || subjectRes.data?.data || []);
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to load classes");
+    }
   }, []);
+
+  useEffect(() => {
+    refreshAcademicOptions();
+
+    const handleFocus = () => refreshAcademicOptions();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") refreshAcademicOptions();
+    };
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener(ACADEMIC_DATA_CHANGED, refreshAcademicOptions);
+
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener(ACADEMIC_DATA_CHANGED, refreshAcademicOptions);
+    };
+  }, [refreshAcademicOptions]);
 
   useEffect(() => {
     const fetchTransportRoutes = async () => {
@@ -1279,6 +1397,12 @@ const StudentManagement = () => {
         lead?.stream ||
         mapped.formPatch.stream ||
         prev.stream,
+      optionalSubjectIds: registration?.optionalSubjectIds
+        ? (Array.isArray(registration.optionalSubjectIds)
+            ? registration.optionalSubjectIds
+            : []
+          ).map(normalizeSubjectId).filter(Boolean)
+        : prev.optionalSubjectIds,
       username:
         registration?.parentMobile || lead?.parentMobile || prev.username,
       confirmationStatus: prev.confirmationStatus || "Non-Confirmed",
@@ -1410,9 +1534,9 @@ const StudentManagement = () => {
           streamId: student.streamId?._id || student.streamId || "",
           stream: student.stream || "",
           optionalSubjectIds: Array.isArray(student.optionalSubjectIds)
-            ? student.optionalSubjectIds.map((sid) =>
-                String(sid?._id || sid),
-              )
+            ? student.optionalSubjectIds
+                .map(normalizeSubjectId)
+                .filter(Boolean)
             : [],
           rollNo: student.rollNo || "",
           studentType: student.studentType || "",
@@ -1494,31 +1618,54 @@ const StudentManagement = () => {
     setErrors({});
   };
 
+  /** Streams linked to a class, from either side of the class–stream link. */
+  const streamsForClass = (classId) => {
+    if (!classId) return [];
+    const cls = (classes || []).find((c) => String(c._id) === String(classId));
+    const assignedIds = new Set(
+      (cls?.streamIds || []).map((s) => String(s?._id || s)).filter(Boolean),
+    );
+    return (streams || []).filter((s) => {
+      const linkedIds = (s.classIds || []).map(String);
+      return assignedIds.has(String(s._id)) || linkedIds.includes(String(classId));
+    });
+  };
+  const classStreams = streamsForClass(form.classId);
+
+  const setFieldError = (key, message) =>
+    setErrors((prev) => {
+      const next = { ...prev };
+      if (message) next[key] = message;
+      else delete next[key];
+      return next;
+    });
+
   const handleChange = (e) => {
     const { name, value } = e.target;
 
-    // Keep mobile numbers as digits only (type=tel) so 10-digit regex works reliably
-    const mobileFields = ["fatherMobile", "motherMobile", "guardianMobile"];
+    // Keep phone/Aadhaar values digits-only so the length checks are reliable.
+    const mobileLabels = {
+      fatherMobile: "Father mobile number",
+      motherMobile: "Mother mobile number",
+      guardianMobile: "Guardian mobile number",
+    };
     let nextValue = value;
-    if (mobileFields.includes(name)) {
-      nextValue = String(value || "")
-        .replace(/\D/g, "")
-        .slice(0, 10);
+    if (mobileLabels[name]) {
+      nextValue = digitsOnly(value).slice(0, 10);
+      setFieldError(
+        name,
+        getMobileError(nextValue, mobileLabels[name]),
+      );
     }
     if (name === "aadhaarNumber") {
-      nextValue = String(value || "")
-        .replace(/\D/g, "")
-        .slice(0, 12);
+      nextValue = digitsOnly(value).slice(0, 12);
+      setFieldError(name, getAadhaarError(nextValue));
     }
     if (name === "pincode") {
-      nextValue = String(value || "")
-        .replace(/\D/g, "")
-        .slice(0, 6);
+      nextValue = digitsOnly(value).slice(0, 6);
     }
     if (name === "previousSchoolUdise") {
-      nextValue = String(value || "")
-        .replace(/\D/g, "")
-        .slice(0, 11);
+      nextValue = digitsOnly(value).slice(0, 11);
     }
 
     if (name === "discountValue") {
@@ -1528,37 +1675,10 @@ const StudentManagement = () => {
       nextValue = value;
     }
     if (name === "dob") {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const selectedDob = new Date(value);
-      const minAgeDate = new Date(
-        today.getFullYear() - 3,
-        today.getMonth(),
-        today.getDate(),
-      );
-
-      if (!value) {
-        setErrors((prevErrors) => ({
-          ...prevErrors,
-          dob: "Date of Birth required",
-        }));
-      } else if (selectedDob >= today) {
-        setErrors((prevErrors) => ({
-          ...prevErrors,
-          dob: "Date of Birth must be a past date",
-        }));
-      } else if (selectedDob > minAgeDate) {
-        setErrors((prevErrors) => ({
-          ...prevErrors,
-          dob: "Age must be above 3 years",
-        }));
-      } else {
-        setErrors((prevErrors) => {
-          const updatedErrors = { ...prevErrors };
-          delete updatedErrors.dob;
-          return updatedErrors;
-        });
-      }
+      // Empty DOB is only an error for Confirmed admissions; format/date
+      // problems are always shown as soon as a value is entered.
+      const required = enforceRequiredFields;
+      setFieldError("dob", getDobError(value, required));
     }
 
     setForm((prev) => ({
@@ -1572,24 +1692,16 @@ const StudentManagement = () => {
       }),
       ...(name === "classId" && {
         sectionId: "",
-        streamId: (() => {
-          const linkedOk = (streams || []).some((s) => {
-            if (String(s._id) !== String(prev.streamId)) return false;
-            const linked = (s.classIds || []).map(String);
-            if (!linked.length) return true;
-            return linked.includes(String(nextValue));
-          });
-          return linkedOk ? prev.streamId : "";
-        })(),
-        stream: (() => {
-          const linkedOk = (streams || []).some((s) => {
-            if (String(s._id) !== String(prev.streamId)) return false;
-            const linked = (s.classIds || []).map(String);
-            if (!linked.length) return true;
-            return linked.includes(String(nextValue));
-          });
-          return linkedOk ? prev.stream : "";
-        })(),
+        streamId: streamsForClass(nextValue).some(
+          (s) => String(s._id) === String(prev.streamId),
+        )
+          ? prev.streamId
+          : "",
+        stream: streamsForClass(nextValue).some(
+          (s) => String(s._id) === String(prev.streamId),
+        )
+          ? prev.stream
+          : "",
         optionalSubjectIds: [],
         transport: "",
         useTransport: false,
@@ -1633,11 +1745,12 @@ const StudentManagement = () => {
     }
   };
 
+  const subjectNameById = new Map(
+    (subjectCatalog || []).map((s) => [String(s._id), s.name || "Subject"]),
+  );
+
   const selectedStream = (streams || []).find(
     (s) => String(s._id) === String(form.streamId),
-  );
-  const streamCompulsoryIds = new Set(
-    (selectedStream?.compulsorySubjectIds || []).map(String),
   );
   const streamCompulsorySubjects = (
     selectedStream?.compulsorySubjects ||
@@ -1647,15 +1760,66 @@ const StudentManagement = () => {
     })) ||
     []
   ).filter((sub) => sub?._id || sub?.name);
+  streamCompulsorySubjects.forEach((sub) => {
+    const id = String(sub._id || sub.name);
+    if (id && sub.name && !subjectNameById.has(id)) {
+      subjectNameById.set(id, sub.name);
+    }
+  });
+
+  const selectedStudentClass = (classes || []).find(
+    (c) => String(c._id) === String(form.classId),
+  );
+
+  // Common compulsory subjects are saved on Class.details[].subjectTeachers.
+  const commonCompulsorySubjects = (() => {
+    const byId = new Map();
+    const details = Array.isArray(selectedStudentClass?.details)
+      ? selectedStudentClass.details
+      : [];
+    for (const detail of details) {
+      for (const st of detail.subjectTeachers || []) {
+        const id = String(st.subjectId?._id || st.subjectId || "");
+        if (!id || byId.has(id)) continue;
+        const name =
+          st.subjectId?.name ||
+          st.name ||
+          subjectNameById.get(id) ||
+          "Subject";
+        subjectNameById.set(id, name);
+        byId.set(id, { _id: id, name, source: "Common" });
+      }
+    }
+    return [...byId.values()];
+  })();
+
+  const commonCompulsoryIds = new Set(
+    commonCompulsorySubjects.map((s) => String(s._id)),
+  );
+  const streamCompulsoryIds = new Set(
+    (selectedStream?.compulsorySubjectIds || []).map(String),
+  );
+  const academicCompulsoryIds = new Set([
+    ...commonCompulsoryIds,
+    ...streamCompulsoryIds,
+  ]);
+
+  const academicCompulsorySubjects = (() => {
+    const byId = new Map();
+    commonCompulsorySubjects.forEach((s) => byId.set(String(s._id), s));
+    streamCompulsorySubjects.forEach((s) => {
+      const id = String(s._id || s.name);
+      if (id && !byId.has(id)) {
+        byId.set(id, { ...s, _id: s._id || id, source: "Stream" });
+      }
+    });
+    return [...byId.values()];
+  })();
 
   const classSubjectsForStudent = (() => {
-    const selectedClass = (classes || []).find(
-      (c) => String(c._id) === String(form.classId),
-    );
-    if (!selectedClass) return [];
-    const details = Array.isArray(selectedClass.details)
-      ? selectedClass.details
-      : [];
+    const cls = selectedStudentClass;
+    if (!cls) return [];
+    const details = Array.isArray(cls.details) ? cls.details : [];
     const relevant = form.sectionId
       ? details.filter(
           (d) =>
@@ -1667,32 +1831,111 @@ const StudentManagement = () => {
       for (const st of detail.subjectTeachers || []) {
         const sid = String(st.subjectId?._id || st.subjectId || "");
         if (!sid) continue;
-        if (!byId.has(sid)) {
-          byId.set(sid, {
-            _id: sid,
-            name: st.subjectId?.name || st.name || "Subject",
-          });
-        }
+        const name =
+          st.subjectId?.name ||
+          st.name ||
+          subjectNameById.get(sid) ||
+          "Subject";
+        subjectNameById.set(sid, name);
+        if (!byId.has(sid)) byId.set(sid, { _id: sid, name });
       }
     }
     return [...byId.values()];
   })();
 
-  const optionalSubjectsForStudent = classSubjectsForStudent.filter(
-    (sub) => !streamCompulsoryIds.has(String(sub._id)),
+  // Optional groups saved in the class wizard are the source of truth.
+  // Fall back to class subject-teacher rows only for older classes with no groups.
+  const configuredOptionalGroups = selectedStudentClass?.optionalGroups || [];
+  const applicableOptionalGroups = configuredOptionalGroups.filter(
+    (g) =>
+      g?.scope === "Common" ||
+      (g?.scope === "Stream" && String(g.streamId) === String(form.streamId)),
   );
+
+  const optionalGroupsForStudent = applicableOptionalGroups
+    .map((group) => {
+      const groupNameById = new Map();
+      (group.subjectIds || []).forEach((id, i) => {
+        const key = String(id);
+        if (key && group.subjectNames?.[i] && !groupNameById.has(key)) {
+          groupNameById.set(key, group.subjectNames[i]);
+          if (!subjectNameById.has(key)) {
+            subjectNameById.set(key, group.subjectNames[i]);
+          }
+        }
+      });
+      const subjects = [
+        ...new Set((group.subjectIds || []).map(String).filter(Boolean)),
+      ]
+        .filter((id) => !academicCompulsoryIds.has(id))
+        .map((id) => ({
+          _id: id,
+          name: subjectNameById.get(id) || groupNameById.get(id) || "Subject",
+        }));
+      return { ...group, subjects };
+    })
+    .filter((group) => group.subjects.length > 0);
+
+  const optionalSubjectsForStudent = (() => {
+    const groupIds = new Set(
+      optionalGroupsForStudent.flatMap((g) =>
+        g.subjects.map((s) => String(s._id)),
+      ),
+    );
+    const ids = configuredOptionalGroups.length
+      ? groupIds
+      : new Set(classSubjectsForStudent.map((s) => String(s._id)));
+
+    return [...ids]
+      .filter((id) => !academicCompulsoryIds.has(id))
+      .map((id) => ({
+        _id: id,
+        name: subjectNameById.get(id) || "Subject",
+      }));
+  })();
+
+  // Keep every selected subject visible, including values carried from a
+  // registration whose subject catalog may not be loaded yet.
+  const chosenOptionalSubjects = [
+    ...new Set((form.optionalSubjectIds || []).map(normalizeSubjectId).filter(Boolean)),
+  ].map((id) => ({
+    _id: id,
+    name: subjectNameById.get(id) || id,
+  }));
 
   const toggleOptionalSubject = (subjectId) => {
     const sid = String(subjectId);
     setForm((prev) => {
-      const has = (prev.optionalSubjectIds || []).includes(sid);
+      const saved = (prev.optionalSubjectIds || []).map(normalizeSubjectId);
+      const has = saved.includes(sid);
       return {
         ...prev,
         optionalSubjectIds: has
-          ? prev.optionalSubjectIds.filter((id) => id !== sid)
-          : [...(prev.optionalSubjectIds || []), sid],
+          ? saved.filter((id) => id !== sid)
+          : [...saved, sid],
       };
     });
+  };
+
+  const renderStudentOptionalCheckbox = (sub) => {
+    const sid = String(sub._id);
+    const checked = (form.optionalSubjectIds || [])
+      .map(normalizeSubjectId)
+      .includes(sid);
+    return (
+      <label
+        key={sid}
+        className="flex cursor-pointer items-center gap-2 text-xs text-[rgb(var(--text))]"
+      >
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={() => toggleOptionalSubject(sid)}
+          className="accent-[rgb(var(--primary))]"
+        />
+        <span>{sub.name}</span>
+      </label>
+    );
   };
 
   /* FILE */
@@ -1832,53 +2075,29 @@ const StudentManagement = () => {
     if (stepKey === "builtin_1") {
       if (require && !form.firstName?.trim()) errors.push("First Name required");
       if (require && !form.lastName?.trim()) errors.push("Last Name required");
-      if (require && !form.dob) {
-        errors.push("Date of Birth required");
-      } else if (form.dob) {
-        const selectedDob = new Date(form.dob);
-        const today = new Date();
-
-        // Remove time portion for accurate comparison
-        today.setHours(0, 0, 0, 0);
-
-        if (selectedDob >= today) {
-          errors.push("Date of Birth must be a past date");
-        }
-
-        const minAgeDate = new Date(
-          today.getFullYear() - 3,
-          today.getMonth(),
-          today.getDate(),
-        );
-
-        if (selectedDob > minAgeDate) {
-          errors.push("Age must be above 3 years");
-        }
-      }
+      const dobError = getDobError(form.dob, require);
+      if (dobError) errors.push(dobError);
       if (require && !form.gender) errors.push("Gender required");
 
-      if (
-        form.aadhaarNumber?.trim() &&
-        !/^\d{12}$/.test(String(form.aadhaarNumber).trim())
-      ) {
-        errors.push("Invalid Aadhaar number");
-      }
+      const aadhaarError = getAadhaarError(form.aadhaarNumber);
+      if (aadhaarError) errors.push(aadhaarError);
     }
 
     if (stepKey === "builtin_2") {
       if (require && !form.fatherName?.trim()) errors.push("Father name required");
       if (require && !form.fatherMobile?.trim())
         errors.push("Father mobile required");
-      // Mother and guardian details are optional in the prototype.
-      if (form.fatherMobile && !/^\d{10}$/.test(String(form.fatherMobile)))
-        errors.push("Invalid Father Mobile Number");
-      if (form.motherMobile && !/^\d{10}$/.test(String(form.motherMobile)))
-        errors.push("Invalid Mother Mobile Number");
-      if (
-        form.guardianMobile?.trim() &&
-        !/^\d{10}$/.test(String(form.guardianMobile).trim())
-      )
-        errors.push("Invalid Guardian Mobile Number");
+      // Mother and guardian/alternate numbers are optional, but must be
+      // valid 10-digit numbers whenever they are filled in.
+      const mobileChecks = [
+        ["fatherMobile", "Father mobile number"],
+        ["motherMobile", "Mother mobile number"],
+        ["guardianMobile", "Guardian / alternate mobile number"],
+      ];
+      mobileChecks.forEach(([key, label]) => {
+        const error = getMobileError(form[key], label);
+        if (error) errors.push(error);
+      });
       // Emails are optional — validate format only when filled
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i;
       if (form.fatherEmail?.trim() && !emailRegex.test(form.fatherEmail.trim()))
@@ -1958,15 +2177,9 @@ const StudentManagement = () => {
         errors.push(`${CUSTOM_ERROR_PREFIX}${field.key}::${label} is required`);
         return;
       }
-      if (!isEmptyCustomValue(value) && field.type === "email") {
-        const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(
-          String(value).trim()
-        );
-        if (!emailOk) {
-          errors.push(
-            `${CUSTOM_ERROR_PREFIX}${field.key}::Enter a valid email for ${label}`
-          );
-        }
+      const formatError = getCustomFieldError(field, value);
+      if (formatError) {
+        errors.push(`${CUSTOM_ERROR_PREFIX}${field.key}::${formatError}`);
       }
     });
 
@@ -2028,6 +2241,12 @@ const StudentManagement = () => {
         lowerErr.includes("invalid mother mobile")
       )
         errorMap.motherMobile = err;
+      if (
+        lowerErr.includes("guardian mobile") ||
+        lowerErr.includes("guardian / alternate") ||
+        lowerErr.includes("alternate mobile")
+      )
+        errorMap.guardianMobile = err;
       if (lowerErr.includes("father email")) errorMap.fatherEmail = err;
       if (lowerErr.includes("mother email")) errorMap.motherEmail = err;
       if (lowerErr.includes("guardian email")) errorMap.guardianEmail = err;
@@ -2701,7 +2920,7 @@ const StudentManagement = () => {
                     field={field}
                     value={form.custom?.[field.key]}
                     error={errors[field.key]}
-                    onChange={(value) => setCustomValue(field.key, value)}
+                    onChange={(value) => setCustomValue(field.key, value, field)}
                   />
                 ));
 
@@ -2797,6 +3016,7 @@ const StudentManagement = () => {
                           onChange={handleChange}
                           maxLength={12}
                           inputMode="numeric"
+                          error={errors.aadhaarNumber}
                         />
                         <Input
                           type="date"
@@ -2917,7 +3137,7 @@ const StudentManagement = () => {
                         error={errors.guardianRelation}
                       />
                       <Input
-                        label="Local Guardian Mobile (10 Digits)"
+                        label="Local Guardian / Alternate Mobile (10 Digits)"
                         placeholder="10-digit mobile"
                         name="guardianMobile"
                         type="tel"
@@ -3010,22 +3230,15 @@ const StudentManagement = () => {
                           />
                         )}
 
-                        {(streams || []).length > 0 && (
+                        {classStreams.length > 0 && (
                           <Select
                             label="Academic Stream"
                             name="streamId"
                             value={form.streamId}
-                            options={(streams || [])
-                              .filter((s) => {
-                                const linked = (s.classIds || []).map(String);
-                                if (!linked.length) return true;
-                                if (!form.classId) return false;
-                                return linked.includes(String(form.classId));
-                              })
-                              .map((s) => ({
-                                label: s.name,
-                                value: s._id,
-                              }))}
+                            options={classStreams.map((s) => ({
+                              label: s.name,
+                              value: s._id,
+                            }))}
                             onChange={handleChange}
                             error={errors.streamId}
                           />
@@ -3092,33 +3305,24 @@ const StudentManagement = () => {
                         </div>
                       </div>
 
-                      {form.streamId ? (
+                      {form.classId ? (
                         <div className="grid gap-3">
                           <div>
                             <p className="mb-1.5 text-xs font-semibold text-[rgb(var(--text))]">
                               Compulsory subjects
                             </p>
                             <p className="mb-2 text-[11px] text-[rgb(var(--text-muted))]">
-                              Applied automatically from the selected stream.
+                              Applied automatically from the selected class and
+                              stream.
                             </p>
-                            {streamCompulsorySubjects.length === 0 &&
-                            streamCompulsoryIds.size === 0 ? (
+                            {academicCompulsorySubjects.length === 0 ? (
                               <p className="rounded-xl border border-dashed border-[rgb(var(--border))] px-3 py-3 text-xs text-[rgb(var(--text-muted))]">
-                                No compulsory subjects configured for this
-                                stream.
+                                No compulsory subjects configured for this class
+                                or stream.
                               </p>
                             ) : (
                               <div className="grid grid-cols-2 gap-2 rounded-xl border border-[rgba(var(--primary),0.25)] bg-[rgba(var(--primary),0.04)] p-3 sm:grid-cols-3">
-                                {(streamCompulsorySubjects.length
-                                  ? streamCompulsorySubjects
-                                  : [...streamCompulsoryIds].map((id) => ({
-                                      _id: id,
-                                      name:
-                                        classSubjectsForStudent.find(
-                                          (s) => String(s._id) === id,
-                                        )?.name || id,
-                                    }))
-                                ).map((sub) => (
+                                {academicCompulsorySubjects.map((sub) => (
                                   <label
                                     key={String(sub._id || sub.name)}
                                     className="flex cursor-default items-center gap-2 text-xs opacity-90"
@@ -3132,6 +3336,9 @@ const StudentManagement = () => {
                                     <span className="font-medium">
                                       {sub.name || "Subject"}
                                     </span>
+                                    <span className="rounded bg-white/70 px-1 py-0.5 text-[9px] font-semibold uppercase opacity-80">
+                                      {sub.source || "Common"}
+                                    </span>
                                   </label>
                                 ))}
                               </div>
@@ -3140,45 +3347,65 @@ const StudentManagement = () => {
 
                           <div>
                             <p className="mb-1.5 text-xs font-semibold text-[rgb(var(--text))]">
-                              Optional subjects
+                              Optional groups / subjects
                             </p>
                             <p className="mb-2 text-[11px] text-[rgb(var(--text-muted))]">
                               Select the optional subjects this student will
                               take.
                             </p>
-                            {!form.classId ? (
+                            {optionalSubjectsForStudent.length === 0 ? (
                               <p className="rounded-xl border border-dashed border-[rgb(var(--border))] px-3 py-3 text-xs text-[rgb(var(--text-muted))]">
-                                Select a class to see optional subjects.
-                              </p>
-                            ) : optionalSubjectsForStudent.length === 0 ? (
-                              <p className="rounded-xl border border-dashed border-[rgb(var(--border))] px-3 py-3 text-xs text-[rgb(var(--text-muted))]">
-                                No optional subjects on this class. Add optional
-                                subjects when creating the class.
+                                No optional subjects for this class/stream. Add
+                                them in Optional Groups or assign subjects to
+                                the class.
                               </p>
                             ) : (
-                              <div className="grid max-h-40 grid-cols-2 gap-2 overflow-y-auto rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 sm:grid-cols-3">
-                                {optionalSubjectsForStudent.map((sub) => {
-                                  const sid = String(sub._id);
-                                  const checked = (
-                                    form.optionalSubjectIds || []
-                                  ).includes(sid);
-                                  return (
-                                    <label
-                                      key={sid}
-                                      className="flex cursor-pointer items-center gap-2 text-xs text-[rgb(var(--text))]"
+                              <div className="max-h-44 space-y-2 overflow-y-auto rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3">
+                                {optionalGroupsForStudent.length > 0 ? (
+                                  optionalGroupsForStudent.map((group, index) => (
+                                    <div
+                                      key={String(group._id || index)}
+                                      className="rounded-lg border border-[rgba(var(--primary),0.2)] bg-[rgb(var(--surface))] p-2"
                                     >
-                                      <input
-                                        type="checkbox"
-                                        checked={checked}
-                                        onChange={() =>
-                                          toggleOptionalSubject(sid)
-                                        }
-                                        className="accent-[rgb(var(--primary))]"
-                                      />
-                                      <span>{sub.name}</span>
-                                    </label>
-                                  );
-                                })}
+                                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                                        <span className="truncate text-[11px] font-bold text-[rgb(var(--text))]">
+                                          {group.name}
+                                        </span>
+                                        <span className="shrink-0 text-[10px] text-[rgb(var(--text-muted))]">
+                                          Select {group.min}–{group.max}
+                                        </span>
+                                      </div>
+                                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                        {group.subjects.map(
+                                          renderStudentOptionalCheckbox,
+                                        )}
+                                      </div>
+                                    </div>
+                                  ))
+                                ) : (
+                                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                    {optionalSubjectsForStudent.map(
+                                      renderStudentOptionalCheckbox,
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            {chosenOptionalSubjects.length > 0 && (
+                              <div className="mt-2 rounded-xl border border-[rgba(var(--primary),0.2)] bg-[rgba(var(--primary),0.04)] p-2.5">
+                                <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-[rgb(var(--text))]">
+                                  Chosen subjects
+                                </p>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {chosenOptionalSubjects.map((sub) => (
+                                    <span
+                                      key={sub._id}
+                                      className="rounded-full border border-[rgba(var(--primary),0.3)] bg-[rgb(var(--surface))] px-2 py-0.5 text-[11px] font-medium text-[rgb(var(--text))]"
+                                    >
+                                      {sub.name}
+                                    </span>
+                                  ))}
+                                </div>
                               </div>
                             )}
                             {errors.optionalSubjectIds ? (
@@ -3422,6 +3649,9 @@ const StudentManagement = () => {
                       sections={sections}
                       streams={streams}
                       transportRoutes={transportRoutes}
+                      subjectCatalog={subjectCatalog}
+                      academicCompulsorySubjects={academicCompulsorySubjects}
+                      chosenOptionalSubjects={chosenOptionalSubjects}
                       customFields={activeStepDefs.flatMap((stepDef) =>
                         (stepDef.fields || []).filter(
                           (field) => !field.builtin,
@@ -4052,6 +4282,9 @@ const ReviewStep = ({
   sections,
   streams = [],
   transportRoutes,
+  subjectCatalog = [],
+  academicCompulsorySubjects = [],
+  chosenOptionalSubjects = [],
   customFields = [],
 }) => {
   const className =
@@ -4078,6 +4311,22 @@ const ReviewStep = ({
     transportRoutes.find((route) => route._id === form.transport)?.name ||
     form.transport?.name ||
     "";
+
+  const subjectNames = (list) =>
+    [...new Set((list || []).map((s) => s.name).filter(Boolean))].join(", ");
+
+  const reviewOptionalSubjects = chosenOptionalSubjects.length
+    ? chosenOptionalSubjects
+    : [...new Set((form.optionalSubjectIds || []).map(normalizeSubjectId).filter(Boolean))].map(
+        (id) => ({
+          _id: id,
+          name: subjectCatalog.find((s) => String(s._id) === id)?.name || id,
+        }),
+      );
+  const allChosenSubjects = [
+    ...academicCompulsorySubjects,
+    ...reviewOptionalSubjects,
+  ];
 
   const initials =
     `${form.firstName?.[0] || ""}${form.lastName?.[0] || ""}`.toUpperCase();
@@ -4289,6 +4538,26 @@ const ReviewStep = ({
         <Field name="transport" label="Transport bus route" value={transportName} />
         <Field name="rollNo" label="Roll number" value={form.rollNo} />
         <Field name="relative" label="Relative / sibling" value={form.relative} />
+      </Section>
+
+      <Section
+        title="Academic interest"
+        headerClass=""
+        show={Boolean(
+          className !== "—" ||
+            academicCompulsorySubjects.length ||
+            reviewOptionalSubjects.length,
+        )}
+      >
+        <Field
+          label="Compulsory subjects"
+          value={subjectNames(academicCompulsorySubjects)}
+        />
+        <Field
+          label="Optional subjects"
+          value={subjectNames(reviewOptionalSubjects)}
+        />
+        <Field label="All chosen subjects" value={subjectNames(allChosenSubjects)} />
       </Section>
 
       <Section title="Fee structure" headerClass="">

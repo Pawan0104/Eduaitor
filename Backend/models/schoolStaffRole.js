@@ -27,6 +27,12 @@ const schoolStaffRoleSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    /** Organizational department this standard role belongs to */
+    department: {
+      type: String,
+      default: "",
+      trim: true,
+    },
     permissions: {
       type: [{ type: String, enum: MODULE_KEYS }],
       default: [],

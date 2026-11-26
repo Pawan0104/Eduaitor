@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -132,9 +133,9 @@ export default function FinancialReport() {
       const { data } = await axios.get(`${API}/classes/all`, {
         withCredentials: true,
       });
-      setClasses(data?.classes || []);
+      setClasses(sortClassesByName(data?.classes || []));
     } catch {
-      setClasses([]);
+      setClasses(sortClassesByName([]));
     }
   }, []);
 

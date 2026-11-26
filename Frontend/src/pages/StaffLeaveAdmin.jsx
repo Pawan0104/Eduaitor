@@ -4,6 +4,10 @@ import { toast } from "react-toastify";
 import { FaArrowLeft, FaCheck, FaEdit, FaPlus, FaTimes } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import {
+  ensureDefaultStaffLeavePolicy,
+  ensureDefaultStaffLeaveTypes,
+} from "../lib/staffLeaveTypes";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -160,6 +164,8 @@ export default function StaffLeaveAdmin() {
   const refresh = async () => {
     try {
       setLoading(true);
+      await ensureDefaultStaffLeaveTypes();
+      await ensureDefaultStaffLeavePolicy();
       await loadPolicy();
       if (tab === "balances") await loadBalances();
       if (tab === "requests") await loadRequests();

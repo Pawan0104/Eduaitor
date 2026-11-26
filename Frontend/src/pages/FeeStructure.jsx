@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -52,7 +53,7 @@ const FeeStructure = () => {
       const { data } = await axios.get(`${API}/classes/all`, {
         withCredentials: true,
       });
-      setClasses(data.classes);
+      setClasses(sortClassesByName(data.classes));
     } catch {
       console.error("Failed to load classes");
     }

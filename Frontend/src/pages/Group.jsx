@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useState, useEffect, useRef, useCallback } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -265,7 +266,7 @@ function CreateGroupModal({ onClose, onCreated }) {
     api
       .get("/classes/flat")
       .then(({ data }) => {
-        if (data.success) setClasses(data.classes);
+        if (data.success) setClasses(sortClassesByName(data.classes));
       })
       .catch(() => {});
   }, [isBroadcast, classes.length]);
@@ -715,7 +716,7 @@ function AddMemberModal({ group, onClose, onAdded }) {
     api
       .get("/classes/flat")
       .then(({ data }) => {
-        if (data.success) setClasses(data.classes);
+        if (data.success) setClasses(sortClassesByName(data.classes));
       })
       .catch(() => {});
   }, []);

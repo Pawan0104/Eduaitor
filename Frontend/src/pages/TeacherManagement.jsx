@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -294,7 +295,7 @@ const [classes, setClasses] = useState([]);
         ]);
 
         setSubjects(subjectsRes.data.subjects || []);
-        setClasses(classesRes.data.classes || []);
+        setClasses(sortClassesByName(classesRes.data.classes || []));
       } catch (error) {
         toast.error("Failed to load dropdown data");
         console.error(error);

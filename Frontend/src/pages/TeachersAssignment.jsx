@@ -30,9 +30,6 @@ const CopyIcon = () => (
 const UsersIcon = () => (
   <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><path d="M16 3.128a4 4 0 0 1 0 7.744"></path><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><circle cx="9" cy="7" r="4"></circle></svg>
 );
-const ArrowRight = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
-);
 const ArrowLeft = () => (
   <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></svg>
 );
@@ -78,7 +75,7 @@ export default function TeachersAssignment() {
         axios.get(`${API}/streams/all`, { params: { status: "Active" }, withCredentials: true }).catch(() => ({ data: {} })),
       ]);
       const cls = sortClassesByName(clsRes.data.classes || clsRes.data.data || []);
-      setClasses(cls);
+      setClasses(sortClassesByName(cls));
       setSections(secRes.data.sections || secRes.data.data || []);
       setStreams(strmRes.data?.streams || strmRes.data?.data || []);
       setSubjects(subRes.data.subjects || subRes.data.data || []);
@@ -506,9 +503,6 @@ export default function TeachersAssignment() {
             <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2">
                 <button type="button" onClick={() => navigate("/school/optional-groups")} className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold inline-flex items-center gap-1.5 cursor-pointer"><ArrowLeft /><span>Step 3: Optional Groups</span></button>
-              </div>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => navigate("/school/flow-simulator")} className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"><span>Next: Flow Simulator</span><ArrowRight /></button>
               </div>
             </div>
           </div>

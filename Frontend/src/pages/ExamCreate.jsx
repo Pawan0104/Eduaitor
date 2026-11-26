@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import React, { useState, useEffect } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -69,7 +70,7 @@ function ExamCreate() {
           axios.get(`${API}/classes/all`, { withCredentials: true }),
           axios.get(`${API}/subjects/all`, { withCredentials: true }),
         ]);
-        setClasses(cRes.data.classes || []);
+        setClasses(sortClassesByName(cRes.data.classes || []));
         setSubjects(sRes.data.subjects || []);
       } catch (err) {
         console.error(err);

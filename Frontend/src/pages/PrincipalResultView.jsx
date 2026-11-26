@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useState, useEffect, useMemo } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -68,7 +69,7 @@ export default function PrincipalResultView() {
           axios.get(`${API}/classes/all`, { withCredentials: true }),
           axios.get(`${API}/terms`,       { withCredentials: true }),
         ]);
-        setClasses(cRes.data.classes || []);
+        setClasses(sortClassesByName(cRes.data.classes || []));
         setTerms(tRes.data.terms     || []);
       } catch {
         toast.error("Failed to load classes / terms");

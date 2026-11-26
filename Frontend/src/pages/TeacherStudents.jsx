@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { sortClassesByName } from "../utils/sortClasses";
 import axios from "axios";
 import { FaArrowLeft, FaEye } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
@@ -42,7 +43,7 @@ const TeacherStudents = () => {
         withCredentials: true,
       });
       setStudents(res.data.data || []);
-      setAssignedClasses(res.data.assignedClasses || []);
+      setAssignedClasses(sortClassesByName(res.data.assignedClasses || []));
       setPagination(
         res.data.pagination || {
           total: (res.data.data || []).length,

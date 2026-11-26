@@ -90,7 +90,7 @@ export default function OptionalGroups() {
         axios.get(`${API}/streams/all`, { params: { status: "Active" }, withCredentials: true }),
       ]);
       const cls = sortClassesByName(clsRes.data.classes || clsRes.data.data || []);
-      setClasses(cls);
+      setClasses(sortClassesByName(cls));
       setSections(secRes.data.sections || secRes.data.data || []);
       setSubjects(subRes.data.subjects || subRes.data.data || []);
       setStreams(strmRes.data?.streams || strmRes.data?.data || []);
@@ -127,8 +127,7 @@ export default function OptionalGroups() {
         name: st?.name || "Stream",
         linked: isLinked(st),
       }))
-      .filter((s) => s._id && s._id !== "undefined")
-      .sort((a, b) => Number(b.linked) - Number(a.linked));
+      .filter((s) => s.linked && s._id && s._id !== "undefined");
   };
 
   const secList = sectionsForClass(selectedClass);
@@ -441,7 +440,7 @@ export default function OptionalGroups() {
                     </select>
                     {streamList.length === 0 && (
                       <p className="text-[11px] text-rose-600 mt-1">
-                        No streams available. Add streams in Class &amp; Sections first.
+                        No streams assigned to this class. Assign streams in Class &amp; Sections first.
                       </p>
                     )}
                   </>

@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 /**
  * AttendanceReportPrincipal.jsx  (MODIFIED — tab wrapper added)
  *
@@ -238,7 +239,7 @@ function SubjectWisePrincipal() {
       try {
         setMetaLoading(true);
         const res = await axios.get(`${API}/attendance/meta`, { withCredentials: true });
-        setClasses(res.data.classes ?? []);
+        setClasses(sortClassesByName(res.data.classes ?? []));
         setSubjects(res.data.subjects ?? []);
       } catch { toast.error("Failed to load school data"); }
       finally { setMetaLoading(false); }

@@ -19,6 +19,26 @@ const academicYearSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    /** Reference lifecycle state; `isActive` is kept for legacy compatibility. */
+    status: {
+      type: String,
+      enum: ["UPCOMING", "ACTIVE", "CLOSED"],
+      default: "UPCOMING",
+    },
+    notes: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    copiedFromSessionId: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    closedAt: {
+      type: Date,
+      default: null,
+    },
   },
   { timestamps: true },
 );

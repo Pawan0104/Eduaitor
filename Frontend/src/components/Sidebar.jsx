@@ -1,74 +1,442 @@
 import {
-  FaTachometerAlt,
-  FaUserGraduate,
-  FaChevronDown,
-  FaChevronRight,
-  FaSignOutAlt,
-  FaClock,
-  FaWallet,
-  FaUserShield,
-  FaSchool,
-  FaCalendarAlt,
-  FaBell,
-  FaBusAlt,
-  FaBookDead,
-  FaCalendar,
-  FaBookOpen,
-  FaBook,
-  FaUserAlt,
-  FaUsers,
-  FaLock,
-  FaIdCard,
-  FaClipboardList,
-  FaClipboardCheck,
-  FaChartBar,
-  FaChartPie,
-  FaHotel,
-  FaHome,
-  FaStore,
-  FaHeadset,
-  FaThLarge,
-  FaBullhorn,
-} from "react-icons/fa";
-import { FiUsers } from "react-icons/fi";
-import {
-  FaBookJournalWhills,
-  FaUserGroup,
-} from "react-icons/fa6";
-
-import { GiOpenBook, GiSchoolBag, GiTeacher } from "react-icons/gi";
-import { HiAcademicCap } from "react-icons/hi2";
+  Award,
+  BadgeCheck,
+  Bell,
+  BookCopy,
+  BookMarked,
+  BookOpen,
+  Building2,
+  BusFront,
+  Calendar,
+  CalendarCheck,
+  CalendarDays,
+  ChartNoAxesCombined,
+  ChartPie,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  ClipboardCheck,
+  ClipboardList,
+  ClipboardPenLine,
+  Clock,
+  CreditCard,
+  DoorOpen,
+  FileBarChart,
+  FileText,
+  Files,
+  FileCheck2,
+  GraduationCap,
+  Headset,
+  Home,
+  House,
+  Hotel,
+  IdCard,
+  LayoutDashboard,
+  Library,
+  Lock,
+  LogOut,
+  MapPin,
+  Megaphone,
+  MessageSquare,
+  NotebookPen,
+  Receipt,
+  Route,
+  School,
+  ShieldCheck,
+  Store,
+  Truck,
+  Upload,
+  UserCheck,
+  UserCog,
+  UserRound,
+  Users,
+  UsersRound,
+  Wallet,
+} from "lucide-react";
 
 import { useNavigate, useLocation } from "react-router-dom";
 import { useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { useDashboardRole } from "../context/DashboardRoleContext.jsx";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { clearSessionKeepPrefs as preservePrefsAndClear } from "../utils/clearSessionKeepPrefs";
-import { filterMenuBySubmoduleAccess } from "../utils/submodulePermissions.js";
+import {
+  canAccessRoute,
+  filterMenuBySubmoduleAccess,
+} from "../utils/submodulePermissions.js";
+import { canPerformDashboardAction } from "../constants/referenceDashboard.js";
 
 const API = import.meta.env.VITE_API_URL;
 
-// ── ICON BADGE — small tinted square behind every nav icon ──
-// active = filled solid primary (mirrors the bottom-nav active state in the mockup)
-// locked = muted/greyed out
-// default = soft tinted primary
-const IconBadge = ({ icon, variant = "default" }) => {
-  const styles = {
-    active:
-      "bg-[rgb(var(--sidebar-active))] text-[rgb(var(--sidebar))] shadow-sm",
-    locked: "bg-[rgba(var(--text-muted),0.15)] text-[rgb(var(--text-muted))]",
-    default: "bg-[rgba(var(--sidebar-active),0.14)] text-[rgb(var(--sidebar-active))]",
-  };
-  return (
-    <span
-      className={`flex items-center justify-center w-9 h-9 rounded-xl text-[15px] shrink-0 transition-colors duration-200 ${styles[variant]}`}
-    >
-      {icon}
-    </span>
-  );
+// ── LUCIDE ICONS FOR EVERY MENU ITEM ──────────────────────────────────────────
+// Keyed by the existing menu label so parent rows and child rows both get an
+// icon without changing any name, route, permission, or click handler.
+const MENU_ICONS = {
+  "Access Control": ShieldCheck,
+  "Access Control (RBAC)": ShieldCheck,
+  "Academic Sessions": CalendarDays,
+  "Add School": School,
+  "Add Student": UserRound,
+  "Admission Form": ClipboardCheck,
+  "Admission Reports": FileBarChart,
+  "All Reports": ChartNoAxesCombined,
+  "All Schools": Building2,
+  "All Students": Users,
+  "All Teachers": UsersRound,
+  Assignment: ClipboardPenLine,
+  "Assignment Result": ClipboardCheck,
+  Assignments: ClipboardPenLine,
+  Attendance: CalendarCheck,
+  "Attendance Report": FileBarChart,
+  "Attendant Manage": UserCog,
+  Blogs: BookOpen,
+  "Bulk Upload": Upload,
+  "Bus Manage": BusFront,
+  Calendar: CalendarDays,
+  Certificates: BadgeCheck,
+  "Certificates & TC": Award,
+  "Class Test": ClipboardCheck,
+  "Class Tests": ClipboardCheck,
+  "Classes & Subjects": GraduationCap,
+  "Combined Dashboard": LayoutDashboard,
+  "Connect Accounts": Building2,
+  "Create Assignment": ClipboardPenLine,
+  Dashboard: LayoutDashboard,
+  Defaulters: FileBarChart,
+  Diary: NotebookPen,
+  "Document Designs": FileText,
+  Documents: Files,
+  Events: Calendar,
+  "Exam Management": GraduationCap,
+  "Exam Marks": FileBarChart,
+  "Exam Papers": FileText,
+  "Exam Results": Award,
+  Exams: GraduationCap,
+  "Fee Collection": Wallet,
+  "Fee Defaulters": FileBarChart,
+  "Fee History": Receipt,
+  "Fee Management": Wallet,
+  "Fee Report": FileBarChart,
+  "Fee Structure": FileText,
+  Fees: Wallet,
+  "Financial Report": FileBarChart,
+  "GPS Tracking": MapPin,
+  "Gate Pass": IdCard,
+  "Gate Pass Desk": IdCard,
+  Group: UsersRound,
+  Groups: UsersRound,
+  "Help / Support": Headset,
+  "Help Requests": Headset,
+  Home: Home,
+  "Home Dashboard": Home,
+  "Hostel Attendance": Building2,
+  "Hostel Management": Hotel,
+  "Hostel Outing": DoorOpen,
+  "Hostel Visit": Hotel,
+  "House Allocation": House,
+  "Lead Management": ClipboardList,
+  "Leave Management": ClipboardCheck,
+  "Leave Request": CalendarCheck,
+  Library: Library,
+  "Mark Attendance": ClipboardCheck,
+  "Marketing AI": Megaphone,
+  "Marketing Autopilot": Megaphone,
+  "Marks Entry": ClipboardPenLine,
+  Messages: MessageSquare,
+  "My Assignments": ClipboardPenLine,
+  "My Child": UserRound,
+  "My Classes": GraduationCap,
+  "My ID Card": IdCard,
+  "My Leave": CalendarCheck,
+  "Notices & Messages": MessageSquare,
+  Notices: Bell,
+  Notifications: Bell,
+  "Pages taught": BookOpen,
+  "Pay Fee": CreditCard,
+  Registration: ClipboardCheck,
+  "Registration & Enquiry": ClipboardList,
+  "Report Card": Award,
+  "Reports & Analytics": ChartNoAxesCombined,
+  Reports: ChartPie,
+  "Role & Staff Access": ShieldCheck,
+  "Route Manage": Route,
+  "Schedule Exams": CalendarCheck,
+  "Science Labs & Inventory": Library,
+  School: School,
+  "School Commerce": Store,
+  "School Commerce Suite": Store,
+  "School Diary": NotebookPen,
+  "School Settings & Audit": ShieldCheck,
+  "School Store": Store,
+  "School Subscription Plan": BadgeCheck,
+  "Smart Exam Scheduler": CalendarCheck,
+  "Smart Notifications": Bell,
+  Staff: Users,
+  "Staff & Teachers": Users,
+  "Staff Leave": CalendarCheck,
+  "Staff Leave Admin": CalendarCheck,
+  "Staff Leave Types": CalendarCheck,
+  "Staff Management": UserCog,
+  "Staff Roles": ShieldCheck,
+  "Staff Attendance": UserCheck,
+  "Stop Manage": MapPin,
+  "Student Attendance": GraduationCap,
+  "Student Documents": FileCheck2,
+  "Student ID Card": IdCard,
+  "Student Leave": CalendarCheck,
+  "Student Work": ClipboardPenLine,
+  Students: GraduationCap,
+  "Students Directory": Users,
+  Syllabus: BookOpen,
+  "Syllabus & Lesson Plan": BookOpen,
+  "Syllabus Books": BookCopy,
+  "Syllabus Catalog": BookMarked,
+  "Teacher Substitution": UserCheck,
+  Teachers: UsersRound,
+  Timetable: Clock,
+  "Timetable & Proxy": Clock,
+  Transport: Truck,
+  "Transport & GPS": MapPin,
+  "Transport & GPS Fleet": BusFront,
+  "Transport Attendance": BusFront,
+  "Transport Management": BusFront,
+  "Vendor Manage": UserCog,
 };
+
+const getItemIcon = (item, size = 16) => {
+  const Icon = MENU_ICONS[item?.name] || CircleHelp;
+  return <Icon size={size} strokeWidth={1.8} aria-hidden="true" />;
+};
+
+// ── WORK-BASED NAVIGATION GROUPS ──────────────────────────────────────────────
+// Group headings and order mirror http://localhost:3000/ exactly. Groups start
+// expanded so every allowed menu item stays visible.
+const WORK_GROUPS = [
+  { key: "core", label: "Core & Administration" },
+  { key: "attendance", label: "ATTENDANCE" },
+  { key: "dailyClassroom", label: "Daily Classroom" },
+  { key: "exams", label: "Exams" },
+  { key: "finance", label: "Finance & Office" },
+  { key: "operations", label: "Campus Operations" },
+  { key: "communication", label: "Comm, Reports & Settings" },
+];
+
+// Exact operational order of each reference section.
+const REFERENCE_MENU_ORDER = {
+  core: [
+    "Home Dashboard",
+    "Academic Sessions",
+    "Students Directory",
+    "Registration & Enquiry",
+    "Admission Form",
+    "Classes & Subjects",
+    "Staff & Teachers",
+    "Access Control (RBAC)",
+  ],
+  attendance: [
+    "Combined Dashboard",
+    "Student Attendance",
+    "Staff Attendance",
+    "Transport Attendance",
+    "Hostel Attendance",
+    "Hostel Outing",
+  ],
+  dailyClassroom: [
+    "Timetable & Proxy",
+    "Syllabus & Lesson Plan",
+    "Student Work",
+    "School Diary",
+  ],
+  exams: ["Exam Management", "Report Card"],
+  finance: [
+    "Fee Management",
+    "School Commerce",
+    "Certificates & TC",
+    "Student Documents",
+  ],
+  operations: [
+    "Transport & GPS Fleet",
+    "Hostel Management",
+    "Library",
+    "House Allocation",
+    "Gate Pass Desk",
+    "Science Labs & Inventory",
+  ],
+  communication: [
+    "Notices & Messages",
+    "Reports & Analytics",
+    "School Settings & Audit",
+  ],
+};
+
+const ITEM_GROUP_KEYS = {
+  // Core & Administration
+  Home: "core",
+  "Home Dashboard": "core",
+  Dashboard: "core",
+  "Academic Sessions": "core",
+  Students: "core",
+  "Students Directory": "core",
+  "All Students": "core",
+  "Add Student": "core",
+  "Bulk Upload": "core",
+  "Document Designs": "core",
+  "Lead Management": "core",
+  Registration: "core",
+  "Registration & Enquiry": "core",
+  "Admission Form": "core",
+  "Classes & Subjects": "core",
+  "Staff & Teachers": "core",
+  Staff: "core",
+  "Staff Management": "core",
+  "Staff Roles": "core",
+  "Staff Leave Types": "core",
+  "Staff Leave": "core",
+  "Staff Leave Admin": "core",
+  "Leave Management": "core",
+  "Student Leave": "core",
+  "My Leave": "core",
+  "Access Control (RBAC)": "core",
+  "Access Control": "core",
+  "My Child": "core",
+  "My ID Card": "core",
+  "Student ID Card": "core",
+  "Add School": "core",
+  "School Subscription Plan": "core",
+
+  // Attendance
+  Attendance: "attendance",
+  "Combined Dashboard": "attendance",
+  "Student Attendance": "attendance",
+  "Staff Attendance": "attendance",
+  "Transport Attendance": "attendance",
+  "Hostel Attendance": "attendance",
+  "Hostel Outing": "attendance",
+  "Mark Attendance": "attendance",
+  "Attendance Report": "attendance",
+  "Leave Request": "attendance",
+
+  // Daily Classroom
+  "Timetable & Proxy": "dailyClassroom",
+  Timetable: "dailyClassroom",
+  "Syllabus & Lesson Plan": "dailyClassroom",
+  Syllabus: "dailyClassroom",
+  "Syllabus Catalog": "dailyClassroom",
+  "Syllabus Books": "dailyClassroom",
+  "Student Work": "dailyClassroom",
+  Assignment: "dailyClassroom",
+  Assignments: "dailyClassroom",
+  "Create Assignment": "dailyClassroom",
+  "Assignment Result": "dailyClassroom",
+  "My Assignments": "dailyClassroom",
+  "Pages taught": "dailyClassroom",
+  "School Diary": "dailyClassroom",
+  Diary: "dailyClassroom",
+  Group: "dailyClassroom",
+  Groups: "dailyClassroom",
+
+  // Exams
+  "Exam Management": "exams",
+  Exams: "exams",
+  "Class Test": "exams",
+  "Class Tests": "exams",
+  "Exam Papers": "exams",
+  "Marks Entry": "exams",
+  "Exam Marks": "exams",
+  "Exam Results": "exams",
+  "Report Card": "exams",
+  "Schedule Exams": "exams",
+  "Smart Exam Scheduler": "exams",
+
+  // Finance & Office
+  "Fee Management": "finance",
+  "Certificates & TC": "finance",
+  "Student Documents": "finance",
+  Fees: "finance",
+  "Pay Fee": "finance",
+  "Fee Collection": "finance",
+  "Fee History": "finance",
+  "Fee Report": "finance",
+  "Fee Defaulters": "finance",
+  "Financial Report": "finance",
+  Defaulters: "finance",
+  "School Commerce": "finance",
+  "School Commerce Suite": "finance",
+  "School Store": "finance",
+  Certificates: "finance",
+  Documents: "finance",
+  "Fee Structure": "finance",
+
+  // Campus Operations
+  "Transport & GPS Fleet": "operations",
+  "Transport Management": "operations",
+  Transport: "operations",
+  "Transport & GPS": "operations",
+  "Route Manage": "operations",
+  "Bus Manage": "operations",
+  "Stop Manage": "operations",
+  "Attendant Manage": "operations",
+  "Vendor Manage": "operations",
+  "GPS Tracking": "operations",
+  "Hostel Management": "operations",
+  "Hostel Visit": "operations",
+  Library: "operations",
+  "House Allocation": "operations",
+  "Gate Pass Desk": "operations",
+  "Gate Pass": "operations",
+  "Science Labs & Inventory": "operations",
+
+  // Comm, Reports & Settings
+  "Notices & Messages": "communication",
+  Notices: "communication",
+  Notifications: "communication",
+  "Smart Notifications": "communication",
+  Events: "communication",
+  Calendar: "communication",
+  Messages: "communication",
+  Blogs: "communication",
+  "Marketing AI": "communication",
+  "Marketing Autopilot": "communication",
+  "Connect Accounts": "communication",
+  "Help Requests": "communication",
+  "Help / Support": "communication",
+  "Reports & Analytics": "communication",
+  Reports: "communication",
+  "All Reports": "communication",
+  "Admission Reports": "communication",
+  "School Settings & Audit": "communication",
+  School: "communication",
+};
+
+const groupKeyForItem = (item) =>
+  item?.group || ITEM_GROUP_KEYS[item?.name] || "core";
+
+// Reference menu row tokens (localhost:3000).
+const ITEM_ROW =
+  "flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-xs transition-colors";
+const ITEM_IDLE =
+  "font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900";
+const ITEM_ACTIVE = "bg-indigo-50 font-bold text-[#4834b8]";
+const ITEM_LOCKED = "cursor-not-allowed font-medium text-slate-400 opacity-60";
+const GROUP_HEADING =
+  "flex w-full cursor-pointer items-center justify-between px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 hover:text-slate-600";
+
+// ── NAV ICON — Lucide icon inherits the row's colour ──
+const IconBadge = ({ icon, variant = "default" }) => (
+  <span
+    className={`flex h-4 w-4 shrink-0 items-center justify-center transition-colors ${
+      variant === "active"
+        ? "text-[#4834b8]"
+        : variant === "locked"
+          ? "text-slate-400 opacity-50"
+          : "text-slate-400"
+    }`}
+  >
+    {icon}
+  </span>
+);
 
 // ── UPGRADE POPUP — shown when clicking a disabled module ──
 const UpgradePopup = ({ moduleName, onClose }) => {
@@ -77,7 +445,7 @@ const UpgradePopup = ({ moduleName, onClose }) => {
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-999 p-4 overflow-y-auto">
       <div className="card w-full max-w-sm p-6 text-center">
         <div className="w-12 h-12 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
-          <FaLock className="text-orange-500" size={20} />
+          <Lock className="text-orange-500" size={20} />
         </div>
         <h3 className="text-base font-semibold mb-1 text-[rgb(var(--text))]">
           {t("upgrade.title")}
@@ -102,12 +470,15 @@ const UpgradePopup = ({ moduleName, onClose }) => {
 
 const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
   const { user, setUser } = useAuth();
+  const { activeSchoolRole, activeRole } = useDashboardRole();
   const { t, tn } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
-  const [openMenu, setOpenMenu] = useState(null);
-
   const [upgradePopup, setUpgradePopup] = useState(null); // stores { moduleName }
+  const [collapsedGroups, setCollapsedGroups] = useState({});
+
+  const toggleGroup = (key) =>
+    setCollapsedGroups((state) => ({ ...state, [key]: !state[key] }));
 
   const role = user?.role;
 
@@ -125,25 +496,116 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
               : "/student/messages"
             : null;
 
+  // Reference footer shortcut for role and staff access.
+  const accessControlPath =
+    role === "school_admin"
+      ? "/school/access-control"
+      : role === "staff_admin"
+        ? "/staff/staff-roles"
+        : role === "super_admin"
+          ? "/access-control"
+          : null;
+
   const subscribedModules = user?.subscribed_modules || [];
   const needsModuleCheck = role !== "super_admin";
+  const activeRolePermissions = activeSchoolRole?.permissions || null;
+  const previewRoleUser = activeRolePermissions
+    ? {
+        // A preview must not inherit the signed-in account's privileged role;
+        // otherwise school-admin bypass would expose every submodule route.
+        role: "school_role_preview",
+        permissions: activeRolePermissions,
+        submodulePermissions: activeSchoolRole?.submodulePermissions || [],
+      }
+    : null;
+
+  // Some reference menu rows are grouped under "core" but still point at a
+  // real module (for example Registration & Enquiry -> leads). When previewing
+  // a school role, resolve those keys too so the sidebar matches the dashboard.
+  const schoolRolePermissionForMenuItem = (item) => {
+    if (!activeRolePermissions || !item) return null;
+    if (item.module) return item.module;
+
+    const byTestId = {
+      "sidebar-nav-registrations": "leads",
+      "sidebar-nav-admission_form": "leads",
+      "sidebar-nav-subject_master": "classes",
+      "sidebar-nav-staff_panel": "staff",
+      "sidebar-nav-access_control": "access_control",
+      "sidebar-nav-module_gate_pass": "gatepass",
+      "sidebar-nav-module_inventory_assets": "inventory_assets",
+      "sidebar-nav-module_parent_communication": "notices",
+      "sidebar-nav-student_reports": [
+        "reports_analytics",
+        "leads",
+        "fees",
+        "attendance",
+      ],
+      "sidebar-nav-module_system_settings": "access_control",
+    }[item.testId];
+    if (byTestId) return byTestId;
+
+    return {
+      "Lead Management": "leads",
+      "Registration & Enquiry": "leads",
+      "Admission Form": "leads",
+      "Admission Reports": "leads",
+      "Classes & Subjects": "classes",
+      "Staff & Teachers": "staff",
+      "Access Control (RBAC)": "access_control",
+      "Leave Management": ["leaveRequest", "staffLeave"],
+      "Student Leave": "leaveRequest",
+      "Staff Leave": ["staffLeave", "leaveRequest"],
+      "Document Designs": "certificates",
+      "Gate Pass Desk": "gatepass",
+      "Science Labs & Inventory": "inventory_assets",
+      "Notices & Messages": "notices",
+      "Reports & Analytics": "reports_analytics",
+      "Fee Report": "fees",
+      "Fee Defaulters": "fees",
+      "Attendance Report": "attendance",
+      "School Settings & Audit": "access_control",
+    }[item.name] || null;
+  };
+
+  const activeRoleAllowsMenuItem = (item) => {
+    if (!activeRolePermissions) return true;
+    if (previewRoleUser && item?.path && !canAccessRoute(previewRoleUser, item.path)) {
+      return false;
+    }
+    const permissionKey = schoolRolePermissionForMenuItem(item);
+    if (!permissionKey) {
+      if (item?.children?.length) {
+        return item.children.some((child) => activeRoleAllowsMenuItem(child));
+      }
+      return true;
+    }
+    const keys = Array.isArray(permissionKey) ? permissionKey : [permissionKey];
+    return keys.some((key) => activeRolePermissions.includes(key));
+  };
 
   const hasModule = (moduleKey) => {
     if (!needsModuleCheck) return true;
     if (!moduleKey) return true;
+    if (activeRolePermissions) return activeRolePermissions.includes(moduleKey);
     return subscribedModules.includes(moduleKey);
   };
 
   const hasLeaveRequest =
     !needsModuleCheck ||
-    subscribedModules.length === 0 ||
-    subscribedModules.includes("leaveRequest");
+    (activeRolePermissions
+      ? activeRolePermissions.includes("leaveRequest")
+      : subscribedModules.length === 0 ||
+        subscribedModules.includes("leaveRequest"));
 
   const hasStaffLeave =
     !needsModuleCheck ||
-    subscribedModules.length === 0 ||
-    subscribedModules.includes("staffLeave") ||
-    subscribedModules.includes("leaveRequest");
+    (activeRolePermissions
+      ? activeRolePermissions.includes("staffLeave") ||
+        activeRolePermissions.includes("leaveRequest")
+      : subscribedModules.length === 0 ||
+        subscribedModules.includes("staffLeave") ||
+        subscribedModules.includes("leaveRequest"));
 
   const logout = async () => {
     try {
@@ -160,15 +622,13 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
 
   /* ── SUPER ADMIN MENU ── */
   const superAdminMenu = [
-    { name: "Dashboard", icon: <FaTachometerAlt />, path: "/dashboard" },
+    { name: "Dashboard", path: "/dashboard" },
     {
       name: "Access Control",
-      icon: <FaUserShield />,
       path: "/access-control",
     },
     {
       name: "School",
-      icon: <FaSchool />,
       children: [
         { name: "All Schools", path: "/schools" },
         { name: "Add School", path: "/add-school" },
@@ -177,22 +637,18 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "Staff Leave Types",
-      icon: <FaClipboardList />,
       path: "/leave-types",
     },
     {
       name: "Syllabus Catalog",
-      icon: <FaBookDead />,
       path: "/syllabus-catalog",
     },
     {
       name: "Help Requests",
-      icon: <FaHeadset />,
       path: "/messages",
     },
     {
       name: "Marketing AI",
-      icon: <FaBullhorn />,
       module: "marketing",
       children: [
         { name: "Marketing Autopilot", path: "/marketing" },
@@ -201,21 +657,31 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
   ];
 
-  /* ── SCHOOL ADMIN MENU ── */
+  /* ── SCHOOL ADMIN MENU — grouped like the reference ERP ── */
   const schoolAdminMenu = [
-    { name: "Dashboard", icon: <FaTachometerAlt />, path: "/school/dashboard" },
-    { name: "Notifications", icon: <FaBell />, path: "/school/notification" },
+    // Core & Administration
     {
-      name: "Students",
-      icon: <FaUserGraduate />,
+      name: "Home Dashboard",
+      path: "/school/menu",
+      group: "core",
+      testId: "sidebar-nav-home",
+    },
+    {
+      name: "Academic Sessions",
+      path: "/school/academic-sessions",
+      group: "core",
+      testId: "sidebar-nav-module_sessions",
+    },
+    {
+      name: "Students Directory",
+      path: "/school/students",
       module: "students",
+      group: "core",
+      testId: "sidebar-nav-manage_student",
       children: [
         { name: "All Students", path: "/school/students" },
         { name: "Add Student", path: "/school/student-manage" },
         { name: "Bulk Upload", path: "/school/students/bulk-upload" },
-        { name: "Documents", path: "/school/documents" },
-        { name: "House Allocation", path: "/school/house" },
-        { name: "Certificates", path: "/school/certificates" },
         {
           name: "Document Designs",
           path: "/school/certificates/settings",
@@ -224,65 +690,136 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "Lead Management",
-      icon: <FaClipboardList />,
       path: "/school/leads",
+      group: "core",
     },
     {
-      name: "Registration",
-      icon: <FaClipboardCheck />,
+      name: "Registration & Enquiry",
       path: "/school/registrations",
+      group: "core",
+      testId: "sidebar-nav-registrations",
     },
     {
-      name: "Reports",
-      icon: <FaChartPie />,
-      children: [
-        { name: "All Reports", path: "/school/reports" },
-        { name: "Admission Reports", path: "/school/admission-reports" },
-        { name: "Fee Report", path: "/school/financial-report" },
-        { name: "Fee Defaulters", path: "/school/defaulters" },
-        { name: "Attendance Report", path: "/school/attendance" },
-      ],
+      name: "Admission Form",
+      path: "/school/admission-form",
+      group: "core",
+      testId: "sidebar-nav-admission_form",
+    },
+    {
+      name: "Classes & Subjects",
+      path: "/school/classes-subjects",
+      group: "core",
+      testId: "sidebar-nav-subject_master",
+    },
+    {
+      name: "Staff & Teachers",
+      path: "/school/staff-and-teachers",
+      group: "core",
+      testId: "sidebar-nav-staff_panel",
+    },
+    {
+      name: "Access Control (RBAC)",
+      path: "/school/access-control",
+      group: "core",
+      testId: "sidebar-nav-access_control",
+    },
+
+    // ATTENDANCE
+    {
+      name: "Combined Dashboard",
+      path: "/school/attendance/dashboard",
+      module: "attendance",
+      group: "attendance",
+      testId: "sidebar-nav-attendance_dashboard",
+    },
+    {
+      name: "Student Attendance",
+      path: "/school/attendance/student",
+      module: "attendance",
+      group: "attendance",
+      testId: "sidebar-nav-attendance_student",
+    },
+    {
+      name: "Staff Attendance",
+      path: "/school/staff-attendance",
+      module: "attendance",
+      group: "attendance",
+      testId: "sidebar-nav-attendance_staff",
+    },
+    {
+      name: "Transport Attendance",
+      path: "/school/transport-attendance",
+      module: "attendance",
+      group: "attendance",
+      testId: "sidebar-nav-attendance_transport",
+    },
+    {
+      name: "Hostel Attendance",
+      path: "/school/hostel-attendance",
+      module: "attendance",
+      group: "attendance",
+      testId: "sidebar-nav-attendance_hostel",
+    },
+    {
+      name: "Hostel Outing",
+      path: "/school/hostel-outing",
+      module: "attendance",
+      group: "attendance",
+      testId: "sidebar-nav-attendance_hostel_outing",
+    },
+
+    // Daily Classroom
+    {
+      name: "Timetable & Proxy",
+      path: "/school/timetable",
+      module: "timetable",
+      group: "dailyClassroom",
+      testId: "sidebar-nav-module_timetable",
+    },
+    {
+      name: "Syllabus & Lesson Plan",
+      path: "/school/syllabus",
+      module: "syllabus",
+      group: "dailyClassroom",
+      testId: "sidebar-nav-module_syllabus",
+    },
+    {
+      name: "Student Work",
+      path: "/school/class-test",
+      module: "exams",
+      group: "dailyClassroom",
+      testId: "sidebar-nav-module_homework",
+    },
+    {
+      name: "School Diary",
+      path: "/school/diary",
+      module: "diary",
+      group: "dailyClassroom",
+      testId: "sidebar-nav-module_diary",
+    },
+    {
+      name: "Group",
+      path: "/school/group",
+      module: "groups",
+      group: "dailyClassroom",
     },
     {
       name: "Teachers",
-      icon: <GiTeacher />,
       module: "teachers",
+      group: "dailyClassroom",
       children: [
         { name: "All Teachers", path: "/school/teachers" },
         { name: "Teacher Substitution", path: "/school/proxy-teacher" },
       ],
     },
-    {
-      name: "Classes & Subjects",
-      icon: <HiAcademicCap />,
-      path: "/school/classes-subjects",
-    },
-    {
-      name: "Staff & Teachers",
-      icon: <FaUsers />,
-      path: "/school/staff-and-teachers",
-    },
-    {
-      name: "Attendance",
-      icon: <FaUserAlt />,
-      module: "attendance",
-      children: [
-        { name: "Attendance", path: "/school/attendance" },
-        { name: "Student Leave", path: "/school/leave-request" },
-        ...(hasStaffLeave
-          ? [{ name: "Staff Leave", path: "/school/staff-leave" }]
-          : []),
-      ],
-    },
-    {
-      name: "Access Control (RBAC)",
-      icon: <FaUserShield />,
-      path: "/school/access-control",
-    },
+
+    // Exams
     {
       name: "Exam Management",
-      icon: <GiOpenBook />,
+      path: "/school/exam-scheduler",
       module: "exams",
+      group: "exams",
+      testId: "sidebar-nav-module_exam_management",
       children: [
         { name: "Smart Exam Scheduler", path: "/school/exam-scheduler" },
         { name: "Class Tests", path: "/school/class-test" },
@@ -292,48 +829,49 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       ],
     },
     {
-      name: "Syllabus",
-      icon: <FaBookDead />,
-      path: "/school/syllabus",
-      module: "syllabus",
+      name: "Report Card",
+      path: "/school/report-card",
+      module: "exams",
+      group: "exams",
     },
-    {
-      name: "Timetable",
-      icon: <FaClock />,
-      path: "/school/timetable",
-      module: "timetable",
-    },
+
+    // Finance & Office
     {
       name: "Fee Management",
-      icon: <FaWallet />,
+      path: "/school/fee-management",
       module: "fees",
-      children: [
-        { name: "Fee Structure", path: "/school/fee-structure" },
-        { name: "Fee Collection", path: "/school/fee-collection" },
-        { name: "Fee History", path: "/school/fee-history" },
-        { name: "Financial Report", path: "/school/financial-report" },
-        { name: "Defaulters", path: "/school/defaulters" },
-      ],
+      group: "finance",
+      testId: "sidebar-nav-module_fee_management",
     },
     {
-      name: "Group",
-      icon: <FaUserGroup />,
-      path: "/school/group",
-      module: "groups",
+      name: "School Commerce",
+      path: "/school/commerce-suite",
+      module: "commerce",
+      group: "finance",
+      testId: "sidebar-nav-module_school_commerce",
     },
     {
-      name: "Diary",
-      icon: <FaBookOpen />,
-      path: "/school/diary",
-      module: "diary",
+      name: "Certificates & TC",
+      path: "/school/certificates",
+      module: "certificates",
+      group: "finance",
+      testId: "sidebar-nav-module_certificates",
     },
-    { name: "Events", icon: <FaCalendar />, path: "/school/event" },
-    { name: "Notices", icon: <FaBell />, path: "/school/notice" },
-    { name: "Calendar", icon: <FaCalendarAlt />, path: "/school/calendar" },
     {
-      name: "Transport Management",
-      icon: <FaBusAlt />,
+      name: "Student Documents",
+      path: "/school/documents",
+      module: "documents",
+      group: "finance",
+      testId: "sidebar-nav-module_documents",
+    },
+
+    // Campus Operations
+    {
+      name: "Transport & GPS Fleet",
+      path: "/school/transport",
       module: "transport",
+      group: "operations",
+      testId: "sidebar-nav-module_transport_management",
       children: [
         { name: "Transport", path: "/school/transport" },
         { name: "Route Manage", path: "/school/transport-route" },
@@ -341,65 +879,87 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
         { name: "Stop Manage", path: "/school/transport-stop" },
         { name: "Attendant Manage", path: "/school/transport-attendant" },
         { name: "Vendor Manage", path: "/school/transport-vendor" },
-        { name: "GPS Tracking", path: "/school/transport-gps", module: "gpsTracking" },
+        {
+          name: "GPS Tracking",
+          path: "/school/transport-gps",
+          module: "gpsTracking",
+        },
       ],
-    },
-    {
-      name: "Library",
-      icon: <FaBookJournalWhills />,
-      path: "/school/library",
-      module: "library",
     },
     {
       name: "Hostel Management",
-      icon: <FaHotel />,
       path: "/school/hostel",
       module: "hostel",
+      group: "operations",
+      testId: "sidebar-nav-module_hostel_management",
     },
     {
-      name: "School Commerce Suite",
-      icon: <FaStore />,
-      path: "/school/commerce",
-      module: "commerce",
+      name: "Library",
+      path: "/school/library",
+      module: "library",
+      group: "operations",
+      testId: "sidebar-nav-module_library",
     },
     {
-      name: "Blogs",
-      icon: <FaBookJournalWhills />,
-      path: "/school/blogs",
-      module: "blogs",
+      name: "House Allocation",
+      path: "/school/house",
+      module: "house",
+      group: "operations",
+      testId: "sidebar-nav-module_house_allocation",
     },
     {
-      name: "Marketing AI",
-      icon: <FaBullhorn />,
-      path: "/school/marketing",
-      module: "marketing",
+      name: "Gate Pass Desk",
+      path: "/school/gatepass",
+      group: "operations",
+      testId: "sidebar-nav-module_gate_pass",
     },
     {
-      name: "Staff",
-      icon: <FaUsers />,
-      path: "/school/staff",
-      module: "staff",
+      name: "Science Labs & Inventory",
+      path: "/school/commerce/inventory",
+      group: "operations",
+      testId: "sidebar-nav-module_inventory_assets",
+    },
+
+    // Comm, Reports & Settings
+    {
+      name: "Notices & Messages",
+      path: "/school/notice",
+      group: "communication",
+      testId: "sidebar-nav-module_parent_communication",
       children: [
-        { name: "Staff Management", path: "/school/staff" },
-        ...(hasStaffLeave
-          ? [{ name: "Staff Leave", path: "/school/staff-leave" }]
-          : []),
+        { name: "Notices", path: "/school/notice" },
+        { name: "Events", path: "/school/event" },
+        { name: "Calendar", path: "/school/calendar" },
+        { name: "Notifications", path: "/school/notification" },
+        { name: "Smart Notifications", path: "/school/smart-notifications" },
+        { name: "Messages", path: "/school/messages" },
+        { name: "Blogs", path: "/school/blogs", module: "blogs" },
+        {
+          name: "Marketing AI",
+          path: "/school/marketing",
+          module: "marketing",
+        },
+        { name: "Help / Support", path: "/school/help" },
       ],
     },
     {
-      name: "Gate Pass",
-      icon: <FaIdCard />,
-      path: "/school/gatepass",
+      name: "Reports & Analytics",
+      path: "/school/reports",
+      group: "communication",
+      testId: "sidebar-nav-student_reports",
+      children: [
+        { name: "All Reports", path: "/school/reports" },
+        { name: "Admission Reports", path: "/school/admission-reports" },
+        { name: "Fee Report", path: "/school/financial-report" },
+        { name: "Fee Defaulters", path: "/school/defaulters" },
+        { name: "Attendance Report", path: "/school/attendance" },
+      ],
     },
     {
-      name: "Messages",
-      icon: <FaBell />,
-      path: "/school/messages",
-    },
-    {
-      name: "Help / Support",
-      icon: <FaHeadset />,
-      path: "/school/help",
+      name: "School Settings & Audit",
+      path: "/school/staff-roles",
+      group: "communication",
+      testId: "sidebar-nav-module_system_settings",
     },
   ];
 
@@ -407,19 +967,16 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
   const teacherAdminMenu = [
     {
       name: "Dashboard",
-      icon: <FaTachometerAlt />,
       path: "/teacher/dashboard",
     },
-    { name: "Notifications", icon: <FaBell />, path: "/teacher/notification" },
+    { name: "Notifications", path: "/teacher/notification" },
     {
       name: "Students",
-      icon: <FaUserGraduate />,
       path: "/teacher/students",
       module: "students",
     },
     {
       name: "Attendance",
-      icon: <FaUserAlt />,
       module: "attendance",
       children: [
         { name: "Mark Attendance", path: "/teacher/attendance/mark" },
@@ -432,19 +989,16 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "My Classes",
-      icon: <HiAcademicCap />,
       path: "/teacher/class",
       module: "classes",
     },
     {
       name: "Syllabus",
-      icon: <FaBookDead />,
       path: "/teacher/syllabus",
       module: "syllabus",
     },
     {
       name: "Assignment",
-      icon: <GiSchoolBag />,
       module: "assignments",
       children: [
         { name: "Create Assignment", path: "/teacher/assignment" },
@@ -453,7 +1007,6 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "Exams",
-      icon: <GiOpenBook />,
       module: "exams",
       children: [
         { name: "Class Test", path: "/teacher/class-test" },
@@ -464,140 +1017,118 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "Timetable",
-      icon: <FaClock />,
       path: "/teacher/timetable",
       module: "timetable",
     },
     {
       name: "Diary",
-      icon: <FaBookOpen />,
       path: "/teacher/diary",
       module: "diary",
     },
     {
       name: "Pages taught",
-      icon: <FaBookOpen />,
       path: "/teacher/page-progress",
       module: "assignments",
     },
     {
       name: "Group",
-      icon: <FaUserGroup />,
       path: "/teacher/group",
       module: "groups",
     },
     {
       name: "Notices",
-      icon: <FaBell />,
       path: "/teacher/notice",
       module: "notices",
     },
     {
       name: "Events",
-      icon: <FaCalendar />,
       path: "/teacher/event",
       module: "events",
     },
-    { name: "Calendar", icon: <FaCalendarAlt />, path: "/teacher/calendar" },
+    { name: "Calendar", path: "/teacher/calendar" },
     {
       name: "Blogs",
-      icon: <FaBookJournalWhills />,
       path: "/teacher/blogs",
       module: "blogs",
     },
     {
       name: "Marketing AI",
-      icon: <FaBullhorn />,
       path: "/teacher/marketing",
       module: "marketing",
     },
     {
       name: "Gate Pass",
-      icon: <FaIdCard />,
       path: "/teacher/gatepass",
       module: "gatepass",
     },
     {
       name: "Messages",
-      icon: <FaBell />,
       path: "/teacher/messages",
       module: "message",
     },
     {
       name: "Help / Support",
-      icon: <FaHeadset />,
       path: "/teacher/help",
     },
   ];
 
   /* ── PARENT MENU ── */
   const parentMenu = [
-    { name: "Dashboard", icon: <FaTachometerAlt />, path: "/parent/dashboard" },
-    { name: "Notifications", icon: <FaBell />, path: "/parent/notification" },
+    { name: "Dashboard", path: "/parent/dashboard" },
+    { name: "Notifications", path: "/parent/notification" },
     {
       name: "My Child",
-      icon: <FaUserGraduate />,
       path: "/parent/student",
       module: "students",
     },
     {
       name: "Pay Fee",
-      icon: <FaWallet />,
       path: "/parent/fees",
     },
     {
       name: "School Store",
-      icon: <FaStore />,
       path: "/parent/store",
       module: "commerce",
     },
     {
       name: "Transport & GPS",
-      icon: <FaBusAlt />,
       path: "/parent/transport",
       module: "transport",
     },
     {
       name: "Exam Results",
-      icon: <GiOpenBook />,
       path: "/parent/exam-result",
       module: "exams",
     },
     {
       name: "Report Card",
-      icon: <GiOpenBook />,
       path: "/parent/report-card",
       module: "exams",
     },
     {
       name: "Student ID Card",
-      icon: <FaIdCard />,
       path: "/parent/id-card",
     },
-    { name: "Notices", icon: <FaBell />, path: "/parent/notice" },
-    { name: "Events", icon: <FaCalendar />, path: "/parent/event" },
-    { name: "Calendar", icon: <FaCalendarAlt />, path: "/parent/calendar" },
+    { name: "Notices", path: "/parent/notice" },
+    { name: "Events", path: "/parent/event" },
+    { name: "Calendar", path: "/parent/calendar" },
     {
       name: "Blogs",
-      icon: <FaBookJournalWhills />,
       path: "/parent/blogs",
       module: "blogs",
     },
     {
       name: "Gate Pass",
-      icon: <FaIdCard />,
       path: "/parent/gatepass",
       module: "gatepass",
     },
     {
       name: "Hostel Visit",
-      icon: <FaHotel />,
       path: "/parent/hostel-visit",
       module: "hostel",
     },
     {
       name: "Attendance",
-      icon: <FaUsers />,
       module: "attendance",
       children: [
         { name: "Attendance", path: "/parent/attendance" },
@@ -608,7 +1139,6 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "Assignments",
-      icon: <GiSchoolBag />,
       module: "assignments",
       children: [
         { name: "My Assignments", path: "/parent/assignment" },
@@ -617,17 +1147,14 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "Syllabus Books",
-      icon: <FaBookDead />,
       path: "/parent/syllabus-books",
     },
     {
       name: "Messages",
-      icon: <FaBell />,
       path: "/parent/messages",
     },
     {
       name: "Help / Support",
-      icon: <FaHeadset />,
       path: "/parent/help",
     },
   ];
@@ -636,25 +1163,21 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
   const studentMenu = [
     {
       name: "Dashboard",
-      icon: <FaTachometerAlt />,
       path: "/student/dashboard",
     },
-    { name: "Notifications", icon: <FaBell />, path: "/student/notification" },
+    { name: "Notifications", path: "/student/notification" },
     {
       name: "Attendance",
-      icon: <FaUsers />,
       path: "/student/attendance",
       module: "attendance",
     },
     {
       name: "Timetable",
-      icon: <FaClock />,
       path: "/student/timetable",
       module: "timetable",
     },
     {
       name: "Assignment",
-      icon: <GiSchoolBag />,
       module: "assignments",
       children: [
         { name: "My Assignments", path: "/student/assignment" },
@@ -663,78 +1186,66 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "Exam Results",
-      icon: <GiOpenBook />,
       path: "/student/exam-result",
       module: "exams",
     },
     {
       name: "Report Card",
-      icon: <GiOpenBook />,
       path: "/student/report-card",
       module: "exams",
     },
     {
       name: "My ID Card",
-      icon: <FaIdCard />,
       path: "/student/id-card",
     },
     {
       name: "Diary",
-      icon: <FaBookOpen />,
       path: "/student/diary",
       module: "diary",
     },
     {
       name: "Syllabus Books",
-      icon: <FaBookDead />,
       path: "/student/syllabus-books",
     },
     {
       name: "Library",
-      icon: <FaBookJournalWhills />,
       path: "/student/library",
       module: "library",
     },
     {
       name: "Group",
-      icon: <FaUserGroup />,
       path: "/student/group",
       module: "groups",
     },
-    { name: "Notices", icon: <FaBell />, path: "/student/notice" },
-    { name: "Events", icon: <FaCalendar />, path: "/student/event" },
-    { name: "Calendar", icon: <FaCalendarAlt />, path: "/student/calendar" },
+    { name: "Notices", path: "/student/notice" },
+    { name: "Events", path: "/student/event" },
+    { name: "Calendar", path: "/student/calendar" },
     {
       name: "Blogs",
-      icon: <FaBookJournalWhills />,
       path: "/student/blogs",
       module: "blogs",
     },
     {
       name: "Messages",
-      icon: <FaBell />,
       path: "/student/messages",
     },
     {
       name: "Help / Support",
-      icon: <FaHeadset />,
       path: "/student/help",
     },
   ];
 
   const staffAdminMenu = [
-    { name: "Dashboard", icon: <FaTachometerAlt />, path: "/staff/dashboard" },
-    { name: "My ID Card", icon: <FaIdCard />, path: "/staff/id-card" },
-    { name: "Notifications", icon: <FaBell />, path: "/staff/notification" },
+    { name: "Dashboard", path: "/staff/dashboard" },
+    { name: "My ID Card", path: "/staff/id-card" },
+    { name: "Notifications", path: "/staff/notification" },
     {
       name: "Students",
-      icon: <FaUserGraduate />,
       path: "/staff/students",
       module: "students",
     },
     {
       name: "Attendance",
-      icon: <FaUserAlt />,
       module: "attendance",
       children: [
         { name: "Attendance", path: "/staff/attendance" },
@@ -749,7 +1260,6 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "Fees",
-      icon: <FaWallet />,
       module: "fees",
       children: [
         { name: "Fee Collection", path: "/staff/fees" },
@@ -760,19 +1270,16 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "Library",
-      icon: <FaBookJournalWhills />,
       path: "/staff/library",
       module: "library",
     },
     {
       name: "House Allocation",
-      icon: <FaHome />,
       path: "/staff/house",
       module: "house",
     },
     {
       name: "Transport",
-      icon: <FaBusAlt />,
       module: "transport",
       children: [
         { name: "Transport", path: "/staff/transport" },
@@ -785,25 +1292,21 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "Timetable",
-      icon: <FaClock />,
       path: "/staff/timetable",
       module: "timetable",
     },
     {
       name: "Syllabus",
-      icon: <FaBookDead />,
       path: "/staff/syllabus",
       module: "syllabus",
     },
     {
       name: "Diary",
-      icon: <FaBookOpen />,
       path: "/staff/diary",
       module: "diary",
     },
     {
       name: "Exams",
-      icon: <GiOpenBook />,
       module: "exams",
       children: [
         { name: "Schedule Exams", path: "/staff/exams" },
@@ -812,25 +1315,21 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "Assignments",
-      icon: <GiSchoolBag />,
       path: "/staff/assignments",
       module: "assignments",
     },
     {
       name: "Lead Management",
-      icon: <FaClipboardList />,
       path: "/staff/leads",
       module: "leads",
     },
     {
       name: "Registration",
-      icon: <FaClipboardCheck />,
       path: "/staff/registrations",
       module: "leads",
     },
     {
       name: "Reports",
-      icon: <FaChartPie />,
       children: [
         { name: "All Reports", path: "/staff/reports" },
         { name: "Admission Reports", path: "/staff/admission-reports" },
@@ -841,25 +1340,21 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     },
     {
       name: "Hostel Management",
-      icon: <FaHotel />,
       path: "/staff/hostel",
       module: "hostel",
     },
     {
       name: "Gate Pass",
-      icon: <FaIdCard />,
       path: "/staff/gatepass",
       module: "gatepass",
     },
     {
       name: "Groups",
-      icon: <FaUserGroup />,
       path: "/staff/group",
       module: "groups",
     },
     {
       name: "Staff",
-      icon: <FiUsers />,
       path: "/staff/staff",
       module: "staff",
       children: [
@@ -867,12 +1362,11 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
         { name: "Staff Roles", path: "/staff/staff-roles" },
       ],
     },
-    { name: "Notices", icon: <FaBell />, path: "/staff/notice", module: "notices" },
-    { name: "Events", icon: <FaCalendar />, path: "/staff/event", module: "events" },
-    { name: "Calendar", icon: <FaCalendarAlt />, path: "/staff/calendar", module: "events" },
+    { name: "Notices", path: "/staff/notice", module: "notices" },
+    { name: "Events", path: "/staff/event", module: "events" },
+    { name: "Calendar", path: "/staff/calendar", module: "events" },
     {
       name: "Marketing AI",
-      icon: <FaBullhorn />,
       path: "/staff/marketing",
       module: "marketing",
     },
@@ -920,14 +1414,15 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
 
   if (homePath && !menu.some((item) => item.path === homePath)) {
     menu = [
-      { name: "Home", icon: <FaThLarge />, path: homePath },
+      {
+        name: "Home Dashboard",
+        path: homePath,
+        group: "core",
+        testId: "sidebar-nav-home",
+      },
       ...menu,
     ];
   }
-
-  const toggleMenu = (name) => {
-    setOpenMenu(openMenu === name ? null : name);
-  };
 
   const handleItemClick = (item, childPath = null) => {
     if (!hasModule(item.module)) {
@@ -937,10 +1432,6 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     if (childPath) {
       navigate(childPath);
       closeSidebar && closeSidebar();
-      return;
-    }
-    if (item.children) {
-      toggleMenu(item.name);
       return;
     }
     if (item.path) {
@@ -963,9 +1454,18 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
           : item,
       )
       .sort((a, b) => {
-        // Keep Home first when present; sort everything else A→Z.
-        if (a?.name === "Home" && b?.name !== "Home") return -1;
-        if (b?.name === "Home" && a?.name !== "Home") return 1;
+        // Keep Home first when present; sort everything else A→Z. Grouped
+        // ordering below then applies the exact reference sequence.
+        if (
+          a?.name === "Home Dashboard" &&
+          b?.name !== "Home Dashboard"
+        )
+          return -1;
+        if (
+          b?.name === "Home Dashboard" &&
+          a?.name !== "Home Dashboard"
+        )
+          return 1;
         return byName(a, b);
       });
   };
@@ -983,6 +1483,174 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     return sortMenuAlpha(filterMenuBySubmoduleAccess(next, user));
   })();
 
+  // When a school role is previewed, narrow the visible menu to the modules
+  // that role actually defines. Direct URLs still rely on login permissions.
+  const permissionScopedMenu = activeRolePermissions
+    ? finalMenu
+        .filter(activeRoleAllowsMenuItem)
+        .map((item) =>
+          item.children?.length
+            ? {
+                ...item,
+                children: item.children.filter(activeRoleAllowsMenuItem),
+              }
+            : item,
+        )
+        .filter((item) => !item.children || item.children.length > 0)
+    : finalMenu;
+
+  const groupedMenu = WORK_GROUPS.map((group) => {
+    const items = permissionScopedMenu.filter(
+      (item) => groupKeyForItem(item) === group.key,
+    );
+    const order = REFERENCE_MENU_ORDER[group.key] || [];
+
+    items.sort((a, b) => {
+      const aIndex = order.indexOf(a?.name);
+      const bIndex = order.indexOf(b?.name);
+      if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
+      if (aIndex !== -1) return -1;
+      if (bIndex !== -1) return 1;
+      return String(a?.name || "").localeCompare(String(b?.name || ""), undefined, {
+        sensitivity: "base",
+      });
+    });
+
+    return { ...group, items };
+  }).filter((group) => group.items.length > 0);
+
+  /** Renders one menu item (with any child links shown directly beneath it). */
+  const renderMenuItem = (item, index) => {
+    const isSubscribed = hasModule(item.module);
+    const isParentActive = item.children?.some(
+      (c) => location.pathname === c.path,
+    );
+    const variant = !isSubscribed
+      ? "locked"
+      : isParentActive
+        ? "active"
+        : "default";
+
+    if (item.children) {
+      // Only group headers that own a path navigate; active-only groups stay labels.
+      const parentInteractive = isSubscribed && Boolean(item.path);
+      return (
+        <div key={`${groupKeyForItem(item)}-${item.name || index}`}>
+          <div
+            data-testid={item.testId}
+            onClick={
+              !isSubscribed
+                ? () => setUpgradePopup({ moduleName: item.name })
+                : item.path
+                  ? () => handleItemClick(item)
+                  : undefined
+            }
+            className={`${ITEM_ROW} ${
+              !isSubscribed
+                ? ITEM_LOCKED
+                : isParentActive && isSubscribed
+                  ? ITEM_ACTIVE
+                  : parentInteractive
+                    ? `${ITEM_IDLE} cursor-pointer`
+                    : "cursor-default font-medium text-slate-600"
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <IconBadge icon={getItemIcon(item)} variant={variant} />
+              <span className="truncate">{tn(item.name)}</span>
+            </span>
+            {!isSubscribed ? (
+              <Lock
+                size={12}
+                strokeWidth={1.8}
+                className="shrink-0 text-slate-400 opacity-60"
+              />
+            ) : (
+              <ChevronRight
+                size={14}
+                strokeWidth={2}
+                className="shrink-0 text-slate-300"
+                aria-hidden="true"
+              />
+            )}
+          </div>
+
+          {isSubscribed && (
+            <div className="ml-3 mt-0.5 space-y-0.5 pl-2">
+              {item.children
+                .filter((child) => !child.module || hasModule(child.module))
+                .map((child, i) => {
+                  const isActive = location.pathname === child.path;
+                  return (
+                    <div
+                      key={i}
+                      onClick={() => handleItemClick(item, child.path)}
+                      className={`${ITEM_ROW} cursor-pointer ${
+                        isActive ? ITEM_ACTIVE : ITEM_IDLE
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <IconBadge
+                          icon={getItemIcon(child)}
+                          variant={isActive ? "active" : "default"}
+                        />
+                        <span className="truncate">{tn(child.name)}</span>
+                      </span>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const isActive = location.pathname === item.path;
+    const leafVariant = !isSubscribed
+      ? "locked"
+      : isActive
+        ? "active"
+        : "default";
+
+    return (
+      <div
+        key={`${groupKeyForItem(item)}-${item.name || index}`}
+        data-testid={item.testId}
+        onClick={() => handleItemClick(item)}
+        className={`${ITEM_ROW} ${
+          !isSubscribed
+            ? ITEM_LOCKED
+            : isActive && isSubscribed
+              ? `${ITEM_ACTIVE} cursor-pointer`
+              : `${ITEM_IDLE} cursor-pointer`
+        }`}
+      >
+        <span className="flex min-w-0 items-center gap-2.5">
+          <IconBadge icon={getItemIcon(item)} variant={leafVariant} />
+          <span className="truncate">{tn(item.name)}</span>
+        </span>
+        {!isSubscribed ? (
+          <Lock
+            size={12}
+            strokeWidth={1.8}
+            className="shrink-0 text-slate-400 opacity-60"
+          />
+        ) : item.path === messagesPath && unreadMessages > 0 ? (
+          <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
+            {unreadMessages > 9 ? "9+" : unreadMessages}
+          </span>
+        ) : item.path && !isActive ? (
+          <ChevronRight
+            size={14}
+            strokeWidth={2}
+            className="shrink-0 text-slate-300"
+            aria-hidden="true"
+          />
+        ) : null}
+      </div>
+    );
+  };
+
   return (
     <>
       {upgradePopup && (
@@ -992,151 +1660,86 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
         />
       )}
 
-      <aside className="sidebar-classic-blue h-full w-full bg-[rgb(var(--sidebar))] border-r border-[rgb(var(--border))] flex flex-col shadow-sm text-[rgb(var(--sidebar-text))]">
+      <aside className="sidebar-classic-blue flex h-full w-full flex-col border-r border-slate-200 bg-white text-slate-900">
         {/* MENU */}
-        <div className="flex-1 overflow-y-auto px-2 py-2">
-          {finalMenu.map((item, index) => {
-            const isSubscribed = hasModule(item.module);
-            const isParentActive = item.children?.some(
-              (c) => location.pathname === c.path,
-            );
-            const variant = !isSubscribed
-              ? "locked"
-              : isParentActive
-                ? "active"
-                : "default";
-
-            if (item.children) {
-              const isOpen = openMenu === item.name;
-
-              return (
-                <div key={index}>
-                  <div
-                    onClick={() => handleItemClick(item)}
-                    className={`mx-1 mb-1 px-3 py-2.5 rounded-2xl flex items-center justify-between gap-2 transition-all duration-200
-                      ${
-                        !isSubscribed
-                          ? "opacity-50 cursor-not-allowed"
-                          : isParentActive
-                            ? "bg-[rgba(var(--sidebar-active),0.14)] cursor-pointer"
-                            : "cursor-pointer hover:bg-[rgba(var(--sidebar-active),0.08)]"
-                      }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <IconBadge icon={item.icon} variant={variant} />
-                      <span
-                        className={`font-medium text-sm truncate ${
-                          isParentActive && isSubscribed
-                            ? "text-[rgb(var(--sidebar-active))] font-semibold"
-                            : "text-[rgb(var(--sidebar-text))]"
-                        }`}
-                      >
-                        {tn(item.name)}
-                      </span>
-                    </div>
-                    {!isSubscribed ? (
-                      <FaLock
-                        size={10}
-                        className="text-[rgb(var(--sidebar-text))] opacity-70 shrink-0"
-                      />
-                    ) : isOpen ? (
-                      <FaChevronDown
-                        size={10}
-                        className="text-[rgb(var(--sidebar-text))] opacity-70 shrink-0"
-                      />
-                    ) : (
-                      <FaChevronRight
-                        size={10}
-                        className="text-[rgb(var(--sidebar-text))] opacity-70 shrink-0"
-                      />
-                    )}
-                  </div>
-
-                  {isOpen && isSubscribed && (
-                    <div className="ml-6 my-1 border-l border-[rgba(var(--sidebar-text),0.25)]">
-                      {item.children
-                        .filter(
-                          (child) => !child.module || hasModule(child.module),
-                        )
-                        .map((child, i) => {
-                        const isActive = location.pathname === child.path;
-                        return (
-                          <div
-                            key={i}
-                            onClick={() => handleItemClick(item, child.path)}
-                            className={`ml-3 mr-2 px-3 py-2.5 rounded-xl text-sm cursor-pointer transition-all
-                              ${
-                                isActive
-                                  ? "text-[rgb(var(--sidebar-active))] font-semibold bg-[rgba(var(--sidebar-active),0.12)]"
-                                  : "text-[rgb(var(--sidebar-text))] opacity-85 hover:opacity-100 hover:bg-[rgba(var(--sidebar-active),0.08)]"
-                              }`}
-                          >
-                            {tn(child.name)}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            }
-
-            // leaf item
-            const isActive = location.pathname === item.path;
-            const leafVariant = !isSubscribed
-              ? "locked"
-              : isActive
-                ? "active"
-                : "default";
-
+        <div className="flex-1 space-y-3 overflow-y-auto px-2 py-2">
+          {groupedMenu.map((group) => {
+            const collapsed = Boolean(collapsedGroups[group.key]);
             return (
-              <div
-                key={index}
-                onClick={() => handleItemClick(item)}
-                className={`mx-1 mb-1 px-3 py-2.5 rounded-2xl flex items-center justify-between gap-2 transition-all duration-200
-                  ${
-                    !isSubscribed
-                      ? "opacity-50 cursor-not-allowed"
-                      : isActive
-                        ? "bg-[rgba(var(--sidebar-active),0.14)] cursor-pointer"
-                        : "cursor-pointer hover:bg-[rgba(var(--sidebar-active),0.08)]"
-                  }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <IconBadge icon={item.icon} variant={leafVariant} />
-                  <span
-                    className={`font-medium text-sm truncate ${
-                      isActive && isSubscribed
-                        ? "text-[rgb(var(--sidebar-active))] font-semibold"
-                        : "text-[rgb(var(--sidebar-text))]"
+              <div key={group.key} className="space-y-0.5">
+                <button
+                  type="button"
+                  aria-expanded={!collapsed}
+                  onClick={() => toggleGroup(group.key)}
+                  className={GROUP_HEADING}
+                >
+                  <span>{tn(group.label)}</span>
+                  <ChevronDown
+                    size={12}
+                    strokeWidth={2}
+                    className={`shrink-0 text-slate-400 transition-transform ${
+                      collapsed ? "-rotate-90" : ""
                     }`}
-                  >
-                    {tn(item.name)}
-                  </span>
-                </div>
-                {!isSubscribed ? (
-                  <FaLock
-                    size={10}
-                    className="text-[rgb(var(--sidebar-text))] opacity-70 shrink-0"
+                    aria-hidden="true"
                   />
-                ) : item.path === messagesPath && unreadMessages > 0 ? (
-                  <span className="shrink-0 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
-                    {unreadMessages > 9 ? "9+" : unreadMessages}
-                  </span>
-                ) : null}
+                </button>
+                {!collapsed &&
+                  group.items.map((item, index) =>
+                    renderMenuItem(item, index),
+                  )}
               </div>
             );
           })}
         </div>
 
+        {/* ROLE & STAFF ACCESS */}
+        {accessControlPath &&
+          (!activeRolePermissions ||
+            canPerformDashboardAction(
+              activeRole.id,
+              "access_control",
+              "view",
+            )) && (
+          <div className="border-t border-slate-200 bg-white px-2 pt-2">
+            <button
+              type="button"
+              data-testid="sidebar-role-staff-access"
+              onClick={() => {
+                navigate(accessControlPath);
+                closeSidebar && closeSidebar();
+              }}
+              className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <IconBadge
+                  icon={<ShieldCheck size={16} strokeWidth={1.8} />}
+                  variant="default"
+                />
+                <span className="truncate">Role &amp; Staff Access</span>
+              </span>
+              <ChevronRight
+                size={14}
+                strokeWidth={2}
+                className="shrink-0 text-slate-300"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+        )}
+
         {/* LOGOUT */}
-        <div className="p-3 border-t border-[rgba(var(--sidebar-text),0.2)] bg-[rgb(var(--sidebar))]">
+        <div className="border-t border-slate-200 bg-white p-2">
           <button
             onClick={logout}
-            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-2xl text-[rgb(var(--sidebar-text))] hover:bg-red-500/10 hover:text-red-400 transition-all"
+            className={`${ITEM_ROW} ${ITEM_IDLE} cursor-pointer`}
           >
-            <IconBadge icon={<FaSignOutAlt />} variant="default" />
-            <span className="font-medium text-sm">{t("common.logout")}</span>
+            <span className="flex min-w-0 items-center gap-2.5">
+              <IconBadge
+                icon={<LogOut size={16} strokeWidth={1.8} />}
+                variant="default"
+              />
+              <span className="truncate">{t("common.logout")}</span>
+            </span>
           </button>
         </div>
       </aside>

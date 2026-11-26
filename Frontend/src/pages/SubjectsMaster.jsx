@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { sortClassesByName } from "../utils/sortClasses";
 import axios from "axios";
 import { FaPlus, FaEdit, FaTrash, FaArrowLeft } from "react-icons/fa";
 import { FiSearch } from "react-icons/fi";
@@ -201,7 +202,7 @@ export default function SubjectsMaster() {
                   <td className="py-2.5 px-3 text-[11px] text-slate-700 min-w-[200px]">
                     {sub.classes && sub.classes.length > 0 ? (
                       <div className="space-y-0.5">
-                        <div><span className="font-semibold text-[#4834b8]">Common:</span> {sub.classes.map((c) => c.name || c.label).join(", ")}</div>
+                        <div><span className="font-semibold text-[#4834b8]">Common:</span> {sortClassesByName(sub.classes).map((c) => c.name || c.label).join(", ")}</div>
                       </div>
                     ) : (
                       <span className="text-slate-400">—</span>
@@ -345,7 +346,7 @@ export default function SubjectsMaster() {
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Compulsory Mapping</div>
                 <div className="text-sm font-bold text-slate-900 mt-0.5">
-                  {viewSubject.classes && viewSubject.classes.length > 0 ? viewSubject.classes.map((c) => c.name || c.label).join(", ") : "—"}
+                  {viewSubject.classes && viewSubject.classes.length > 0 ? sortClassesByName(viewSubject.classes).map((c) => c.name || c.label).join(", ") : "—"}
                 </div>
               </div>
             </div>

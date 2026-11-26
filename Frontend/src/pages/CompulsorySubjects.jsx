@@ -9,6 +9,7 @@ import EditClassModal from "../components/EditClassModal";
 import { sortClassesByName } from "../utils/sortClasses";
 import { getSchoolStreamNames, resolveClassStreams } from "../utils/streamNames";
 import useSelectedClassId, { getSelectedClassId } from "../hooks/useSelectedClassId";
+import { notifyAcademicDataChanged } from "../utils/academicDataEvents";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -53,7 +54,7 @@ export default function CompulsorySubjects() {
         axios.get(`${API}/streams/all`, { params: { status: "Active" }, withCredentials: true }).catch(() => ({ data: {} })),
       ]);
       const cls = sortClassesByName(clsRes.data.classes || clsRes.data.data || []);
-      setClasses(cls);
+      setClasses(sortClassesByName(cls));
       setSections(secRes.data.sections || secRes.data.data || []);
       setSubjects(subRes.data.subjects || subRes.data.data || []);
       setStreams(strmRes.data?.streams || strmRes.data?.data || []);
@@ -279,6 +280,7 @@ export default function CompulsorySubjects() {
       const createdClass = response.data?.class || response.data?.data;
       const createdName = newClassName.trim();
       toast.success("Class created successfully!");
+      notifyAcademicDataChanged();
       setNewClassOpen(false);
       resetNewClassModal();
       const refreshed = await fetchAll();
@@ -763,14 +765,13 @@ export default function CompulsorySubjects() {
           </div>
           <div className="px-5 py-4 border-t border-slate-200 flex justify-end gap-2 shrink-0 bg-white">
             <button type="button" onClick={() => setNewClassOpen(false)} className="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 rounded-lg">Cancel</button>
-            <button type="button" onClick={() => createClassFromModal(false)} disabled={creatingClass} className="px-4 py-2 text-sm font-semibold text-[#4834b8] bg-white border border-[#4834b8] rounded-lg disabled:opacity-60">Create Class</button>
             <button
               type="button"
-              onClick={() => createClassFromModal(true)}
+              onClick={() => createClassFromModal(false)}
               disabled={creatingClass}
               className="px-4 py-2 text-sm font-semibold text-white bg-[#4834b8] rounded-lg inline-flex items-center gap-1.5 disabled:opacity-60"
             >
-              {creatingClass ? "Creating…" : "Create Class & Assign Subjects →"}
+              {creatingClass ? "Creating…" : "Create Class"}
             </button>
           </div>
         </div>

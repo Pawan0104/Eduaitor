@@ -1,7 +1,14 @@
-import { FaBars, FaBell, FaChevronLeft } from "react-icons/fa";
+import {
+  FaBars,
+  FaBell,
+  FaChevronDown,
+  FaChevronLeft,
+  FaUserCheck,
+} from "react-icons/fa";
 import { AiOutlineLogout } from "react-icons/ai";
 import { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
+import { useDashboardRole } from "../context/DashboardRoleContext.jsx";
 import { useLanguage } from "../context/LanguageContext";
 import { useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
@@ -52,6 +59,13 @@ const Topbar = ({ menuPath = "/", onMenuClick }) => {
   const [openNotif, setOpenNotif] = useState(false);
 
   const { user } = useAuth();
+  const {
+    activeActorKey,
+    setActiveActor,
+    activeRole,
+    schoolRoles,
+    isPreviewingRole,
+  } = useDashboardRole();
   const { t, locale } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
@@ -162,6 +176,27 @@ const Topbar = ({ menuPath = "/", onMenuClick }) => {
   };
 
   const unreadCount = notifications.filter((n) => !isNotifRead(n)).length;
+
+  // Only roles configured for this school are offered. A fallback keeps the
+  // signed-in account's own role selectable when it is not a school staff role.
+  const currentActorValue = activeActorKey || activeRole.id;
+  const schoolRoleOptions = schoolRoles.map((role) => ({
+    value: `role:${role._id}`,
+    label: role.name,
+    department: role.department || "Other School Roles",
+  }));
+  if (!schoolRoleOptions.some((option) => option.value === currentActorValue)) {
+    schoolRoleOptions.unshift({
+      value: currentActorValue,
+      label: `${activeRole.title} (Current Login)`,
+      department: "Current Login",
+    });
+  }
+  const schoolRoleGroups = schoolRoleOptions.reduce((groups, option) => {
+    if (!groups[option.department]) groups[option.department] = [];
+    groups[option.department].push(option);
+    return groups;
+  }, {});
 
   const logout = async () => {
     try {
@@ -279,6 +314,49 @@ const Topbar = ({ menuPath = "/", onMenuClick }) => {
 
       {/* RIGHT */}
       <div className="flex shrink-0 items-center gap-1 sm:gap-2.5">
+        {/* ── ACTIVE ROLE / STAFF USER SWITCHER (dashboard preview only) ── */}
+        <div className="flex shrink-0 items-center gap-1.5 border-r border-[rgb(var(--border))] pr-1.5 sm:pr-2">
+          <div className="hidden flex-col text-right leading-tight xl:flex">
+            <span className="text-[11px] font-bold text-[rgb(var(--text))]">
+              {activeRole.id === "school_admin"
+                ? "Admin Portal"
+                : activeRole.id === "student_parent"
+                  ? "Student & Parent"
+                  : activeRole.title}
+            </span>
+            <span className="text-[10px] text-[rgb(var(--text-muted))]">
+              {isPreviewingRole ? "Role Preview" : "Active Role"}
+            </span>
+          </div>
+
+          <div className="relative flex items-center">
+            <FaUserCheck className="pointer-events-none absolute left-2 text-indigo-600" size={13} />
+            <select
+              aria-label="Active User Role"
+              data-testid="active-role-switcher"
+              value={activeActorKey || activeRole.id}
+              onChange={(event) => setActiveActor(event.target.value)}
+              title="Preview the dashboard as a role configured for this school. Login permissions are unchanged."
+              className="max-w-[105px] appearance-none rounded-lg border border-indigo-200 bg-indigo-50/80 py-1.5 pl-6 pr-5 text-[11px] font-bold text-[#3f2ca8] cursor-pointer focus:outline-none focus:border-[#4834b8] sm:max-w-[190px] sm:pl-7 sm:pr-6 sm:text-xs"
+            >
+              {Object.entries(schoolRoleGroups).map(([department, options]) => (
+                <optgroup key={department} label={department}>
+                  {options.map((option) => (
+                    <option
+                      key={option.value}
+                      value={option.value}
+                      className="bg-white text-slate-900"
+                    >
+                      {option.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <FaChevronDown className="pointer-events-none -ml-4 text-indigo-600" size={12} />
+          </div>
+        </div>
+
         <AcademicSessionSwitcher />
 
         <div className="hidden lg:block text-right">

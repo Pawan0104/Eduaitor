@@ -76,7 +76,7 @@ export default function ClassPage() {
         withCredentials: true,
       });
       setStudents(res.data.data || []);
-      setAssignedClasses(res.data.assignedClasses || []);
+      setAssignedClasses(sortClassesByName(res.data.assignedClasses || []));
       if (selectedClass) {
         const stillExists = (res.data.assignedClasses || []).some(
           (c) => c._id === selectedClass,

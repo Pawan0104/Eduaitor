@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import React, { useState, useEffect } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -194,7 +195,7 @@ export default function ClassAttendanceReportPrincipal() {
     (async () => {
       try {
         const res = await axios.get(`${API}/class-attendance/meta`, { withCredentials: true });
-        setClasses(res.data.classes ?? []);
+        setClasses(sortClassesByName(res.data.classes ?? []));
       } catch {
         toast.error("Failed to load school data");
       } finally {

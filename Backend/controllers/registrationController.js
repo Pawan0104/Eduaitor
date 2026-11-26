@@ -4,6 +4,8 @@ import mongoose from "mongoose";
 
 import Registration from "../models/registration.js";
 import EntranceExam from "../models/entranceExam.js";
+import Subject from "../models/subject.js";
+import Stream from "../models/stream.js";
 import Class from "../models/class.js";
 import Section from "../models/section.js";
 import Lead from "../models/lead.js";
@@ -75,6 +77,41 @@ const resolveSection = async (schoolId, sectionId) => {
   return section
     ? { sectionId: section._id, sectionName: section.name }
     : { sectionId: null, sectionName: "" };
+};
+
+/** Keep only school subjects that are not compulsory for the chosen stream. */
+const resolveOptionalSubjectIds = async (schoolId, raw, streamId) => {
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const unique = [
+    ...new Set(
+      list
+        .map((id) => String(id || "").trim())
+        .filter((id) => mongoose.Types.ObjectId.isValid(id)),
+    ),
+  ];
+  if (!unique.length) return [];
+
+  const subjects = await Subject.find({
+    schoolId,
+    _id: { $in: unique },
+  })
+    .select("_id")
+    .lean();
+  const allowed = new Set(subjects.map((s) => String(s._id)));
+
+  let compulsory = new Set();
+  if (streamId && mongoose.Types.ObjectId.isValid(streamId)) {
+    const stream = await Stream.findOne({ _id: streamId, schoolId })
+      .select("compulsorySubjectIds")
+      .lean();
+    compulsory = new Set(
+      (stream?.compulsorySubjectIds || []).map((id) => String(id)),
+    );
+  }
+
+  return unique
+    .filter((id) => allowed.has(id) && !compulsory.has(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
 };
 
 const resolveActor = (user = {}) => ({
@@ -356,6 +393,11 @@ export const createRegistration = async (req, res) => {
       body.streamId || null,
       body.classId,
     );
+    const optionalSubjectIds = await resolveOptionalSubjectIds(
+      schoolId,
+      body.optionalSubjectIds,
+      resolvedStream.streamId,
+    );
 
     const requestedYear = sanitize(body.academicYear, 12);
     const academicYear =
@@ -471,6 +513,7 @@ export const createRegistration = async (req, res) => {
       sectionName: section.sectionName,
       streamId: resolvedStream.streamId,
       stream: resolvedStream.stream,
+      optionalSubjectIds,
       parentName,
       parentMobile,
       parentEmail: sanitize(body.parentEmail, 160),
@@ -677,6 +720,7 @@ export const updateRegistration = async (req, res) => {
       classChanged = true;
     }
 
+    let streamChanged = false;
     if (body.streamId !== undefined || classChanged) {
       const nextStreamId =
         body.streamId !== undefined
@@ -690,11 +734,13 @@ export const updateRegistration = async (req, res) => {
         );
         registration.streamId = resolvedStream.streamId;
         registration.stream = resolvedStream.stream;
+        streamChanged = true;
       } catch (streamErr) {
         if (classChanged && body.streamId === undefined) {
           // Class changed and previous stream is not valid for the new class.
           registration.streamId = null;
           registration.stream = "";
+          streamChanged = true;
         } else {
           return res.status(streamErr.statusCode || 400).json({
             success: false,
@@ -702,6 +748,18 @@ export const updateRegistration = async (req, res) => {
           });
         }
       }
+    }
+
+    if (
+      body.optionalSubjectIds !== undefined ||
+      classChanged ||
+      streamChanged
+    ) {
+      registration.optionalSubjectIds = await resolveOptionalSubjectIds(
+        schoolId,
+        body.optionalSubjectIds,
+        registration.streamId,
+      );
     }
 
     if (body.sectionId !== undefined || classChanged) {

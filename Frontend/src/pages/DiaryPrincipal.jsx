@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useEffect, useState, useCallback } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -403,7 +404,7 @@ export default function DiaryPrincipal() {
         const res = await axios.get(`${API}/diary/principal/filters`, {
           withCredentials: true,
         });
-        setClasses(res.data.classes || []);
+        setClasses(sortClassesByName(res.data.classes || []));
       } catch {
         toast.error("Failed to load filter options");
       }

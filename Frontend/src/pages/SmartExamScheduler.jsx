@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { sortClassesByName } from "../utils/sortClasses";
 import axios from "axios";
 import { toast } from "react-toastify";
 import Swal from "sweetalert2";
@@ -247,7 +248,7 @@ export default function SmartExamScheduler() {
       axios.get(`${API}/subjects/all`, { withCredentials: true }),
       axios.get(`${API}/teachers`, { withCredentials: true }),
     ]);
-    const clsRaw = clsRes.data?.classes || [];
+    const clsRaw = sortClassesByName(clsRes.data?.classes || []);
     const classes = clsRaw.map((c) => {
       const seen = new Map();
       (c.details || []).forEach((d) =>

@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import {
@@ -57,7 +58,7 @@ const HouseAllocation = () => {
     const res = await axios.get(`${API}/classes/all`, {
       withCredentials: true,
     });
-    setClasses(res.data.classes || []);
+    setClasses(sortClassesByName(res.data.classes || []));
   };
 
   const fetchStudents = async () => {

@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -304,7 +305,7 @@ export default function DiaryTeacher() {
         withCredentials: true,
       });
       console.log("Classes:", res.data.classes);
-      setClasses(res.data.classes);
+      setClasses(sortClassesByName(res.data.classes));
     } catch {
       toast.error("Failed to load classes");
     }

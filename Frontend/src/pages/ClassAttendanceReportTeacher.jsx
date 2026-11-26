@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import React, { useState, useEffect } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -216,9 +217,9 @@ export default function ClassAttendanceReportTeacher() {
           setIsClassTeacher(false);
           return;
         }
-        setClasses(res.data.classes ?? []);
+        setClasses(sortClassesByName(res.data.classes ?? []));
         // Auto-select the teacher's only class+section
-        const cls     = res.data.classes[0];
+        const cls     = sortClassesByName(res.data.classes ?? [])[0];
         const detail  = cls.details?.[0] || {};
         setSelClass(cls._id);
         setSelSection(detail.sectionId?._id ?? detail.sectionId);

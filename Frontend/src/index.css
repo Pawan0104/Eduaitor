@@ -425,8 +425,8 @@ html[data-skin="forest"] .student-home-header {
 
 .sidebar-classic-blue {
   --sidebar: 255 255 255; /* white */
-  --sidebar-text: 51 65 85; /* #334155 */
-  --sidebar-active: 37 99 235; /* #2563EB primary blue */
+  --sidebar-text: 71 85 105; /* slate-600 */
+  --sidebar-active: 72 52 184; /* #4834B8 reference active */
   --border: 226 232 240;
 }
 

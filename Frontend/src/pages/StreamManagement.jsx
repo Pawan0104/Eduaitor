@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
-import { FaEdit, FaPlus, FaStream } from "react-icons/fa";
+import { FaEdit, FaPlus, FaStream, FaTrash } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import AcademicHeaderActions from "../components/AcademicHeaderActions";
 import AcademicSetupNav from "../components/AcademicSetupNav";
+import { notifyAcademicDataChanged } from "../utils/academicDataEvents";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -24,7 +25,7 @@ export default function StreamManagement() {
   const [streams, setStreams] = useState([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [togglingId, setTogglingId] = useState("");
+  const [deletingId, setDeletingId] = useState("");
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(emptyForm());
@@ -101,6 +102,7 @@ export default function StreamManagement() {
       }
       closeModal();
       fetchStreams();
+      notifyAcademicDataChanged();
     } catch (error) {
       toast.error(error.response?.data?.message || "Could not save stream");
     } finally {
@@ -108,25 +110,27 @@ export default function StreamManagement() {
     }
   };
 
-  const toggleStreamStatus = async (stream) => {
-    const nextStatus = stream.status === "Inactive" ? "Active" : "Inactive";
+  const deleteStreamRecord = async (stream) => {
+    if (
+      !window.confirm(
+        `Delete stream "${stream.name}"? This action cannot be undone.`,
+      )
+    ) {
+      return;
+    }
     try {
-      setTogglingId(stream._id);
-      await axios.put(
-        `${API}/streams/update/${stream._id}`,
-        { status: nextStatus },
+      setDeletingId(stream._id);
+      const { data } = await axios.delete(
+        `${API}/streams/delete/${stream._id}`,
         { withCredentials: true },
       );
-      toast.success(
-        nextStatus === "Inactive"
-          ? "Stream deactivated"
-          : "Stream reactivated",
-      );
+      toast.success(data?.message || "Stream deleted");
       fetchStreams();
+      notifyAcademicDataChanged();
     } catch (error) {
-      toast.error(error.response?.data?.message || "Could not update status");
+      toast.error(error.response?.data?.message || "Could not delete stream");
     } finally {
-      setTogglingId("");
+      setDeletingId("");
     }
   };
 
@@ -172,8 +176,8 @@ export default function StreamManagement() {
                 Stream Master
               </h3>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Add, edit, or deactivate streams. All streams are listed here,
-                including inactive ones.
+                Add, edit, or delete streams. Streams already used by a class,
+                subject, or student cannot be deleted.
               </p>
             </div>
             {canManage && (
@@ -254,19 +258,14 @@ export default function StreamManagement() {
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={togglingId === stream._id}
-                                  onClick={() => toggleStreamStatus(stream)}
-                                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
-                                    isInactive
-                                      ? "border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                      : "border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
-                                  }`}
+                                  disabled={deletingId === stream._id}
+                                  onClick={() => deleteStreamRecord(stream)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-rose-100 disabled:opacity-50"
                                 >
-                                  {togglingId === stream._id
-                                    ? "Updating…"
-                                    : isInactive
-                                      ? "Reactivate"
-                                      : "Deactivate"}
+                                  <FaTrash size={11} />
+                                  {deletingId === stream._id
+                                    ? "Deleting…"
+                                    : "Delete"}
                                 </button>
                               </>
                             )}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { sortClassesByName } from "../utils/sortClasses";
 import axios from "axios";
 import {
   FaPlus,
@@ -294,7 +295,7 @@ export default function Subject() {
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {sub.classes?.length > 0 ? (
-                    sub.classes.map((cls) => (
+                    sortClassesByName(sub.classes).map((cls) => (
                       <span
                         key={cls._id}
                         className="text-[11px] font-medium px-2.5 py-0.5 rounded-full   border border-indigo-100"

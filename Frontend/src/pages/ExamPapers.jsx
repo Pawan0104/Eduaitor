@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -208,7 +209,7 @@ export default function ExamPapers() {
           axios.get(`${API}/classes/all`, { withCredentials: true }),
           axios.get(`${API}/subjects/all`, { withCredentials: true }),
         ]);
-        setClasses(clsRes.data.classes || []);
+        setClasses(sortClassesByName(clsRes.data.classes || []));
         setSubjects(subRes.data.subjects || []);
       } catch (err) { console.error(err); }
     })();

@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { useNavigate, useLocation } from "react-router-dom";
@@ -397,6 +398,8 @@ const Students = () => {
   const [stats, setStats] = useState(EMPTY_STATS);
   const [classes, setClasses] = useState([]);
   const [sections, setSections] = useState([]);
+  const [streams, setStreams] = useState([]);
+  const [subjectCatalog, setSubjectCatalog] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
@@ -453,6 +456,132 @@ const Students = () => {
 
   const reportFields = useMemo(() => buildReportFields(reportStudents), [reportStudents]);
 
+  const subjectReport = useMemo(() => {
+    const student = drawerStudent;
+    if (!student) return { groups: [], total: 0 };
+
+    const idOf = (value) => value?._id || value;
+    const subjectKey = (value) =>
+      String(
+        idOf(value) ||
+          (typeof value === "string" || typeof value === "number" ? value : "") ||
+          "",
+      ).trim();
+
+    const subjectNameById = new Map();
+    (subjectCatalog || []).forEach((subject) => {
+      const key = subjectKey(subject);
+      if (key && subject?.name) subjectNameById.set(key, subject.name);
+    });
+
+    const selectedClass = (classes || []).find(
+      (cls) => subjectKey(cls) === subjectKey(student.classId),
+    );
+    const studentStreamIdKey = subjectKey(student.streamId);
+    const studentStreamName = String(student.stream || "").trim();
+    const selectedStream =
+      (streams || []).find((stream) => subjectKey(stream) === studentStreamIdKey) ||
+      (streams || []).find(
+        (stream) =>
+          studentStreamName &&
+          String(stream?.name || "").trim() === studentStreamName,
+      );
+
+    const commonById = new Map();
+    (selectedClass?.details || []).forEach((detail) => {
+      (detail.subjectTeachers || []).forEach((subjectTeacher) => {
+        const key = subjectKey(subjectTeacher.subjectId) || subjectKey(subjectTeacher);
+        if (!key) return;
+        const name =
+          subjectTeacher.subjectId?.name ||
+          subjectTeacher.name ||
+          subjectNameById.get(key) ||
+          "Subject";
+        if (!subjectNameById.has(key)) subjectNameById.set(key, name);
+        if (!commonById.has(key)) commonById.set(key, { key, name });
+      });
+    });
+
+    const streamById = new Map();
+    const streamIds = selectedStream?.compulsorySubjectIds || [];
+    const streamCompulsorySubjects = selectedStream?.compulsorySubjects || [];
+    const streamCompulsoryNames = selectedStream?.compulsorySubjectNames || [];
+
+    streamIds.forEach((subjectId, index) => {
+      const key = subjectKey(subjectId);
+      if (!key) return;
+      const name =
+        streamCompulsorySubjects[index]?.name ||
+        streamCompulsoryNames[index] ||
+        subjectNameById.get(key) ||
+        "Subject";
+      if (!subjectNameById.has(key)) subjectNameById.set(key, name);
+      if (!streamById.has(key)) streamById.set(key, { key, name });
+    });
+
+    streamCompulsorySubjects.forEach((subject) => {
+      const key = subjectKey(subject?._id || subject);
+      if (!key) return;
+      const name = subject?.name || subjectNameById.get(key) || "Subject";
+      if (!subjectNameById.has(key)) subjectNameById.set(key, name);
+      if (!streamById.has(key)) streamById.set(key, { key, name });
+    });
+
+    const compulsoryKeys = new Set([
+      ...commonById.keys(),
+      ...streamById.keys(),
+    ]);
+
+    const optionalById = new Map();
+    const savedOptionalSubjects = Array.isArray(student.optionalSubjectIds)
+      ? student.optionalSubjectIds
+      : Array.isArray(student.optionalSubjects)
+        ? student.optionalSubjects
+        : [];
+
+    savedOptionalSubjects.forEach((entry) => {
+      const key = subjectKey(entry?._id || entry);
+      if (!key || compulsoryKeys.has(key)) return;
+      const name =
+        entry?.name ||
+        subjectNameById.get(key) ||
+        (typeof entry === "string" || typeof entry === "number"
+          ? String(entry)
+          : "Subject");
+      if (!subjectNameById.has(key)) subjectNameById.set(key, name);
+      if (!optionalById.has(key)) optionalById.set(key, { key, name });
+    });
+
+    const groups = [
+      {
+        key: "common",
+        label: "Common Compulsory",
+        category: "Common Compulsory",
+        tone: "indigo",
+        subjects: [...commonById.values()],
+      },
+      {
+        key: "stream",
+        label: "Stream Compulsory",
+        category: "Stream Compulsory",
+        tone: "blue",
+        subjects: [...streamById.values()],
+      },
+      {
+        key: "optional",
+        label: "Optional",
+        category: "Optional",
+        tone: "amber",
+        subjects: [...optionalById.values()],
+      },
+    ].filter((group) => group.subjects.length > 0);
+
+    return {
+      groups,
+      total: groups.reduce((sum, group) => sum + group.subjects.length, 0),
+    };
+  }, [drawerStudent, classes, streams, subjectCatalog]);
+
   /* ---------------- data loading ---------------- */
 
   const fetchStats = async () => {
@@ -508,7 +637,7 @@ const Students = () => {
       const res = await axios.get(`${API}/classes/all`, {
         withCredentials: true,
       });
-      setClasses(res.data.classes || []);
+      setClasses(sortClassesByName(res.data.classes || []));
     } catch {
       toast.error("Failed to load classes");
     }
@@ -525,10 +654,27 @@ const Students = () => {
     }
   };
 
+  const fetchSubjectSources = async () => {
+    try {
+      const [streamRes, subjectRes] = await Promise.all([
+        axios.get(`${API}/streams/all`, {
+          params: { status: "Active" },
+          withCredentials: true,
+        }),
+        axios.get(`${API}/subjects/all`, { withCredentials: true }),
+      ]);
+      setStreams(streamRes.data?.streams || streamRes.data?.data || []);
+      setSubjectCatalog(subjectRes.data?.subjects || subjectRes.data?.data || []);
+    } catch {
+      toast.error("Failed to load subject report data");
+    }
+  };
+
   useEffect(() => {
     fetchStats();
     fetchClasses();
     fetchSections();
+    fetchSubjectSources();
   }, []);
 
   useEffect(() => {
@@ -2166,7 +2312,65 @@ const Students = () => {
                 </div>
               </DrawerSection>
 
-              <DrawerSection title="04. Notes">
+              <DrawerSection title="04. Subject Report">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-slate-500 uppercase tracking-wide">
+                    All assigned subjects
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-extrabold">
+                    {subjectReport.total}
+                  </span>
+                </div>
+
+                {subjectReport.groups.length > 0 ? (
+                  <div className="space-y-3">
+                    {subjectReport.groups.map((group) => (
+                      <div
+                        key={group.key}
+                        className="rounded-lg border border-slate-200 overflow-hidden"
+                      >
+                        <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-800">
+                            {group.label}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-500">
+                            {group.subjects.length}
+                          </span>
+                        </div>
+                        <div className="divide-y divide-slate-100">
+                          {group.subjects.map((subject) => (
+                            <div
+                              key={subject.key}
+                              className="px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                            >
+                              <span className="text-xs font-semibold text-slate-800">
+                                {subject.name}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  group.tone === "indigo"
+                                    ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                    : group.tone === "blue"
+                                      ? "bg-blue-50 text-blue-700 border-blue-200"
+                                      : "bg-amber-50 text-amber-700 border-amber-200"
+                                }`}
+                              >
+                                {group.category}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    No subject data found for this student.
+                  </p>
+                )}
+              </DrawerSection>
+
+              <DrawerSection title="05. Notes">
                 <p className="text-xs text-slate-700 whitespace-pre-wrap">
                   {drawerStudent.admissionNotes || "No notes added for this student yet."}
                 </p>

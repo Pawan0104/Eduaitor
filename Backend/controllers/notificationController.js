@@ -780,24 +780,7 @@ export const dismissAllNotifications = async (req, res) => {
   }
 };
 
-const EDIT_WINDOW_MINUTES = 10;
-
-const getEditability = (notification) => {
-  const now = new Date();
-  if (notification.status === 'scheduled' && notification.scheduledAt && notification.scheduledAt > now) {
-    return { allowed: true }; // hasn't gone out yet — editable anytime before it sends
-  }
-  const minutesSinceSent = (now - notification.createdAt) / 60000;
-  if (minutesSinceSent <= EDIT_WINDOW_MINUTES) {
-    return { allowed: true };
-  }
-  return {
-    allowed: false,
-    reason: `Notifications can only be edited within ${EDIT_WINDOW_MINUTES} minutes of being sent.`,
-  };
-};
-
-// ─── UPDATE: edit a notification within the grace window ─────────────────────
+// ─── UPDATE: edit a notification ──────────────────────────────────────────────
 export const updateNotification = async (req, res) => {
   try {
     const { id } = req.params;
@@ -811,9 +794,6 @@ export const updateNotification = async (req, res) => {
     if (!requesterId || notification.createdBy?.toString() !== requesterId.toString()) {
       return res.status(403).json({ error: 'You can only edit notifications you created' });
     }
-
-    const { allowed, reason } = getEditability(notification);
-    if (!allowed) return res.status(403).json({ error: reason });
 
     const {
       title, message, notificationType,
@@ -885,7 +865,7 @@ export const updateNotification = async (req, res) => {
   }
 };
 
-// ─── DELETE: permanently remove a notification within the grace window ───────
+// ─── DELETE: permanently remove a notification ────────────────────────────────
 export const deleteNotification = async (req, res) => {
   try {
     const { id } = req.params;
@@ -899,9 +879,6 @@ export const deleteNotification = async (req, res) => {
     if (!requesterId || notification.createdBy?.toString() !== requesterId.toString()) {
       return res.status(403).json({ error: 'You can only delete notifications you created' });
     }
-
-    const { allowed, reason } = getEditability(notification);
-    if (!allowed) return res.status(403).json({ error: reason });
 
     for (const att of notification.attachments) {
       try {

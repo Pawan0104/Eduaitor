@@ -1,474 +1,259 @@
-import { Fragment, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import axios from "axios";
+import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
 import {
+  ArrowLeft,
+  ArrowRight,
   BookOpen,
   Briefcase,
-  Check,
+  CheckCircle2,
   Eye,
+  EyeOff,
   GraduationCap,
+  KeyRound,
   Mail,
   PenLine,
   Phone,
   Plus,
+  RotateCcw,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
   UserMinus,
   Users,
-  X,
 } from "lucide-react";
+import { ConfirmDialog, ModalDialog, isSnapshotDirty, serializeFormSnapshot } from "../components/PopupSystem";
+import {
+  ALL_ERP_MODULE_IDS,
+  ERP_MODULES,
+  MODULE_BY_ID,
+  STAFF_ROLE_PRESETS,
+  buildDummyStaffFormValues,
+  generateDefaultUsername,
+  generateNextStaffCode,
+  getDefaultRoleIdForCategory,
+  getRolePresetById,
+  getRolePresetsForCategory,
+  moduleIdsFromPermissions,
+  permissionKeysForModuleIds,
+  resolveModuleAccessForRole,
+  summarizeRoleAccessDiff,
+} from "../constants/staffForm.js";
+import { expandSubmoduleIds } from "../utils/submodulePermissions.js";
+import { getApiErrorMessage } from "../utils/apiError.js";
+import { getTodayDateInputValue, validateStaffDob } from "../utils/dobValidation.js";
 
-const MODULES = [
-  "Dashboard",
-  "Students",
-  "Registration",
-  "Admission",
-  "Classes & Subjects",
-  "Staff & Teachers",
-  "Access Control",
-  "Attendance",
-  "Leave Management",
-  "Attendance Reports",
-  "Timetable",
-  "Syllabus",
-  "Exams",
-  "Homework",
-  "School Diary",
-  "Fee Management",
-  "Payroll",
-  "School Commerce",
-  "Certificates",
-  "Transport",
-  "Library",
-  "Hostel",
-  "House Allocation",
-  "Reports",
-  "Settings",
-];
+const API = import.meta.env.VITE_API_URL;
+const TODAY_DATE_INPUT = getTodayDateInputValue();
 
 const STEPS = [
-  { n: 1, label: "Personal & Contact" },
-  { n: 2, label: "Qualification & Status" },
-  { n: 3, label: "Designation & Payroll" },
-  { n: 4, label: "Role & Module Access" },
-  { n: 5, label: "Review & Save" },
+  { step: 1, title: "Personal & Contact", pct: 20 },
+  { step: 2, title: "Qualification & Status", pct: 40 },
+  { step: 3, title: "Designation & Payroll", pct: 60 },
+  { step: 4, title: "Role & Module Access", pct: 80 },
+  { step: 5, title: "Review & Save", pct: 100 },
 ];
 
-const REQUIRED_FIELDS = {
-  1: ["name", "mobile", "governmentId"],
-  2: ["qualification", "joined"],
-  3: ["designation", "department"],
-  4: ["role"],
+const SHIFT_OPTIONS = [
+  "Full Day (08:00 AM - 04:00 PM)",
+  "Morning (08:00 AM - 02:30 PM)",
+  "Hostel / Rotational Shift",
+  "Transport / Split Shift",
+];
+
+const toDateInput = (value) => {
+  if (!value) return "";
+  return String(value).slice(0, 10);
 };
 
-const ROLE_OPTIONS = [
-  { value: "principal_vice_principal", label: "Principal / Vice Principal (Teaching)", category: "Teaching" },
-  { value: "teacher", label: "Teacher (Teaching)", category: "Teaching" },
-  { value: "subject_teacher", label: "Subject Teacher (Teaching)", category: "Teaching" },
-  { value: "academic_coordinator", label: "Academic Coordinator / HOD (Teaching)", category: "Teaching" },
-  { value: "sports_activity_coach", label: "PTI / Sports & Activity Coach (Teaching)", category: "Teaching" },
-  { value: "office_assistant", label: "Office Assistant / Clerk (Non-Teaching)", category: "Non-Teaching" },
-  { value: "accountant", label: "Accountant / Fee Desk (Non-Teaching)", category: "Non-Teaching" },
-  { value: "librarian", label: "Librarian (Non-Teaching)", category: "Non-Teaching" },
-  { value: "admission_counselor", label: "Admission Counselor (Non-Teaching)", category: "Non-Teaching" },
-  { value: "transport_manager", label: "Transport & Fleet Incharge (Non-Teaching)", category: "Non-Teaching" },
-  { value: "hostel_warden", label: "Hostel Warden (Non-Teaching)", category: "Non-Teaching" },
-  { value: "erp_admin", label: "IT & ERP Administrator (Non-Teaching)", category: "Non-Teaching" },
-  { value: "support_staff", label: "Lab Attendant / Support Staff (Non-Teaching)", category: "Non-Teaching" },
-];
+const normalizeIds = (value = []) =>
+  (Array.isArray(value) ? value : []).map((item) =>
+    typeof item === "object" ? item?._id || item?.id : item,
+  ).filter(Boolean);
 
-const INITIAL_STAFF = [
-  {
-    code: "STF-020",
-    name: "Mrs. Meenakshi Sharma",
-    qualification: "M.Sc. Mathematics, B.Ed.",
-    joined: "2026-04-01",
-    category: "Teaching",
-    role: "teacher",
-    roleLabel: "Teacher",
-    designation: "PGT Mathematics",
-    modules: 13,
-    extra: "",
-    mobile: "9876500001",
-    email: "meenakshi.sharma@taparia-vidhyalay.edu.in",
-    scope: ["Ready for Subject Master"],
-    scopeTone: "plain",
-    status: "Active",
-  },
-  {
-    code: "STF-001",
-    name: "Mrs. Sunita Sharma",
-    qualification: "M.A. (English), B.Ed.",
-    joined: "2018-07-02",
-    category: "Teaching",
-    role: "teacher",
-    roleLabel: "Teacher",
-    designation: "PGT English",
-    modules: 13,
-    extra: "",
-    mobile: "9414021001",
-    email: "sunita.sharma@taparia-vidhyalay.edu.in",
-    scope: ["CT: 10th A", "7 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-002",
-    name: "Mr. Arvind Joshi",
-    qualification: "M.A. (English), B.Ed.",
-    joined: "2020-07-15",
-    category: "Teaching",
-    role: "teacher",
-    roleLabel: "Teacher",
-    designation: "TGT English",
-    modules: 13,
-    extra: "",
-    mobile: "9414021002",
-    email: "arvind.joshi@taparia-vidhyalay.edu.in",
-    scope: ["CT: 6th A, 8th B", "7 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-003",
-    name: "Pt. Rameshwar Dixit",
-    qualification: "M.A. (Hindi), Acharya",
-    joined: "2015-04-10",
-    category: "Teaching",
-    role: "academic_coordinator",
-    roleLabel: "Academic Coordinator / HOD",
-    designation: "PGT Hindi & Sanskrit",
-    modules: 16,
-    extra: "",
-    mobile: "9414021003",
-    email: "rameshwar.dixit@taparia-vidhyalay.edu.in",
-    scope: ["CT: 7th B", "17 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-004",
-    name: "Acharya Vedprakash Shastri",
-    qualification: "Vyakaranacharya, Shiksha Shastri",
-    joined: "2012-07-01",
-    category: "Teaching",
-    role: "academic_coordinator",
-    roleLabel: "Academic Coordinator / HOD · Hostel Warden",
-    designation: "Varishth Sanskrit Acharya",
-    modules: 17,
-    extra: "",
-    mobile: "9414021004",
-    email: "vedprakash.shastri@taparia-vidhyalay.edu.in",
-    scope: ["CT: 8th C, 11th C", "18 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-005",
-    name: "Mr. Vikram Singh Rathore",
-    qualification: "M.Sc. (Mathematics), B.Ed.",
-    joined: "2017-07-05",
-    category: "Teaching",
-    role: "subject_teacher",
-    roleLabel: "Subject Teacher",
-    designation: "PGT Mathematics",
-    modules: 10,
-    extra: "",
-    mobile: "9414021005",
-    email: "vikram.rathore@taparia-vidhyalay.edu.in",
-    scope: ["CT: 10th B", "11 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-006",
-    name: "Mrs. Kavita Agarwal",
-    qualification: "B.Sc., B.Ed.",
-    joined: "2021-06-21",
-    category: "Teaching",
-    role: "teacher",
-    roleLabel: "Teacher",
-    designation: "TGT Mathematics",
-    modules: 13,
-    extra: "",
-    mobile: "9414021006",
-    email: "kavita.agarwal@taparia-vidhyalay.edu.in",
-    scope: ["CT: 6th B, 8th A", "16 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-007",
-    name: "Dr. Mahendra Pareek",
-    qualification: "Ph.D., M.Sc. (Physics), B.Ed.",
-    joined: "2016-07-11",
-    category: "Teaching",
-    role: "teacher",
-    roleLabel: "Teacher",
-    designation: "PGT Physics",
-    modules: 13,
-    extra: "",
-    mobile: "9414021007",
-    email: "mahendra.pareek@taparia-vidhyalay.edu.in",
-    scope: ["CT: 11th A", "13 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-008",
-    name: "Mr. Deepak Khandelwal",
-    qualification: "M.Sc. (Chemistry), B.Ed.",
-    joined: "2019-07-04",
-    category: "Teaching",
-    role: "subject_teacher",
-    roleLabel: "Subject Teacher",
-    designation: "PGT Chemistry",
-    modules: 10,
-    extra: "",
-    mobile: "9414021008",
-    email: "deepak.khandelwal@taparia-vidhyalay.edu.in",
-    scope: ["CT: 12th A", "10 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-009",
-    name: "Dr. Anjali Choudhary",
-    qualification: "Ph.D., M.Sc. (Botany), B.Ed.",
-    joined: "2019-08-12",
-    category: "Teaching",
-    role: "subject_teacher",
-    roleLabel: "Subject Teacher",
-    designation: "PGT Biology & Biotech",
-    modules: 10,
-    extra: "",
-    mobile: "9414021009",
-    email: "anjali.choudhary@taparia-vidhyalay.edu.in",
-    scope: ["14 Subject Slots Assigned"],
-    scopeTone: "plain",
-    status: "Active",
-  },
-  {
-    code: "STF-010",
-    name: "Mr. Manoj Kumar Saini",
-    qualification: "M.Sc., B.Ed.",
-    joined: "2022-04-04",
-    category: "Teaching",
-    role: "teacher",
-    roleLabel: "Teacher",
-    designation: "TGT General Science",
-    modules: 13,
-    extra: "",
-    mobile: "9414021010",
-    email: "manoj.saini@taparia-vidhyalay.edu.in",
-    scope: ["CT: 7th A, 9th A", "9 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-011",
-    name: "Mr. Sanjay Taparia",
-    qualification: "M.Com., B.Ed.",
-    joined: "2014-07-01",
-    category: "Teaching",
-    role: "teacher",
-    roleLabel: "Teacher",
-    designation: "PGT Accountancy & BST",
-    modules: 13,
-    extra: "",
-    mobile: "9414021011",
-    email: "sanjay.taparia@taparia-vidhyalay.edu.in",
-    scope: ["CT: 11th B", "16 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-012",
-    name: "Mrs. Priya Bhargava",
-    qualification: "M.A. (Economics), B.Ed.",
-    joined: "2020-07-09",
-    category: "Teaching",
-    role: "subject_teacher",
-    roleLabel: "Subject Teacher",
-    designation: "PGT Economics & SST",
-    modules: 10,
-    extra: "",
-    mobile: "9414021012",
-    email: "priya.bhargava@taparia-vidhyalay.edu.in",
-    scope: ["CT: 9th B, 12th B", "17 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-013",
-    name: "Mr. Raghuveer Singh",
-    qualification: "M.A. (History), B.Ed.",
-    joined: "2016-07-18",
-    category: "Teaching",
-    role: "teacher",
-    roleLabel: "Teacher",
-    designation: "PGT History & Pol. Sci.",
-    modules: 13,
-    extra: "",
-    mobile: "9414021013",
-    email: "raghuveer.singh@taparia-vidhyalay.edu.in",
-    scope: ["CT: 12th C", "17 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-014",
-    name: "Ms. Rekha Vyas",
-    qualification: "M.A. (Geography), B.Ed.",
-    joined: "2021-07-03",
-    category: "Teaching",
-    role: "subject_teacher",
-    roleLabel: "Subject Teacher",
-    designation: "PGT Geography & Arts",
-    modules: 10,
-    extra: "",
-    mobile: "9414021014",
-    email: "rekha.vyas@taparia-vidhyalay.edu.in",
-    scope: ["24 Subject Slots Assigned"],
-    scopeTone: "plain",
-    status: "Active",
-  },
-  {
-    code: "STF-015",
-    name: "Mr. Rohitashva Verma",
-    qualification: "M.C.A., B.Ed.",
-    joined: "2020-01-10",
-    category: "Teaching",
-    role: "subject_teacher",
-    roleLabel: "Subject Teacher",
-    designation: "PGT Computer Science & IP",
-    modules: 11,
-    extra: "+1 extra",
-    mobile: "9414021015",
-    email: "rohitashva.verma@taparia-vidhyalay.edu.in",
-    scope: ["CT: 9th C", "13 Subject Slots Assigned"],
-    scopeTone: "class",
-    status: "Active",
-  },
-  {
-    code: "STF-016",
-    name: "Mr. Rajendra Poonia",
-    qualification: "M.P.Ed.",
-    joined: "2018-04-15",
-    category: "Teaching",
-    role: "sports_activity_coach",
-    roleLabel: "PTI / Sports & Activity Coach · Hostel Warden",
-    designation: "PTI & Physical Education",
-    modules: 8,
-    extra: "",
-    mobile: "9414021016",
-    email: "rajendra.poonia@taparia-vidhyalay.edu.in",
-    scope: ["7 Subject Slots Assigned"],
-    scopeTone: "plain",
-    status: "Active",
-  },
-  {
-    code: "STF-017",
-    name: "Mr. Pankaj Sharma",
-    qualification: "B.Com., RSCIT",
-    joined: "2019-04-01",
-    category: "Non-Teaching",
-    role: "office_assistant",
-    roleLabel: "Office Assistant / Clerk",
-    designation: "Office Assistant & ERP Coordinator",
-    modules: 10,
-    extra: "+2 extra",
-    mobile: "9414021017",
-    email: "pankaj.office@taparia-vidhyalay.edu.in",
-    scope: ["Main Office & Admissions Desk", "Full Day (08:00 AM - 04:00 PM)"],
-    scopeTone: "plain",
-    status: "Active",
-  },
-  {
-    code: "STF-018",
-    name: "Mr. Mohan Lal Jangid",
-    qualification: "M.Com.",
-    joined: "2015-07-01",
-    category: "Non-Teaching",
-    role: "accountant",
-    roleLabel: "Accountant / Fee Desk",
-    designation: "Senior Accountant",
-    modules: 6,
-    extra: "",
-    mobile: "9414021018",
-    email: "accounts@taparia-vidhyalay.edu.in",
-    scope: ["Accounts & Fee Desk", "Full Day (08:00 AM - 04:00 PM)"],
-    scopeTone: "plain",
-    status: "Active",
-  },
-  {
-    code: "STF-019",
-    name: "Mrs. Geeta Devi",
-    qualification: "B.Lib.Sc.",
-    joined: "2022-07-12",
-    category: "Non-Teaching",
-    role: "librarian",
-    roleLabel: "Librarian",
-    designation: "Librarian",
-    modules: 4,
-    extra: "",
-    mobile: "9414021019",
-    email: "library@taparia-vidhyalay.edu.in",
-    scope: ["Central Library & Reading Room", "Morning (08:00 AM - 02:30 PM)"],
-    scopeTone: "plain",
-    status: "Active",
-  },
-];
-
-const EMPTY_FORM = {
-  name: "",
-  dob: "",
-  gender: "Male",
-  mobile: "",
-  email: "",
-  governmentId: "",
-  qualification: "",
-  status: "Active",
-  joined: new Date().toISOString().slice(0, 10),
-  designation: "",
-  department: "",
-  payroll: "",
-  category: "Teaching",
-  role: "teacher",
+const formatRoleLabel = (value) => {
+  if (!value) return "";
+  return String(value)
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
 };
 
-function Modal({ title, subtitle, onClose, children, wide = false }) {
-  return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-      <div className={`bg-white rounded-2xl shadow-xl w-full ${wide ? "max-w-3xl" : "max-w-lg"} overflow-hidden`}>
-        <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-base font-bold text-slate-900">{title}</h3>
-            {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-            aria-label="Close"
-          >
-            <X size={16} />
-          </button>
-        </div>
-        <div className="p-5 max-h-[70vh] overflow-y-auto">{children}</div>
-      </div>
-    </div>
+const isTeacherRecord = (member) =>
+  Boolean(
+    member &&
+      (member.model === "Teacher" ||
+        member.personType === "Teaching" ||
+        (!member.model && member.staffRole === "teacher")),
   );
-}
 
-const FieldLabel = ({ text }) => {
-  const parts = String(text).split("*");
-  return (
-    <label className="block font-semibold text-slate-700 mb-1">
-      {parts[0]}
-      {parts.length > 1 && <span className="text-rose-600"> *</span>}
-    </label>
-  );
+const roleValueFor = (member, category) => {
+  if (category === "Teaching") {
+    const designation = String(member?.designation || "");
+    if (/principal|vice/i.test(designation)) return "principal_vice_principal";
+    if (/coordinator|\bhod\b/i.test(designation)) return "academic_coordinator";
+    if (/pti|sports|physical/i.test(designation)) return "sports_activity_coach";
+    if (/subject/i.test(designation)) return "subject_teacher";
+    return "teacher";
+  }
+
+  const role = String(member?.staffRole || "");
+  const byStaffRole = {
+    principal: "principal_vice_principal",
+    administrator: "erp_admin",
+    librarian: "librarian",
+    accountant: "accountant",
+    receptionist: "office_assistant",
+    counselor: "admission_counselor",
+    hostel_warden: "hostel_warden",
+    driver: "transport_manager",
+  };
+  return byStaffRole[role] || "support_staff";
+};
+
+const scopeFor = (member) => {
+  const lines = [];
+  if (isTeacherRecord(member)) {
+    const classes = normalizeIds(member?.assignedClasses);
+    const subjects = normalizeIds(member?.subjects);
+    if (classes.length) lines.push(`${classes.length} Class${classes.length === 1 ? "" : "es"} Assigned`);
+    if (subjects.length) lines.push(`${subjects.length} Subject${subjects.length === 1 ? "" : "s"} Assigned`);
+    if (!lines.length) lines.push("Class assignments not mapped yet");
+    return lines;
+  }
+
+  if (member?.model === "Driver") {
+    if (member.busLabel) lines.push(`Bus: ${member.busLabel}`);
+    if (member.routeLabel) lines.push(`Route: ${member.routeLabel}`);
+  } else {
+    if (member?.dutyArea) lines.push(member.dutyArea);
+    if (member?.department) lines.push(member.department);
+    if (member?.staffRoleCustom) lines.push(member.staffRoleCustom);
+  }
+  if (!lines.length) lines.push("Work scope not set");
+  return lines;
+};
+
+const normalizeMember = (raw) => {
+  const category =
+    isTeacherRecord(raw) || raw?.staffRole === "principal"
+      ? "Teaching"
+      : "Non-Teaching";
+  const permissions = Array.isArray(raw?.permissions) ? raw.permissions : [];
+  const roleId = roleValueFor(raw, category);
+  const preset = getRolePresetById(roleId);
+  const code = raw?.staffId || raw?.teacherId || "—";
+
+  return {
+    ...raw,
+    _id: raw?._id,
+    code,
+    name: raw?.fullName || raw?.name || "Unnamed member",
+    qualification: raw?.qualification || "",
+    experienceYears: Number(raw?.experience ?? raw?.experienceYears ?? 0),
+    dob: toDateInput(raw?.dob || raw?.dateOfBirth || raw?.birthDate),
+    joined: toDateInput(raw?.joiningDate),
+    category,
+    roleId,
+    roleLabel: preset?.title || formatRoleLabel(raw?.staffRole) || "Staff Member",
+    designation:
+      raw?.designation ||
+      (raw?.staffRole === "other" ? raw?.staffRoleCustom : "") ||
+      preset?.suggestedDesignation ||
+      formatRoleLabel(raw?.staffRole) ||
+      "—",
+    department: raw?.department || "",
+    governmentId: raw?.governmentId || "",
+    address: raw?.address || "",
+    dutyArea: raw?.dutyArea || "",
+    shiftTiming: raw?.shiftTiming || "",
+    employmentType: raw?.employmentType || "Full Time",
+    monthlySalary: Number(raw?.salary ?? raw?.monthlySalary ?? 0),
+    username: raw?.username || "",
+    isHostelWarden: Boolean(raw?.isHostelWarden),
+    photoUrl: raw?.photo?.url || raw?.photoUrl || "",
+    permissions,
+    moduleIds: moduleIdsFromPermissions(permissions),
+    modules: permissions.length,
+    mobile: raw?.phone || "",
+    email: raw?.email || "",
+    scope: scopeFor(raw),
+    scopeTone: category === "Teaching" && scopeFor(raw)[0]?.includes("Assigned") ? "class" : "plain",
+    status: raw?.status === "Inactive" ? "Inactive" : "Active",
+  };
+};
+
+const createFormState = (category, staffCode) => {
+  const roleId = getDefaultRoleIdForCategory(category);
+  const preset = getRolePresetById(roleId);
+  return {
+    staffCode,
+    category,
+    name: "",
+    dob: "",
+    gender: "Male",
+    mobile: "",
+    email: "",
+    governmentId: "",
+    address: "",
+    photo: null,
+    photoDataUrl: "",
+    photoFileName: "",
+    qualification: "",
+    experienceYears: "0",
+    status: "Active",
+    dutyArea: category === "Non-Teaching" ? "Main Admin Office" : "",
+    shiftTiming:
+      category === "Non-Teaching"
+        ? "Full Day (08:00 AM - 04:00 PM)"
+        : "Morning (08:00 AM - 02:30 PM)",
+    designation: preset?.suggestedDesignation || "",
+    joiningDate: new Date().toISOString().slice(0, 10),
+    employmentType: "Full Time",
+    monthlySalary: "",
+    roleId,
+    isHostelWarden: false,
+    moduleAccess: resolveModuleAccessForRole(roleId, false),
+    username: "",
+    password: "",
+  };
+};
+
+const formStateFromMember = (member) => {
+  const roleId = member.roleId || getDefaultRoleIdForCategory(member.category);
+  return {
+    staffCode: member.code === "—" ? generateNextStaffCode([member]) : member.code,
+    category: member.category,
+    name: member.name || "",
+    dob: toDateInput(member.dob),
+    gender: member.gender || "Male",
+    mobile: member.mobile || "",
+    email: member.email || "",
+    governmentId: member.governmentId || "",
+    address: member.address || "",
+    photo: null,
+    photoDataUrl: member.photoUrl || "",
+    photoFileName: "",
+    qualification: member.qualification || "",
+    experienceYears: String(member.experienceYears || 0),
+    status: member.status || "Active",
+    dutyArea: member.dutyArea || (member.category === "Non-Teaching" ? "Main Admin Office" : ""),
+    shiftTiming: member.shiftTiming || SHIFT_OPTIONS[0],
+    designation: member.designation && member.designation !== "—" ? member.designation : "",
+    joiningDate: member.joined || "",
+    employmentType: member.employmentType || "Full Time",
+    monthlySalary: String(member.monthlySalary || ""),
+    roleId,
+    isHostelWarden: Boolean(member.isHostelWarden),
+    moduleAccess:
+      member.moduleIds?.length > 0
+        ? [...member.moduleIds]
+        : resolveModuleAccessForRole(roleId, Boolean(member.isHostelWarden)),
+    username: member.username || generateDefaultUsername(member.name, member.code),
+    password: "",
+  };
 };
 
 function StatCard({ label, value, note, tone, icon }) {
@@ -478,163 +263,465 @@ function StatCard({ label, value, note, tone, icon }) {
     sky: { text: "text-sky-700", label: "text-sky-700", icon: "bg-sky-50 text-sky-700" },
     amber: { text: "text-amber-700", label: "text-amber-700", icon: "bg-amber-50 text-amber-700" },
   };
-  const c = tones[tone];
+  const colors = tones[tone];
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between">
       <div>
-        <div className={`text-[11px] font-semibold uppercase tracking-wide ${c.label}`}>{label}</div>
-        <div className={`text-2xl font-bold mt-1 font-mono tabular-nums ${c.text}`}>{value}</div>
+        <div className={`text-[11px] font-semibold uppercase tracking-wide ${colors.label}`}>{label}</div>
+        <div className={`text-2xl font-bold mt-1 font-mono tabular-nums ${colors.text}`}>{value}</div>
         <div className="text-[11px] text-slate-500 mt-0.5">{note}</div>
       </div>
-      <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${c.icon}`}>{icon}</div>
+      <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${colors.icon}`}>{icon}</div>
     </div>
   );
 }
 
 const StaffAndTeachers = () => {
   const navigate = useNavigate();
-  const [staff, setStaff] = useState(INITIAL_STAFF);
-  const [category, setCategory] = useState("All");
-  const [status, setStatus] = useState("All");
-  const [role, setRole] = useState("ALL");
+
+  const [staff, setStaff] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const [categoryFilter, setCategoryFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [roleFilter, setRoleFilter] = useState("ALL");
   const [query, setQuery] = useState("");
   const [modal, setModal] = useState(null);
-  const [form, setForm] = useState(EMPTY_FORM);
   const [step, setStep] = useState(1);
-  const [formModules, setFormModules] = useState(MODULES.slice(0, 4));
-  const [accessChecked, setAccessChecked] = useState([]);
+  const [formState, setFormState] = useState(() => createFormState("Teaching", "STF-001"));
+  const [formSnapshot, setFormSnapshot] = useState(null);
+  const [formError, setFormError] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [usernameTouched, setUsernameTouched] = useState(false);
 
-  const filtered = useMemo(() => {
+  const loadStaff = useCallback(async () => {
+    try {
+      setLoading(true);
+      setLoadError("");
+      const { data } = await axios.get(`${API}/staff`, { withCredentials: true });
+      if (!data?.success) throw new Error(data?.message || "Failed to load staff");
+      setStaff((data.data || []).map(normalizeMember));
+    } catch (err) {
+      const message = getApiErrorMessage(err, "Failed to load staff directory");
+      setLoadError(message);
+      toast.error(message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadStaff();
+  }, [loadStaff]);
+
+  const filteredStaff = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return staff.filter((s) => {
-      if (category !== "All" && s.category !== category) return false;
-      if (status !== "All" && s.status !== status) return false;
-      if (role !== "ALL" && s.role !== role) return false;
+    return staff.filter((member) => {
+      if (categoryFilter !== "All" && member.category !== categoryFilter) return false;
+      if (statusFilter !== "All" && member.status !== statusFilter) return false;
+      if (roleFilter !== "ALL" && member.roleId !== roleFilter) return false;
       if (!q) return true;
-      return [s.name, s.code, s.roleLabel, s.designation, s.mobile, s.email]
+      return [member.name, member.code, member.roleLabel, member.designation, member.mobile, member.email]
         .join(" ")
         .toLowerCase()
         .includes(q);
     });
-  }, [staff, category, status, role, query]);
+  }, [staff, categoryFilter, statusFilter, roleFilter, query]);
 
-  const teachingCount = staff.filter((s) => s.category === "Teaching" && s.status === "Active").length;
-  const nonTeachingCount = staff.filter((s) => s.category === "Non-Teaching").length;
-  const inactiveCount = staff.filter((s) => s.status !== "Active").length;
+  const kpi = useMemo(
+    () => ({
+      total: staff.length,
+      teaching: staff.filter((member) => member.category === "Teaching" && member.status === "Active").length,
+      nonTeaching: staff.filter((member) => member.category === "Non-Teaching").length,
+      inactive: staff.filter((member) => member.status !== "Active").length,
+    }),
+    [staff],
+  );
 
-  const filled = (key) => String(form[key] ?? "").trim().length > 0;
-  const stepValid =
-    (REQUIRED_FIELDS[step] || []).every(filled) &&
-    (step !== 4 || formModules.length > 0);
-  const allRequiredValid =
-    Object.values(REQUIRED_FIELDS).every((keys) => keys.every(filled)) &&
-    formModules.length > 0;
+  const activeRolePreset = getRolePresetById(formState.roleId);
+  const availableRoles = getRolePresetsForCategory(formState.category);
+  const roleAccessDiff = summarizeRoleAccessDiff(
+    formState.roleId,
+    formState.moduleAccess,
+    formState.isHostelWarden,
+  );
 
-  const openForm = (member) => {
-    if (member) {
-      setForm({
-        ...EMPTY_FORM,
-        name: member.name,
-        qualification: member.qualification,
-        category: member.category,
-        role: member.role,
-        designation: member.designation,
-        mobile: member.mobile,
-        email: member.email,
-        joined: member.joined,
-        status: member.status,
-        department: member.designation,
-        payroll: member.code,
-      });
-      setFormModules(MODULES.slice(0, member.modules));
-    } else {
-      setForm(EMPTY_FORM);
-      setFormModules(MODULES.slice(0, 4));
-    }
-    setStep(1);
-    setModal({ type: member ? "edit" : "add", member });
+  const setFormValue = (key, value) =>
+    setFormState((previous) => ({ ...previous, [key]: value }));
+
+  const openForm = (member, startAtStep = 1) => {
+    const nextState = member
+      ? formStateFromMember(member)
+      : createFormState("Teaching", generateNextStaffCode(staff));
+    setFormState(nextState);
+    setFormSnapshot(serializeFormSnapshot(nextState));
+    setFormError("");
+    setShowPassword(false);
+    setUsernameTouched(Boolean(member));
+    setStep(startAtStep);
+    setModal({ type: "form", member: member || null });
   };
 
-  const openAccess = (member) => {
-    setAccessChecked(MODULES.slice(0, member.modules));
-    setModal({ type: "access", member });
-  };
-
-  const toggleAccess = (moduleName) => {
-    setAccessChecked((prev) =>
-      prev.includes(moduleName) ? prev.filter((m) => m !== moduleName) : [...prev, moduleName],
-    );
-  };
-
-  const toggleFormModule = (moduleName) => {
-    setFormModules((prev) =>
-      prev.includes(moduleName) ? prev.filter((m) => m !== moduleName) : [...prev, moduleName],
-    );
-  };
-
-  const fillDummyData = () => {
-    setForm({
-      name: "Mrs. Meenakshi Sharma",
-      dob: "1990-04-15",
-      gender: "Female",
-      mobile: "9876500001",
-      email: "meenakshi.sharma@taparia-vidhyalay.edu.in",
-      governmentId: "AADHAAR-1234-5678",
-      qualification: "M.Sc. Mathematics, B.Ed.",
-      status: "Active",
-      joined: "2026-04-01",
-      designation: "PGT Mathematics",
-      department: "Mathematics",
-      payroll: "STF-020",
-      category: "Teaching",
-      role: "teacher",
-    });
-    setFormModules(MODULES.slice(0, 13));
-  };
-
-  const saveForm = () => {
-    if (!form.name.trim() || !form.mobile.trim()) return;
-    const roleOption = ROLE_OPTIONS.find((r) => r.value === form.role);
-    const payload = {
-      ...form,
-      name: form.name.trim(),
-      mobile: form.mobile.trim(),
-      email: form.email.trim(),
-      roleLabel: roleOption
-        ? roleOption.label.replace(/\s*\((Teaching|Non-Teaching)\)\s*$/, "")
-        : form.role,
-      scope: [form.department ? `${form.department} · Ready for Subject Master` : "Ready for Subject Master"],
-      scopeTone: "plain",
-      status: form.status || "Active",
-      modules: formModules.length,
-      extra: "",
-    };
-
-    if (modal?.type === "edit" && modal.member) {
-      setStaff((prev) =>
-        prev.map((s) => (s.code === modal.member.code ? { ...s, ...payload } : s)),
-      );
-    } else {
-      const nextNum = Math.max(...staff.map((s) => Number(s.code.replace(/\D/g, "")) || 0)) + 1;
-      setStaff((prev) => [
-        { ...payload, code: `STF-${String(nextNum).padStart(3, "0")}` },
-        ...prev,
-      ]);
-    }
+  const closeForm = () => {
     setModal(null);
+    setFormSnapshot(null);
+    setFormError("");
   };
 
-  const toggleStatus = (code) => {
-    setStaff((prev) =>
-      prev.map((s) =>
-        s.code === code ? { ...s, status: s.status === "Active" ? "Inactive" : "Active" } : s,
+  const handleCategoryChange = (nextCategory) => {
+    if (nextCategory === formState.category) return;
+    if (modal?.member) return;
+    const defaultRoleId = getDefaultRoleIdForCategory(nextCategory);
+    const preset = getRolePresetById(defaultRoleId);
+    setFormError("");
+    setFormState((previous) => ({
+      ...previous,
+      category: nextCategory,
+      roleId: defaultRoleId,
+      isHostelWarden: false,
+      moduleAccess: resolveModuleAccessForRole(defaultRoleId, false),
+      dutyArea: nextCategory === "Non-Teaching" ? previous.dutyArea || "Main Admin Office" : previous.dutyArea,
+      designation:
+        !previous.designation.trim() ||
+        STAFF_ROLE_PRESETS.some((role) => role.suggestedDesignation === previous.designation)
+          ? preset?.suggestedDesignation || ""
+          : previous.designation,
+    }));
+  };
+
+  const handleRoleChange = (nextRoleId) => {
+    const preset = getRolePresetById(nextRoleId);
+    const keepWardenAddon = preset?.includesHostel ? false : formState.isHostelWarden;
+    setFormState((previous) => ({
+      ...previous,
+      roleId: nextRoleId,
+      isHostelWarden: keepWardenAddon,
+      moduleAccess: resolveModuleAccessForRole(nextRoleId, keepWardenAddon),
+      designation:
+        !previous.designation.trim() ||
+        STAFF_ROLE_PRESETS.some((role) => role.suggestedDesignation === previous.designation)
+          ? preset?.suggestedDesignation || previous.designation
+          : previous.designation,
+    }));
+  };
+
+  const handleToggleWardenAddon = (enabled) => {
+    setFormState((previous) => {
+      const selected = new Set(previous.moduleAccess);
+      if (enabled) selected.add("hostel_management");
+      else selected.delete("hostel_management");
+      return {
+        ...previous,
+        isHostelWarden: enabled,
+        moduleAccess: ALL_ERP_MODULE_IDS.filter((id) => selected.has(id)),
+      };
+    });
+  };
+
+  const handleToggleModule = (moduleId) => {
+    setFormState((previous) => {
+      const exists = previous.moduleAccess.includes(moduleId);
+      const selected = new Set(previous.moduleAccess);
+      if (exists) selected.delete(moduleId);
+      else selected.add(moduleId);
+      return {
+        ...previous,
+        moduleAccess: ALL_ERP_MODULE_IDS.filter((id) => selected.has(id)),
+        isHostelWarden: moduleId === "hostel_management" && exists ? false : previous.isHostelWarden,
+      };
+    });
+  };
+
+  const handleResetToRoleDefault = () =>
+    setFormState((previous) => ({
+      ...previous,
+      moduleAccess: resolveModuleAccessForRole(previous.roleId, previous.isHostelWarden),
+    }));
+
+  const handleSelectAllModules = () => setFormValue("moduleAccess", [...ALL_ERP_MODULE_IDS]);
+
+  const handleClearModules = () =>
+    setFormState((previous) => ({
+      ...previous,
+      isHostelWarden: false,
+      moduleAccess: [],
+    }));
+
+  const handlePhotoUpload = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setFormError("Photo must be 2MB or smaller.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setFormError("");
+      setFormState((previous) => ({
+        ...previous,
+        photo: file,
+        photoDataUrl: typeof reader.result === "string" ? reader.result : "",
+        photoFileName: file.name,
+      }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleFillDummyData = () => {
+    const dummy = buildDummyStaffFormValues(
+      formState.category,
+      formState.staffCode || generateNextStaffCode(staff),
+    );
+    setFormError("");
+    setUsernameTouched(true);
+    setFormState((previous) => ({ ...previous, ...dummy }));
+  };
+
+  const validateStep = (targetStep) => {
+    if (targetStep === 1) {
+      if (!formState.name.trim()) return "Please enter staff member full name.";
+      if (!formState.staffCode.trim()) return "Please enter a staff code (e.g. STF-020).";
+      const dobError = validateStaffDob(formState.dob);
+      if (dobError) return dobError;
+      const phoneDigits = formState.mobile.replace(/\D/g, "");
+      if (phoneDigits.length < 10) {
+        return "Please enter a valid phone number (10 digits, optional country code).";
+      }
+      if (!formState.email.trim() || !formState.email.includes("@")) {
+        return "Please enter a valid email address.";
+      }
+      if (!formState.governmentId.trim()) {
+        return "Please enter Government ID (e.g. Aadhaar / PAN / Staff ID).";
+      }
+    }
+    if (targetStep === 2) {
+      if (!formState.qualification.trim()) return "Please enter qualification details.";
+    }
+    if (targetStep === 3) {
+      if (!formState.designation.trim()) return "Please enter staff designation.";
+      if (!formState.joiningDate) return "Please select joining date.";
+      const salary = Number(formState.monthlySalary);
+      if (!formState.monthlySalary.trim() || Number.isNaN(salary) || salary <= 0) {
+        return "Please enter a valid monthly salary amount.";
+      }
+    }
+    if (targetStep === 4) {
+      if (!formState.roleId) return "Please choose a predefined staff role.";
+      if (formState.moduleAccess.length === 0) {
+        return "Please assign at least 1 ERP module access permission.";
+      }
+      if (!formState.username.trim()) return "Please enter portal username.";
+      if (!modal?.member && formState.password.trim().length < 4) {
+        return "Please enter a portal password (minimum 4 characters).";
+      }
+    }
+    return null;
+  };
+
+  const handleNextStep = () => {
+    const error = validateStep(step);
+    if (error) {
+      setFormError(error);
+      return;
+    }
+    setFormError("");
+    setStep((previous) => Math.min(5, previous + 1));
+  };
+
+  const handleStepJump = (targetStep) => {
+    if (targetStep === step) return;
+    if (targetStep > step) {
+      for (let current = step; current < targetStep; current += 1) {
+        const error = validateStep(current);
+        if (error) {
+          setFormError(error);
+          setStep(current);
+          return;
+        }
+      }
+    }
+    setFormError("");
+    setStep(targetStep);
+  };
+
+  const saveForm = async (event) => {
+    event?.preventDefault();
+    for (let current = 1; current <= 4; current += 1) {
+      const error = validateStep(current);
+      if (error) {
+        setFormError(error);
+        setStep(current);
+        return;
+      }
+    }
+
+    const member = modal?.member;
+    const isEditing = Boolean(member);
+    const memberModel = member?.model || (isTeacherRecord(member) ? "Teacher" : "Staff");
+    const teacherFlow = isEditing
+      ? memberModel === "Teacher"
+      : formState.category === "Teaching";
+    const driverFlow = isEditing && memberModel === "Driver";
+    const preset = getRolePresetById(formState.roleId);
+    const permissions = permissionKeysForModuleIds(formState.moduleAccess);
+    const submodulePermissions = expandSubmoduleIds(permissions, []);
+    if (formState.isHostelWarden && !permissions.includes("hostel")) {
+      permissions.push("hostel");
+    }
+
+    const payload = {
+      fullName: formState.name.trim(),
+      email: formState.email.trim(),
+      phone: formState.mobile.replace(/\s+/g, ""),
+      dob: formState.dob || undefined,
+      gender: formState.gender,
+      address: formState.address.trim() || undefined,
+      joiningDate: formState.joiningDate,
+      employmentType: formState.employmentType,
+      salary: formState.monthlySalary,
+      status: formState.status,
+      permissions,
+      submodulePermissions,
+      isHostelWarden: formState.isHostelWarden,
+      staffRole: preset?.staffRole || "other",
+      staffRoleCustom: preset?.staffRole === "other" ? formState.designation.trim() : "",
+      customRoleId: "",
+      roleId: formState.roleId,
+      username: formState.username.trim(),
+      staffId: formState.staffCode.trim().toUpperCase(),
+      dutyArea: formState.dutyArea,
+      shiftTiming: formState.shiftTiming,
+    };
+    if (formState.password) payload.password = formState.password;
+
+    if (teacherFlow) {
+      Object.assign(payload, {
+        governmentId: formState.governmentId.trim(),
+        qualification: formState.qualification.trim(),
+        experience: Number.parseInt(formState.experienceYears || "0", 10) || 0,
+        designation: formState.designation.trim(),
+        department: member?.department || preset?.title || "",
+        subjects: normalizeIds(member?.subjects),
+        assignedClasses: normalizeIds(member?.assignedClasses),
+      });
+      delete payload.staffRole;
+      delete payload.staffRoleCustom;
+    }
+
+    if (driverFlow) {
+      Object.assign(payload, {
+        name: formState.name.trim(),
+        phone: formState.mobile.replace(/\D/g, "").slice(-10),
+        license: formState.governmentId.trim() || member?.license || "",
+        licenseExpiry: member?.licenseExpiry || null,
+        experience: formState.experienceYears || member?.experience || "",
+        status: formState.status,
+        bus: normalizeIds([member?.bus])[0] || undefined,
+        route: normalizeIds([member?.route])[0] || undefined,
+      });
+    }
+
+    const cleanPayload = Object.fromEntries(
+      Object.entries(payload).filter(
+        ([, value]) => value !== undefined && value !== null && value !== "",
       ),
     );
+
+    try {
+      setSaving(true);
+      const endpoint = teacherFlow
+        ? `${API}/teachers${isEditing ? `/${member._id}` : ""}`
+        : driverFlow
+          ? `${API}/transport/drivers/${member._id}`
+          : `${API}/staff${isEditing ? `/${member._id}` : ""}`;
+      const needsMultipart = Boolean(formState.photo);
+      if (needsMultipart) {
+        const formData = new FormData();
+        Object.entries(cleanPayload).forEach(([key, value]) => {
+          if (Array.isArray(value)) formData.append(key, JSON.stringify(value));
+          else formData.append(key, value);
+        });
+        formData.append("photo", formState.photo);
+        if (isEditing) {
+          await axios.put(endpoint, formData, {
+            headers: { "Content-Type": "multipart/form-data" },
+            withCredentials: true,
+          });
+        } else {
+          await axios.post(endpoint, formData, {
+            headers: { "Content-Type": "multipart/form-data" },
+            withCredentials: true,
+          });
+        }
+      } else if (isEditing) {
+        await axios.put(endpoint, cleanPayload, { withCredentials: true });
+      } else {
+        const formData = new FormData();
+        Object.entries(cleanPayload).forEach(([key, value]) => {
+          if (Array.isArray(value)) formData.append(key, JSON.stringify(value));
+          else formData.append(key, value);
+        });
+        await axios.post(endpoint, formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+          withCredentials: true,
+        });
+      }
+
+      toast.success(
+        isEditing
+          ? `${driverFlow ? "Driver" : "Staff member"} updated successfully`
+          : teacherFlow
+            ? "Teacher added to the staff directory"
+            : "Staff member added to the directory",
+      );
+      closeForm();
+      await loadStaff();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Failed to save staff member"));
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const removeStaff = (code) => {
-    setStaff((prev) => prev.filter((s) => s.code !== code));
-    setModal(null);
+  const toggleStatus = async (member) => {
+    if (saving) return;
+    try {
+      setSaving(true);
+      const { data } = await axios.patch(
+        `${API}/staff/${member._id}/toggle-status`,
+        {},
+        { withCredentials: true },
+      );
+      const nextStatus = data?.data?.status || (member.status === "Active" ? "Inactive" : "Active");
+      toast.success(`${member.name} marked ${nextStatus}`);
+      await loadStaff();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Failed to update status"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeStaff = async () => {
+    if (modal?.type !== "delete" || saving) return;
+    const member = modal.member;
+    const model = member.model || (isTeacherRecord(member) ? "Teacher" : "Staff");
+    try {
+      setSaving(true);
+      await axios.delete(
+        `${API}/staff/${member._id}?model=${encodeURIComponent(model)}`,
+        { withCredentials: true },
+      );
+      toast.success(`${member.name} removed from the directory`);
+      setModal(null);
+      await loadStaff();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Failed to remove staff member"));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const moduleTabClass = (active, primary = false) =>
@@ -646,9 +733,11 @@ const StaffAndTeachers = () => {
         : "text-slate-600 hover:text-slate-900"
     }`;
 
+  const currentStepMeta = STEPS[step - 1] || STEPS[0];
+  const isFormDirty = modal?.type === "form" && isSnapshotDirty(formSnapshot, formState);
+
   return (
     <div className="space-y-4">
-      {/* Page header */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
@@ -660,14 +749,14 @@ const StaffAndTeachers = () => {
           <p className="text-xs text-slate-500 mt-0.5">
             Onboard <span className="font-semibold text-[#4834b8]">Teaching</span> and{" "}
             <span className="font-semibold text-slate-700">Non-Teaching</span> staff with predefined
-            roles, auto-assigned ERP modules, and flexible overrides. Subject &amp; section mapping stays
-            cleanly inside <span className="font-semibold text-slate-700">Subjects &amp; Groups</span>.
+            roles, auto-assigned ERP modules, and flexible overrides. Subject &amp; section mapping
+            stays cleanly inside <span className="font-semibold text-slate-700">Subjects &amp; Groups</span>.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => navigate("/school/access-control")}
+            onClick={() => setModal({ type: "roles" })}
             className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
           >
             <ShieldCheck className="w-3.5 h-3.5 text-[#4834b8]" />
@@ -692,73 +781,41 @@ const StaffAndTeachers = () => {
         </div>
       </div>
 
-      {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard
-          label="Total Staff Roster"
-          value={staff.length}
-          note="All registered employees"
-          tone="indigo"
-          icon={<Users className="w-5 h-5" />}
-        />
-        <StatCard
-          label="Active Teaching Faculty"
-          value={teachingCount}
-          note="Synced to Subject Teacher dropdowns"
-          tone="emerald"
-          icon={<GraduationCap className="w-5 h-5" />}
-        />
-        <StatCard
-          label="Non-Teaching Staff"
-          value={nonTeachingCount}
-          note="Office, Accounts, Library & Support"
-          tone="sky"
-          icon={<Briefcase className="w-5 h-5" />}
-        />
-        <StatCard
-          label="Inactive / On Leave"
-          value={inactiveCount}
-          note="Excluded from new teacher assignments"
-          tone="amber"
-          icon={<UserMinus className="w-5 h-5" />}
-        />
+        <StatCard label="Total Staff Roster" value={kpi.total} note="All registered employees" tone="indigo" icon={<Users className="w-5 h-5" />} />
+        <StatCard label="Active Teaching Faculty" value={kpi.teaching} note="Synced to Subject Teacher dropdowns" tone="emerald" icon={<GraduationCap className="w-5 h-5" />} />
+        <StatCard label="Non-Teaching Staff" value={kpi.nonTeaching} note="Office, Accounts, Library & Support" tone="sky" icon={<Briefcase className="w-5 h-5" />} />
+        <StatCard label="Inactive / On Leave" value={kpi.inactive} note="Excluded from new teacher assignments" tone="amber" icon={<UserMinus className="w-5 h-5" />} />
       </div>
 
-      {/* Filters */}
       <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
-            <button type="button" className={moduleTabClass(category === "All", true)} onClick={() => setCategory("All")}>
+            <button type="button" className={moduleTabClass(categoryFilter === "All", true)} onClick={() => setCategoryFilter("All")}>
               All Categories ({staff.length})
             </button>
-            <button type="button" className={moduleTabClass(category === "Teaching")} onClick={() => setCategory("Teaching")}>
+            <button type="button" className={moduleTabClass(categoryFilter === "Teaching")} onClick={() => setCategoryFilter("Teaching")}>
               Teaching
             </button>
-            <button type="button" className={moduleTabClass(category === "Non-Teaching")} onClick={() => setCategory("Non-Teaching")}>
+            <button type="button" className={moduleTabClass(categoryFilter === "Non-Teaching")} onClick={() => setCategoryFilter("Non-Teaching")}>
               Non-Teaching
             </button>
           </div>
           <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
-            <button type="button" className={moduleTabClass(status === "All")} onClick={() => setStatus("All")}>
-              All
-            </button>
-            <button type="button" className={moduleTabClass(status === "Active")} onClick={() => setStatus("Active")}>
-              Active
-            </button>
-            <button type="button" className={moduleTabClass(status === "Inactive")} onClick={() => setStatus("Inactive")}>
-              Inactive
-            </button>
+            <button type="button" className={moduleTabClass(statusFilter === "All")} onClick={() => setStatusFilter("All")}>All</button>
+            <button type="button" className={moduleTabClass(statusFilter === "Active")} onClick={() => setStatusFilter("Active")}>Active</button>
+            <button type="button" className={moduleTabClass(statusFilter === "Inactive")} onClick={() => setStatusFilter("Inactive")}>Inactive</button>
           </div>
           <select
             aria-label="Filter by staff role"
-            value={role}
-            onChange={(e) => setRole(e.target.value)}
+            value={roleFilter}
+            onChange={(event) => setRoleFilter(event.target.value)}
             className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-slate-700 font-medium focus:outline-none focus:border-[#4834b8]"
           >
             <option value="ALL">All Staff Roles</option>
-            {ROLE_OPTIONS.map((r) => (
-              <option key={r.value} value={r.value}>
-                {r.label}
+            {STAFF_ROLE_PRESETS.map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {preset.title} ({preset.category})
               </option>
             ))}
           </select>
@@ -768,7 +825,7 @@ const StaffAndTeachers = () => {
           <input
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(event) => setQuery(event.target.value)}
             placeholder="Search name, code, role, mobile..."
             aria-label="Search staff directory"
             className="w-full pl-9 pr-3 py-1.5 border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-[#4834b8]"
@@ -776,14 +833,12 @@ const StaffAndTeachers = () => {
         </div>
       </div>
 
-      {/* Directory */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
-          <div className="text-xs font-bold text-slate-800">Staff Directory ({filtered.length} shown)</div>
+          <div className="text-xs font-bold text-slate-800">Staff Directory ({filteredStaff.length} shown)</div>
           <div className="text-[11px] text-slate-500">
-            Predefined role assigns ERP modules automatically · Click{" "}
-            <span className="font-semibold text-[#4834b8]">Manage Access</span> on any row to add or
-            customize modules
+            Live Staff + Teacher records · Predefined role assigns ERP modules automatically · Click{" "}
+            <span className="font-semibold text-[#4834b8]">Manage Access</span> to add or customize modules
           </div>
         </div>
         <div className="overflow-x-auto">
@@ -802,59 +857,71 @@ const StaffAndTeachers = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {filtered.map((s) => (
-                <tr key={s.code} className="hover:bg-indigo-50/30 transition">
-                  <td className="py-2.5 px-3 font-mono font-bold text-slate-700 whitespace-nowrap tabular-nums">
-                    {s.code}
+              {loading && (
+                <tr>
+                  <td colSpan={9} className="py-10 text-center text-slate-500">Loading staff directory…</td>
+                </tr>
+              )}
+              {!loading && loadError && (
+                <tr>
+                  <td colSpan={9} className="py-10 text-center text-rose-600">
+                    {loadError}
+                    <button type="button" onClick={loadStaff} className="ml-2 underline font-semibold cursor-pointer">Retry</button>
                   </td>
+                </tr>
+              )}
+              {!loading && !loadError && filteredStaff.map((member) => (
+                <tr key={member._id} className="hover:bg-indigo-50/30 transition">
+                  <td className="py-2.5 px-3 font-mono font-bold text-slate-700 whitespace-nowrap tabular-nums">{member.code}</td>
                   <td className="py-2.5 px-3">
-                    <div className="font-bold text-slate-900">{s.name}</div>
+                    <div className="font-bold text-slate-900">{member.name}</div>
                     <div className="text-[11px] text-slate-500">
-                      {s.qualification} · Joined {s.joined}
+                      {member.qualification || "—"} · Joined {member.joined || "—"}
                     </div>
                   </td>
                   <td className="py-2.5 px-3 whitespace-nowrap text-[11px] font-semibold">
-                    <span className={s.category === "Teaching" ? "text-[#4834b8]" : "text-slate-700"}>
-                      {s.category}
+                    <span className={member.category === "Teaching" ? "text-[#4834b8]" : "text-slate-700"}>
+                      {member.category}
                     </span>
                   </td>
                   <td className="py-2.5 px-3">
-                    <div className="font-semibold text-slate-900">{s.roleLabel}</div>
-                    <div className="text-[11px] text-slate-500">{s.designation}</div>
+                    <div className="font-semibold text-slate-900">
+                      {member.roleLabel}
+                      {member.isHostelWarden && <span className="text-[10px] text-amber-700"> · Hostel Warden</span>}
+                    </div>
+                    <div className="text-[11px] text-slate-500">{member.designation}</div>
                   </td>
                   <td className="py-2.5 px-3 whitespace-nowrap">
                     <div className="font-mono font-semibold text-slate-800 tabular-nums">
-                      {s.modules}/25 Modules{s.extra ? ` ${s.extra}` : ""}
+                      {member.moduleIds.length}/{ALL_ERP_MODULE_IDS.length} Modules
                     </div>
-                    <div className="flex items-center gap-2 mt-0.5 text-[10.5px]">
-                      <button
-                        type="button"
-                        onClick={() => openAccess(s)}
-                        className="text-[#4834b8] font-semibold hover:underline cursor-pointer"
-                      >
-                        Manage Access
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openForm(member, 4)}
+                      className="text-[#4834b8] font-semibold hover:underline cursor-pointer mt-0.5 text-[10.5px]"
+                    >
+                      Manage Access
+                    </button>
                   </td>
                   <td className="py-2.5 px-3 whitespace-nowrap">
                     <div className="flex items-center gap-1 font-mono text-slate-800 tabular-nums">
                       <Phone className="w-3 h-3 text-slate-400" />
-                      <span>{s.mobile}</span>
+                      <span>{member.mobile || "—"}</span>
                     </div>
                     <div className="flex items-center gap-1 text-[10.5px] text-slate-500 mt-0.5">
                       <Mail className="w-3 h-3 text-slate-400" />
-                      <span className="truncate max-w-[175px]">{s.email}</span>
+                      <span className="truncate max-w-[175px]">{member.email || "—"}</span>
                     </div>
                   </td>
                   <td className="py-2.5 px-3">
                     <div className="space-y-0.5 text-[11px]">
-                      {s.scope.map((line, i) => (
+                      {member.scope.map((line, index) => (
                         <div
-                          key={line}
+                          key={`${line}-${index}`}
                           className={
-                            s.scopeTone === "class" && i === 0
+                            member.scopeTone === "class" && index === 0
                               ? "font-semibold text-amber-800"
-                              : s.scopeTone === "class" && i === 1
+                              : member.scopeTone === "class" && index === 1
                                 ? "font-semibold text-emerald-700 font-mono tabular-nums"
                                 : "text-slate-500"
                           }
@@ -865,44 +932,45 @@ const StaffAndTeachers = () => {
                     </div>
                   </td>
                   <td className="py-2.5 px-3 whitespace-nowrap text-[11px] font-bold">
-                    <span className={s.status === "Active" ? "text-emerald-700" : "text-amber-700"}>
-                      {s.status}
+                    <span className={member.status === "Active" ? "text-emerald-700" : "text-amber-700"}>
+                      {member.status}
                     </span>
                   </td>
                   <td className="py-2.5 px-3 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
-                        title={`View details for ${s.name}`}
-                        aria-label={`View details for ${s.name}`}
-                        onClick={() => setModal({ type: "view", member: s })}
+                        title={`View details for ${member.name}`}
+                        aria-label={`View details for ${member.name}`}
+                        onClick={() => setModal({ type: "view", member })}
                         className="p-1.5 rounded border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
-                        title={`Edit ${s.name}`}
-                        aria-label={`Edit ${s.name}`}
-                        onClick={() => openForm(s)}
+                        title={`Edit ${member.name}`}
+                        aria-label={`Edit ${member.name}`}
+                        onClick={() => openForm(member)}
                         className="p-1.5 rounded border border-slate-200 bg-white hover:bg-indigo-50 text-slate-600 hover:text-[#4834b8] cursor-pointer"
                       >
                         <PenLine className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
-                        title={`Mark ${s.name} ${s.status === "Active" ? "Inactive" : "Active"}`}
-                        aria-label={`Mark ${s.name} ${s.status === "Active" ? "Inactive" : "Active"}`}
-                        onClick={() => toggleStatus(s.code)}
-                        className="p-1.5 rounded border bg-white cursor-pointer border-amber-200 text-amber-700 hover:bg-amber-50"
+                        title={`Mark ${member.name} ${member.status === "Active" ? "Inactive" : "Active"}`}
+                        aria-label={`Mark ${member.name} ${member.status === "Active" ? "Inactive" : "Active"}`}
+                        onClick={() => toggleStatus(member)}
+                        disabled={saving}
+                        className="p-1.5 rounded border bg-white cursor-pointer border-amber-200 text-amber-700 hover:bg-amber-50 disabled:opacity-50"
                       >
                         <UserMinus className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
-                        title={`Remove ${s.name}`}
-                        aria-label={`Remove ${s.name}`}
-                        onClick={() => setModal({ type: "delete", member: s })}
+                        title={`Remove ${member.name}`}
+                        aria-label={`Remove ${member.name}`}
+                        onClick={() => setModal({ type: "delete", member })}
                         className="p-1.5 rounded border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -911,7 +979,7 @@ const StaffAndTeachers = () => {
                   </td>
                 </tr>
               ))}
-              {filtered.length === 0 && (
+              {!loading && !loadError && filteredStaff.length === 0 && (
                 <tr>
                   <td colSpan={9} className="py-10 text-center text-slate-400">
                     No staff members match the current filters.
@@ -923,193 +991,209 @@ const StaffAndTeachers = () => {
         </div>
       </div>
 
-      {/* Role permissions modal */}
-      {modal?.type === "roles" && (
-        <Modal
-          title="Role Permissions"
-          subtitle="Predefined ERP module access assigned automatically to each staff role."
-          onClose={() => setModal(null)}
-          wide
-        >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {MODULES.map((m) => (
-              <div
-                key={m}
-                className="flex items-center justify-between border border-slate-200 rounded-lg px-3 py-2 text-xs"
-              >
-                <span className="font-medium text-slate-700">{m}</span>
-                <span className="text-[10px] font-mono text-[#4834b8]">Auto</span>
-              </div>
-            ))}
-          </div>
-        </Modal>
-      )}
+      <ModalDialog
+        open={modal?.type === "roles"}
+        onClose={() => setModal(null)}
+        title="Role Permissions"
+        subtitle="Reference-aligned ERP module catalog and configurable role grants."
+        size="lg"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {ERP_MODULES.map((module) => (
+            <div key={module.id} className="flex items-center justify-between border border-slate-200 rounded-lg px-3 py-2 text-xs">
+              <span className="font-medium text-slate-700">{module.label}</span>
+              <span className="text-[10px] font-mono text-[#4834b8]">Configurable</span>
+            </div>
+          ))}
+        </div>
+      </ModalDialog>
 
-      {/* Manage access modal */}
-      {modal?.type === "access" && (
-        <Modal
-          title={`Manage Access — ${modal.member.name}`}
-          subtitle={`${modal.member.roleLabel} · ${modal.member.code}`}
-          onClose={() => setModal(null)}
-          wide
-        >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {MODULES.map((m) => {
-              const checked = accessChecked.includes(m);
-              return (
+      <ModalDialog
+        open={modal?.type === "form"}
+        onClose={closeForm}
+        title={modal?.member ? `Edit Staff Member — ${formState.name || formState.staffCode}` : "Add New Staff Member"}
+        subtitle="Personal details, predefined role & automatic ERP module access"
+        size="xl"
+        isDirty={isFormDirty}
+        submitting={saving}
+        testId="staff-wizard-modal"
+        footer={
+          <div className="w-full flex items-center justify-between gap-3">
+            <div>
+              {step > 1 ? (
                 <button
-                  key={m}
                   type="button"
-                  onClick={() => toggleAccess(m)}
-                  className={`flex items-center justify-between border rounded-lg px-3 py-2 text-xs cursor-pointer transition ${
-                    checked
-                      ? "border-indigo-200 bg-indigo-50 text-[#4834b8]"
-                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                  }`}
+                  onClick={() => { setFormError(""); setStep((previous) => Math.max(1, previous - 1)); }}
+                  className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  <span className="font-medium">{m}</span>
-                  {checked && <Check className="w-3.5 h-3.5" />}
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back</span>
                 </button>
-              );
-            })}
+              ) : (
+                <button
+                  type="button"
+                  onClick={closeForm}
+                  className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {step < 5 ? (
+                <button
+                  type="button"
+                  onClick={handleNextStep}
+                  className="px-5 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <span>Next</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  form="staff-wizard-form"
+                  disabled={saving}
+                  className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold whitespace-nowrap cursor-pointer disabled:opacity-60"
+                >
+                  {saving
+                    ? "Saving…"
+                    : modal?.member
+                      ? "Update Staff Member"
+                      : formState.category === "Teaching"
+                        ? "Save Teacher"
+                        : "Save Non-Teaching Staff"}
+                </button>
+              )}
+            </div>
           </div>
-          <div className="mt-4 flex items-center justify-between gap-3">
-            <span className="text-xs text-slate-500">
-              {accessChecked.length}/{MODULES.length} modules selected
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setStaff((prev) =>
-                  prev.map((s) =>
-                    s.code === modal.member.code
-                      ? { ...s, modules: accessChecked.length, extra: "" }
-                      : s,
-                  ),
-                );
-                setModal(null);
-              }}
-              className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white text-xs font-bold cursor-pointer"
-            >
-              Save Access
-            </button>
-          </div>
-        </Modal>
-      )}
-
-      {/* Add / edit staff modal — 5-step onboarding nav */}
-      {(modal?.type === "add" || modal?.type === "edit") && (
-        <Modal
-          title={
-            modal.type === "edit"
-              ? `Edit Staff Member — ${modal.member.name}`
-              : "Add New Staff Member"
-          }
-          subtitle="Personal details, predefined role & automatic ERP module access"
-          onClose={() => setModal(null)}
-          wide
-        >
-          <div className="-mx-5 -mt-5 mb-5 px-5 pt-4 pb-3 border-b border-slate-200">
+        }
+      >
+        <div className="space-y-4">
+          <div className="pb-3 border-b border-slate-100 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-[#4834b8]">
-                Step {step} of 5 · {STEPS[step - 1].label} ({step * 20}%)
-              </span>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={fillDummyData}
-                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-[10px] font-semibold cursor-pointer"
-                >
-                  Fill dummy data
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setForm((p) => ({
-                      ...p,
-                      category: p.category === "Teaching" ? "Non-Teaching" : "Teaching",
-                    }))
-                  }
-                  className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-[#4834b8] text-[10px] font-bold cursor-pointer"
-                >
-                  {form.category === "Teaching" ? "Teaching Staff" : "Non-Teaching Staff"}
-                </button>
+                <span className="font-bold text-slate-900">
+                  Step {currentStepMeta.step} of 5 · {currentStepMeta.title}
+                </span>
+                <span className="font-mono font-bold text-slate-500 tabular-nums">
+                  ({currentStepMeta.pct}%)
+                </span>
+              </div>
+              <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
+                {["Teaching", "Non-Teaching"].map((category) => (
+                  <button
+                    key={category}
+                    type="button"
+                    disabled={Boolean(modal?.member)}
+                    onClick={() => handleCategoryChange(category)}
+                    className={`px-3 py-1 rounded-md font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                      formState.category === category
+                        ? "bg-[#4834b8] text-white shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                    title={modal?.member ? "Category cannot be changed after creation" : "Switch staff category"}
+                  >
+                    {category} Staff
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="mt-3 flex items-start">
-              {STEPS.map((s, i) => (
-                <div key={s.n} className="flex-1 relative flex flex-col items-center">
-                  {i > 0 && (
-                    <span
-                      className={`absolute top-3.5 right-1/2 h-px w-1/2 ${
-                        i <= step - 1 ? "bg-[#4834b8]" : "bg-slate-200"
-                      }`}
-                    />
-                  )}
-                  {i < 4 && (
-                    <span
-                      className={`absolute top-3.5 left-1/2 h-px w-1/2 ${
-                        i + 1 <= step - 1 ? "bg-[#4834b8]" : "bg-slate-200"
-                      }`}
-                    />
-                  )}
+            <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+              <div className="h-full bg-[#4834b8] transition-all duration-200 rounded-full" style={{ width: `${currentStepMeta.pct}%` }} />
+            </div>
+
+            <div className="grid grid-cols-5 gap-1.5 pt-0.5">
+              {STEPS.map((item) => {
+                const isCurrent = item.step === step;
+                const isPast = item.step < step;
+                return (
                   <button
+                    key={item.step}
                     type="button"
-                    onClick={() => setStep(s.n)}
-                    className="relative z-10 flex flex-col items-center gap-1 cursor-pointer"
+                    onClick={() => handleStepJump(item.step)}
+                    className={`px-2 py-1 rounded-md text-[11px] font-semibold text-left truncate transition cursor-pointer ${
+                      isCurrent
+                        ? "bg-indigo-50 text-[#4834b8] border border-indigo-200"
+                        : isPast
+                          ? "text-emerald-700 hover:bg-slate-50"
+                          : "text-slate-500 hover:bg-slate-50"
+                    }`}
                   >
-                    <span
-                      className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold ${
-                        s.n < step
-                          ? "bg-[#4834b8] text-white"
-                          : s.n === step
-                            ? "bg-[#4834b8] text-white ring-4 ring-indigo-100"
-                            : "bg-white border border-slate-300 text-slate-500"
-                      }`}
-                    >
-                      {s.n < step ? <Check className="w-3.5 h-3.5" /> : s.n}
-                    </span>
-                    <span
-                      className={`text-[9.5px] leading-tight text-center max-w-[100px] ${
-                        s.n === step ? "font-bold text-[#4834b8]" : "text-slate-500"
-                      }`}
-                    >
-                      {s.label}
-                    </span>
+                    {item.step}. {item.title}
                   </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
-          <div className="space-y-3 text-xs">
+          <form id="staff-wizard-form" onSubmit={saveForm} className="space-y-4 text-xs">
+            <div className="rounded-xl border border-dashed border-amber-400 bg-amber-50/60 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-bold text-amber-900 text-xs">Test data</div>
+                <div className="text-[11px] text-amber-800">
+                  Fills every step of the {formState.category.toLowerCase()} staff form with sample values.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleFillDummyData}
+                className="px-3 py-1.5 rounded-lg border border-amber-400 bg-white hover:bg-amber-50 text-amber-900 font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <span>Fill dummy data</span>
+              </button>
+            </div>
+
+            {formError && (
+              <div role="alert" className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
+                {formError}
+              </div>
+            )}
+
             {step === 1 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  { key: "name", label: "Full Name *", placeholder: "e.g. Mrs. Meenakshi Sharma" },
-                  { key: "dob", label: "Date of Birth", placeholder: "", type: "date" },
-                  { key: "mobile", label: "Phone *", placeholder: "10-digit mobile number", maxLength: 10 },
-                  { key: "email", label: "Email", placeholder: "name@school.edu.in" },
-                  { key: "governmentId", label: "Government ID *", placeholder: "Aadhaar / PAN number" },
-                ].map((f) => (
-                  <div key={f.key}>
-                    <FieldLabel text={f.label} />
-                    <input
-                      type={f.type || "text"}
-                      value={form[f.key] || ""}
-                      maxLength={f.maxLength}
-                      placeholder={f.placeholder}
-                      onChange={(e) => setForm((p) => ({ ...p, [f.key]: e.target.value }))}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
-                    />
-                  </div>
-                ))}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <FieldLabel text="Gender" />
+                  <label htmlFor="staffName" className="block font-bold text-slate-700 mb-1">Full Name *</label>
+                  <input
+                    id="staffName"
+                    type="text"
+                    value={formState.name}
+                    onChange={(event) => {
+                      const nextName = event.target.value;
+                      setFormState((previous) => ({
+                        ...previous,
+                        name: nextName,
+                        username:
+                          !usernameTouched && !modal?.member
+                            ? generateDefaultUsername(nextName, previous.staffCode)
+                            : previous.username,
+                      }));
+                    }}
+                    placeholder={formState.category === "Teaching" ? "e.g. Mrs. Meenakshi Sharma" : "e.g. Mr. Harishankar Pareek"}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="staffDob" className="block font-bold text-slate-700 mb-1">Date of Birth *</label>
+                  <input
+                    id="staffDob"
+                    type="date"
+                    autoComplete="off"
+                    max={TODAY_DATE_INPUT}
+                    value={formState.dob}
+                    onChange={(event) => setFormValue("dob", event.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">Staff must be at least 18 years old.</p>
+                </div>
+                <div>
+                  <label htmlFor="staffGender" className="block font-bold text-slate-700 mb-1">Gender</label>
                   <select
-                    value={form.gender}
-                    onChange={(e) => setForm((p) => ({ ...p, gender: e.target.value }))}
+                    id="staffGender"
+                    value={formState.gender}
+                    onChange={(event) => setFormValue("gender", event.target.value)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#4834b8]"
                   >
                     <option value="Male">Male</option>
@@ -1117,257 +1201,598 @@ const StaffAndTeachers = () => {
                     <option value="Other">Other</option>
                   </select>
                 </div>
+                <div>
+                  <label htmlFor="staffMobile" className="block font-bold text-slate-700 mb-1">Phone *</label>
+                  <input
+                    id="staffMobile"
+                    type="text"
+                    maxLength={10}
+                    value={formState.mobile}
+                    onChange={(event) => setFormValue("mobile", event.target.value)}
+                    placeholder="10-digit mobile number"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-[#4834b8]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="staffEmail" className="block font-bold text-slate-700 mb-1">Email *</label>
+                  <input
+                    id="staffEmail"
+                    type="email"
+                    value={formState.email}
+                    onChange={(event) => setFormValue("email", event.target.value)}
+                    placeholder="staff@taparia-vidhyalay.edu.in"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="staffGovId" className="block font-bold text-slate-700 mb-1">Government ID *</label>
+                  <input
+                    id="staffGovId"
+                    type="text"
+                    value={formState.governmentId}
+                    onChange={(event) => setFormValue("governmentId", event.target.value)}
+                    placeholder="e.g. TCH-2026-001 or Aadhaar/PAN"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-[#4834b8]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="staffAddress" className="block font-bold text-slate-700 mb-1">Address</label>
+                  <input
+                    id="staffAddress"
+                    type="text"
+                    value={formState.address}
+                    onChange={(event) => setFormValue("address", event.target.value)}
+                    placeholder="Residential address"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="staffCode" className="block font-bold text-slate-700 mb-1">Staff Code *</label>
+                  <input
+                    id="staffCode"
+                    type="text"
+                    value={formState.staffCode}
+                    onChange={(event) => setFormValue("staffCode", event.target.value)}
+                    placeholder="e.g. STF-020"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono uppercase focus:outline-none focus:border-[#4834b8]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="staffPhoto" className="block font-bold text-slate-700 mb-1">
+                    {formState.category === "Teaching" ? "Teacher Photo" : "Staff Photo"}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="staffPhoto"
+                      type="file"
+                      accept="image/*"
+                      onChange={handlePhotoUpload}
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs file:mr-2.5 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-slate-100 file:text-slate-700 file:font-semibold"
+                    />
+                    {formState.photoDataUrl && (
+                      <img src={formState.photoDataUrl} alt="Staff preview" className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0" />
+                    )}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-1">
+                    Max size: 2MB {formState.photoFileName ? `· ${formState.photoFileName}` : ""}
+                  </div>
+                </div>
               </div>
             )}
 
             {step === 2 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  { key: "qualification", label: "Qualification *", placeholder: "e.g. M.Sc. Mathematics, B.Ed." },
-                  { key: "joined", label: "Joining Date *", placeholder: "", type: "date" },
-                ].map((f) => (
-                  <div key={f.key}>
-                    <FieldLabel text={f.label} />
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-6 gap-3.5">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="staffQualification" className="block font-bold text-slate-700 mb-1">Qualification *</label>
                     <input
-                      type={f.type || "text"}
-                      value={form[f.key] || ""}
-                      placeholder={f.placeholder}
-                      onChange={(e) => setForm((p) => ({ ...p, [f.key]: e.target.value }))}
+                      id="staffQualification"
+                      type="text"
+                      value={formState.qualification}
+                      onChange={(event) => setFormValue("qualification", event.target.value)}
+                      placeholder={formState.category === "Teaching" ? "e.g. M.Sc. Mathematics, B.Ed." : "e.g. M.Com., Tally Prime / B.Lib.Sc."}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
                     />
                   </div>
-                ))}
-                <div>
-                  <FieldLabel text="Status" />
-                  <select
-                    value={form.status}
-                    onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#4834b8]"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="staffExperience" className="block font-bold text-slate-700 mb-1">Experience (Years)</label>
+                    <input
+                      id="staffExperience"
+                      type="number"
+                      min={0}
+                      max={60}
+                      value={formState.experienceYears}
+                      onChange={(event) => setFormValue("experienceYears", event.target.value)}
+                      placeholder="e.g. 5"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-[#4834b8]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="staffStatus" className="block font-bold text-slate-700 mb-1">Employment Status</label>
+                    <select
+                      id="staffStatus"
+                      value={formState.status}
+                      onChange={(event) => setFormValue("status", event.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#4834b8]"
+                    >
+                      <option value="Active">Active</option>
+                      <option value="Inactive">Inactive</option>
+                    </select>
+                  </div>
+                  {formState.category === "Non-Teaching" && (
+                    <>
+                      <div className="sm:col-span-3">
+                        <label htmlFor="staffDutyArea" className="block font-bold text-slate-700 mb-1">Duty Area / Operational Desk</label>
+                        <input
+                          id="staffDutyArea"
+                          type="text"
+                          value={formState.dutyArea}
+                          onChange={(event) => setFormValue("dutyArea", event.target.value)}
+                          placeholder="e.g. Accounts & Fee Desk, Main Office, Library"
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label htmlFor="staffShiftTiming" className="block font-bold text-slate-700 mb-1">Shift / Duty Hours</label>
+                        <select
+                          id="staffShiftTiming"
+                          value={formState.shiftTiming}
+                          onChange={(event) => setFormValue("shiftTiming", event.target.value)}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#4834b8]"
+                        >
+                          {SHIFT_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+                        </select>
+                      </div>
+                    </>
+                  )}
                 </div>
-                <div>
-                  <FieldLabel text="Category" />
-                  <select
-                    value={form.category}
-                    onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#4834b8]"
-                  >
-                    <option value="Teaching">Teaching</option>
-                    <option value="Non-Teaching">Non-Teaching</option>
-                  </select>
-                </div>
+
+                {formState.category === "Teaching" && (
+                  <div className="p-3 rounded-lg bg-indigo-50/70 border border-indigo-200 text-indigo-900 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-[#4834b8] shrink-0" />
+                    <span>
+                      Subjects and section teaching slots are assigned directly inside{" "}
+                      <strong>Subjects &amp; Groups → Teachers Assignment</strong> once this teacher is saved.
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
             {step === 3 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  { key: "designation", label: "Designation *", placeholder: "e.g. PGT Mathematics" },
-                  { key: "department", label: "Department / Work Scope *", placeholder: "e.g. Mathematics" },
-                  { key: "payroll", label: "Payroll Code", placeholder: "e.g. STF-020" },
-                ].map((f) => (
-                  <div key={f.key}>
-                    <FieldLabel text={f.label} />
-                    <input
-                      type="text"
-                      value={form[f.key] || ""}
-                      placeholder={f.placeholder}
-                      onChange={(e) => setForm((p) => ({ ...p, [f.key]: e.target.value }))}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
-                    />
-                  </div>
-                ))}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label htmlFor="staffDesignation" className="block font-bold text-slate-700 mb-1">Designation *</label>
+                  <input
+                    id="staffDesignation"
+                    type="text"
+                    value={formState.designation}
+                    onChange={(event) => setFormValue("designation", event.target.value)}
+                    placeholder={formState.category === "Teaching" ? "e.g. PGT Mathematics, TGT Science" : "e.g. Office Assistant, Senior Accountant, Librarian"}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="staffJoiningDate" className="block font-bold text-slate-700 mb-1">Joining Date *</label>
+                  <input
+                    id="staffJoiningDate"
+                    type="date"
+                    value={formState.joiningDate}
+                    onChange={(event) => setFormValue("joiningDate", event.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="staffEmploymentType" className="block font-bold text-slate-700 mb-1">Employment Type *</label>
+                  <select
+                    id="staffEmploymentType"
+                    value={formState.employmentType}
+                    onChange={(event) => setFormValue("employmentType", event.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#4834b8]"
+                  >
+                    <option value="Full Time">Full Time</option>
+                    <option value="Part Time">Part Time</option>
+                    <option value="Contract">Contract</option>
+                    <option value="Visiting">Visiting</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="staffSalary" className="block font-bold text-slate-700 mb-1">Salary (Monthly ₹) *</label>
+                  <input
+                    id="staffSalary"
+                    type="number"
+                    min={0}
+                    value={formState.monthlySalary}
+                    onChange={(event) => setFormValue("monthlySalary", event.target.value)}
+                    placeholder="e.g. 45000"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-[#4834b8]"
+                  />
+                </div>
               </div>
             )}
 
             {step === 4 && (
-              <div className="space-y-3">
-                <div>
-                  <FieldLabel text="Predefined Role *" />
-                  <select
-                    value={form.role}
-                    onChange={(e) => setForm((p) => ({ ...p, role: e.target.value }))}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#4834b8]"
-                  >
-                    {ROLE_OPTIONS.map((r) => (
-                      <option key={r.value} value={r.value}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <FieldLabel text="ERP Module Access *" />
-                    <span className="text-[10px] font-mono text-[#4834b8]">
-                      {formModules.length}/{MODULES.length} selected
-                    </span>
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                  <div className="lg:col-span-5 space-y-3.5">
+                    <div>
+                      <label htmlFor="staffRolePreset" className="block font-bold text-slate-700 mb-1">
+                        {formState.category === "Teaching" ? "Predefined Teacher Role *" : "Predefined Non-Teaching Role *"}
+                      </label>
+                      <select
+                        id="staffRolePreset"
+                        value={formState.roleId}
+                        onChange={(event) => handleRoleChange(event.target.value)}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-semibold text-slate-900 focus:outline-none focus:border-[#4834b8]"
+                      >
+                        {availableRoles.map((preset) => (
+                          <option key={preset.id} value={preset.id}>{preset.title}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {activeRolePreset && (
+                      <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/60 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 font-bold text-[#4834b8]">
+                            <ShieldCheck className="w-4 h-4 shrink-0" />
+                            <span>{activeRolePreset.title}</span>
+                          </div>
+                          <span className="font-mono text-[11px] font-bold text-slate-700 tabular-nums">
+                            Default: {activeRolePreset.defaultModules.length} modules
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-relaxed">{activeRolePreset.description}</p>
+                        {roleAccessDiff.isCustomized && (
+                          <div className="pt-1.5 border-t border-indigo-200/70 flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-emerald-800">
+                              Customized access
+                              {roleAccessDiff.extraModules.length > 0 ? ` (+${roleAccessDiff.extraModules.length} extra)` : ""}
+                              {roleAccessDiff.removedModules.length > 0 ? ` (-${roleAccessDiff.removedModules.length} removed)` : ""}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleResetToRoleDefault}
+                              className="inline-flex items-center gap-1 font-semibold text-[#4834b8] hover:underline cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Reset to Role Default</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <label htmlFor="staffUsername" className="block font-bold text-slate-700 mb-1">Username *</label>
+                        <div className="relative">
+                          <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            id="staffUsername"
+                            type="text"
+                            value={formState.username}
+                            onChange={(event) => {
+                              setUsernameTouched(true);
+                              setFormValue("username", event.target.value);
+                            }}
+                            placeholder="staff.username"
+                            className="w-full pl-8 pr-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-[#4834b8]"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label htmlFor="staffPassword" className="block font-bold text-slate-700 mb-1">
+                          Password {modal?.member ? "(Optional)" : "*"}
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="staffPassword"
+                            type={showPassword ? "text" : "password"}
+                            value={formState.password}
+                            onChange={(event) => setFormValue("password", event.target.value)}
+                            placeholder="••••••••"
+                            className="w-full pl-3 pr-9 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((previous) => !previous)}
+                            aria-label={showPassword ? "Hide password" : "Show password"}
+                            className="p-1 text-slate-400 hover:text-slate-700 absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                          >
+                            {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                    {MODULES.map((m) => {
-                      const checked = formModules.includes(m);
-                      return (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => toggleFormModule(m)}
-                          className={`flex items-center justify-between px-2 py-1.5 rounded border text-[10px] cursor-pointer transition ${
-                            checked
-                              ? "border-indigo-200 bg-indigo-50 text-[#4834b8] font-semibold"
-                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                          }`}
-                        >
-                          <span className="truncate">{m}</span>
-                          {checked && <Check className="w-3 h-3 shrink-0" />}
-                        </button>
-                      );
-                    })}
+
+                  <div className="lg:col-span-7 space-y-2.5">
+                    <div className="block font-bold text-slate-700">Module Access *</div>
+                    {!activeRolePreset?.includesHostel && (
+                      <label
+                        htmlFor="hostelWardenToggle"
+                        className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer"
+                      >
+                        <input
+                          id="hostelWardenToggle"
+                          type="checkbox"
+                          checked={formState.isHostelWarden}
+                          onChange={(event) => handleToggleWardenAddon(event.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 text-[#4834b8] focus:ring-[#4834b8]"
+                        />
+                        <div>
+                          <div className="font-bold text-slate-900">Also assign as Hostel Warden</div>
+                          <div className="text-[11px] text-slate-500">
+                            Adds Hostel Management module access automatically. Uncheck to revoke both.
+                          </div>
+                        </div>
+                      </label>
+                    )}
+
+                    <div className="border border-slate-300 rounded-xl p-3 bg-white space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                        <span className="font-mono text-[11px] font-semibold text-slate-600 tabular-nums">
+                          {formState.moduleAccess.length} of {ALL_ERP_MODULE_IDS.length} selected
+                        </span>
+                        <div className="flex items-center gap-3 text-[11px] font-semibold">
+                          <button type="button" onClick={handleResetToRoleDefault} className="text-slate-600 hover:text-[#4834b8] cursor-pointer">Role default</button>
+                          <button type="button" onClick={handleSelectAllModules} className="text-[#4834b8] hover:underline cursor-pointer">Select all</button>
+                          <button type="button" onClick={handleClearModules} className="text-slate-500 hover:text-rose-600 cursor-pointer">Clear</button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
+                        {ERP_MODULES.map((module) => {
+                          const checked = formState.moduleAccess.includes(module.id);
+                          const isExtra =
+                            checked &&
+                            !activeRolePreset?.defaultModules.includes(module.id) &&
+                            !(formState.isHostelWarden && module.id === "hostel_management");
+                          return (
+                            <label
+                              key={module.id}
+                              className={`flex items-start gap-2 px-2 py-1.5 rounded-lg cursor-pointer transition ${
+                                checked ? "bg-indigo-50/70 text-slate-900" : "hover:bg-slate-50 text-slate-600"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => handleToggleModule(module.id)}
+                                className="mt-0.5 rounded border-slate-300 text-[#4834b8] focus:ring-[#4834b8]"
+                              />
+                              <span className="leading-tight">
+                                {module.label}
+                                {isExtra && <span className="ml-1 text-[9px] font-bold text-emerald-700">EXTRA</span>}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
             )}
 
             {step === 5 && (
-              <div className="grid grid-cols-2 gap-2">
-                {[
-                  ["Full Name", form.name],
-                  ["Phone", form.mobile],
-                  ["Email", form.email],
-                  ["Government ID", form.governmentId],
-                  ["Qualification", form.qualification],
-                  ["Joining Date", form.joined],
-                  ["Designation", form.designation],
-                  ["Department", form.department],
-                  ["Category", form.category],
-                  ["Status", form.status],
-                  ["Module Access", `${formModules.length}/${MODULES.length} Modules`],
-                ].map(([k, v]) => (
-                  <div key={k} className="border border-slate-200 rounded-lg p-2.5">
-                    <div className="text-[9px] uppercase font-bold text-slate-400">{k}</div>
-                    <div className="font-semibold text-slate-800 mt-0.5 break-words">{v || "—"}</div>
+              <div className="space-y-3">
+                <div className="font-bold text-slate-900">Review Details</div>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    ["Staff Category & Code", `${formState.category} Staff · ${formState.staffCode}`],
+                    ["Status", formState.status],
+                    ["Full Name", formState.name],
+                    ["Email", formState.email],
+                    ["Phone", formState.mobile],
+                    ["Gender & DOB", `${formState.gender} · ${formState.dob || "—"}`],
+                    ["Qualification", formState.qualification],
+                    ["Experience & Gov ID", `${formState.experienceYears} yr(s) · ${formState.governmentId}`],
+                    ["Designation", formState.designation],
+                    ["Employment Type & Salary", `${formState.employmentType} · ₹${Number(formState.monthlySalary || 0).toLocaleString("en-IN")}/mo`],
+                    ["Staff Role", activeRolePreset?.title || "—"],
+                    ["Module Access", `${formState.moduleAccess.length} module(s) selected`],
+                    ["Username", formState.username],
+                    formState.category === "Teaching"
+                      ? ["Academic Assignment", "Managed via Subjects & Groups"]
+                      : ["Duty Area & Shift", `${formState.dutyArea || "—"} · ${formState.shiftTiming || "—"}`],
+                  ].map(([label, value]) => (
+                    <div key={label} className="border border-slate-200 rounded-lg p-2.5">
+                      <div className="text-[9px] uppercase font-bold text-slate-400">{label}</div>
+                      <div className="font-semibold text-slate-800 mt-0.5 break-words">{value || "—"}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="p-3 rounded-lg border border-indigo-200 bg-indigo-50/60">
+                  <div className="font-bold text-[#4834b8] mb-1">Granted ERP Modules Preview</div>
+                  <div className="text-[11px] text-slate-700 leading-relaxed">
+                    {formState.moduleAccess
+                      .map((id) => MODULE_BY_ID[id]?.label || id)
+                      .join(" · ")}
                   </div>
-                ))}
+                </div>
               </div>
             )}
-          </div>
+          </form>
+        </div>
+      </ModalDialog>
 
-          <div className="mt-5 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setModal(null)}
-              className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
-            >
-              Cancel
-            </button>
-            <div className="flex items-center gap-2">
-              {step > 1 && (
-                <button
-                  type="button"
-                  onClick={() => setStep((s) => Math.max(1, s - 1))}
-                  className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
-                >
-                  Back
-                </button>
-              )}
-              {step < 5 ? (
-                <button
-                  type="button"
-                  disabled={!stepValid}
-                  onClick={() => setStep((s) => Math.min(5, s + 1))}
-                  className={`px-4 py-2 rounded-lg text-white text-xs font-bold ${
-                    stepValid
-                      ? "bg-[#4834b8] hover:bg-[#3a289c] cursor-pointer"
-                      : "bg-slate-300 cursor-not-allowed"
-                  }`}
-                >
-                  Next
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={!allRequiredValid}
-                  onClick={saveForm}
-                  className={`px-4 py-2 rounded-lg text-white text-xs font-bold ${
-                    allRequiredValid
-                      ? "bg-[#4834b8] hover:bg-[#3a289c] cursor-pointer"
-                      : "bg-slate-300 cursor-not-allowed"
-                  }`}
-                >
-                  {modal.type === "edit" ? "Save Changes" : "Save Staff Member"}
-                </button>
-              )}
-            </div>
-          </div>
-        </Modal>
-      )}
+      <ConfirmDialog
+        open={modal?.type === "delete"}
+        onCancel={() => setModal(null)}
+        onConfirm={removeStaff}
+        title="Delete Staff Member"
+        description={`Are you sure you want to delete ${modal?.member?.name || ""} (${modal?.member?.code || ""}) from the Staff Directory? Their role and module access will be removed as well.`}
+        confirmLabel={saving ? "Deleting…" : "Delete Staff Member"}
+        submitting={saving}
+      />
 
-      {/* Delete confirmation dialog */}
-      {modal?.type === "delete" && (
-        <Modal
-          title="Delete Staff Member"
-          subtitle="This action cannot be undone."
-          onClose={() => setModal(null)}
-        >
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
-              <Trash2 className="w-5 h-5" />
-            </div>
-            <p className="text-xs text-slate-700 leading-relaxed">
-              Are you sure you want to delete{" "}
-              <span className="font-bold text-slate-900">{modal.member.name}</span>{" "}
-              (<span className="font-mono font-semibold text-slate-600">{modal.member.code}</span>){" "}
-              from the Staff Directory? Their role and module access will be removed as well.
-            </p>
-          </div>
-          <div className="mt-5 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setModal(null)}
-              className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => removeStaff(modal.member.code)}
-              className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
-            >
-              Delete Staff Member
-            </button>
-          </div>
-        </Modal>
-      )}
+      <ModalDialog
+        open={modal?.type === "view"}
+        onClose={() => setModal(null)}
+        title={
+          modal?.member
+            ? `${modal.member.name} (${modal.member.code})`
+            : "Staff Profile"
+        }
+        subtitle={
+          modal?.member
+            ? `${modal.member.category} Staff · ${modal.member.designation} · ${modal.member.status}`
+            : undefined
+        }
+        size="lg"
+        testId="staff-view-modal"
+        footer={
+          modal?.member ? (
+            <>
+              <button
+                type="button"
+                onClick={() => openForm(modal.member, 4)}
+                className="px-3.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-[#4834b8] font-semibold whitespace-nowrap cursor-pointer"
+              >
+                Manage Access
+              </button>
+              <button
+                type="button"
+                onClick={() => openForm(modal.member, 1)}
+                className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap cursor-pointer"
+              >
+                Edit Staff Member
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="px-4 py-1.5 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold whitespace-nowrap cursor-pointer"
+              >
+                Close
+              </button>
+            </>
+          ) : undefined
+        }
+      >
+        {modal?.member &&
+          (() => {
+            const member = modal.member;
+            const memberModules =
+              member.moduleIds?.length > 0
+                ? member.moduleIds
+                : resolveModuleAccessForRole(
+                    member.roleId,
+                    Boolean(member.isHostelWarden),
+                  );
+            const resolvedRoleTitle =
+              member.roleLabel ||
+              getRolePresetById(member.roleId)?.title ||
+              (member.category === "Teaching" ? "Subject Teacher" : "Office Staff");
+            const countFromScope = (pattern) => {
+              const line = (member.scope || []).find((item) => pattern.test(item));
+              return Number(line?.match(/\d+/)?.[0] || 0);
+            };
+            const subjectSlots = countFromScope(/Subject/i);
+            const classSections = countFromScope(/Class/i);
+            const scopeSummary =
+              member.category === "Teaching"
+                ? `${subjectSlots} Subject Slot(s)${
+                    classSections ? ` · CT: ${classSections} Class(es)` : ""
+                  }`
+                : `${member.dutyArea || "Campus Administration"} (${
+                    member.shiftTiming || "Full Day"
+                  })`;
 
-      {/* View details modal */}
-      {modal?.type === "view" && (
-        <Modal
-          title={modal.member.name}
-          subtitle={`${modal.member.code} · ${modal.member.roleLabel}`}
-          onClose={() => setModal(null)}
-        >
-          <dl className="grid grid-cols-2 gap-3 text-xs">
-            {[
-              ["Category", modal.member.category],
-              ["Designation", modal.member.designation],
-              ["Qualification", modal.member.qualification],
-              ["Joined", modal.member.joined],
-              ["Module Access", `${modal.member.modules}/25 Modules${modal.member.extra ? ` ${modal.member.extra}` : ""}`],
-              ["Mobile", modal.member.mobile],
-              ["Email", modal.member.email],
-              ["Status", modal.member.status],
-              ["Class / Work Scope", modal.member.scope.join(" · ")],
-            ].map(([k, v]) => (
-              <div key={k} className="border border-slate-200 rounded-lg p-2.5">
-                <dt className="text-[10px] uppercase font-bold text-slate-400">{k}</dt>
-                <dd className="font-semibold text-slate-800 mt-0.5 break-words">{v}</dd>
+            return (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">Staff Code</span>
+                    <span className="font-mono font-bold text-slate-900">{member.code}</span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">
+                      Role &amp; Designation
+                    </span>
+                    <span className="font-semibold text-slate-900">
+                      {resolvedRoleTitle} · {member.designation}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">
+                      Employment &amp; Joining
+                    </span>
+                    <span className="font-semibold text-slate-900">
+                      {member.employmentType || "Full Time"} · {member.joined || "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">Mobile</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {member.mobile || "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">Email</span>
+                    <span className="font-semibold text-slate-900 break-all">
+                      {member.email || "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">
+                      Qualification &amp; Exp.
+                    </span>
+                    <span className="font-semibold text-slate-900">
+                      {member.qualification || "—"} ({member.experienceYears || 0} yrs)
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">
+                      Portal Username
+                    </span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {member.username ||
+                        generateDefaultUsername(member.name, member.code)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">
+                      Monthly Payroll
+                    </span>
+                    <span className="font-mono font-bold text-slate-900 tabular-nums">
+                      ₹{Number(member.monthlySalary || 0).toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">
+                      {member.category === "Teaching"
+                        ? "Subject Slots"
+                        : "Duty Area & Shift"}
+                    </span>
+                    <span className="font-semibold text-slate-900">{scopeSummary}</span>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-900">
+                      Granted ERP Module Access ({memberModules.length}/
+                      {ALL_ERP_MODULE_IDS.length})
+                    </span>
+                    {member.isHostelWarden && (
+                      <span className="text-[11px] font-semibold text-amber-700">
+                        + Hostel Warden Access
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11.5px] text-slate-700 leading-relaxed">
+                    {memberModules.length > 0
+                      ? memberModules
+                          .map((id) => MODULE_BY_ID[id]?.label || id)
+                          .join(" · ")
+                      : "No modules assigned."}
+                  </div>
+                </div>
               </div>
-            ))}
-          </dl>
-        </Modal>
-      )}
+            );
+          })()}
+      </ModalDialog>
     </div>
   );
 };

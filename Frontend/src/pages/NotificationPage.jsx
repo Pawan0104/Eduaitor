@@ -544,23 +544,12 @@ const NotificationPage = () => {
     user?.role === "school_admin" ||
     (user?.role === "staff_admin" && user?.staffRole === "administrator");
 
-  const EDIT_WINDOW_MINUTES = 10;
-
   const isOwnNotification = (n) => {
     const createdById = n.createdBy?._id || n.createdBy;
     return createdById && currentUserId && createdById.toString() === currentUserId.toString();
   };
 
-  const isWithinEditWindow = (n) => {
-    const now = Date.now();
-    if (n.status === "scheduled" && n.scheduledAt && new Date(n.scheduledAt) > now) {
-      return true; // hasn't gone out yet — always editable
-    }
-    const minutesSince = (now - new Date(n.createdAt).getTime()) / 60000;
-    return minutesSince <= EDIT_WINDOW_MINUTES;
-  };
-
-  const canEditOrDelete = (n) => canManage && isOwnNotification(n) && isWithinEditWindow(n);
+  const canEditOrDelete = (n) => canManage && isOwnNotification(n);
 
 
   const isNotificationRead = (notification) => {
@@ -903,11 +892,6 @@ useEffect(() => {
           ) : selectedNotif ? (
             <div className="p-5 md:p-8">
               <div className="flex items-start justify-between gap-3">
-                  {canManage && (
-  <p className="text-[10px] text-rose-500 mb-2 w-full">
-    only editable in 10 minutes time period after creation
-  </p>
-)}
                 {(() => {
                   const colors = TYPE_COLORS[selectedNotif.notificationType] || TYPE_COLORS.general;
                   return (

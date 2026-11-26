@@ -4,12 +4,12 @@ import axios from "axios";
 import { toast } from "react-toastify";
 import { useAuth } from "../context/AuthContext";
 import LoadingSpinner from "../components/LoadingSpinner";
-import AcademicHeaderActions from "../components/AcademicHeaderActions";
 import AcademicSetupNav from "../components/AcademicSetupNav";
 import EditClassModal from "../components/EditClassModal";
 import { sortClassesByName } from "../utils/sortClasses";
 import { getSchoolStreamNames } from "../utils/streamNames";
 import useSelectedClassId, { getSelectedClassId } from "../hooks/useSelectedClassId";
+import { notifyAcademicDataChanged } from "../utils/academicDataEvents";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -185,6 +185,7 @@ export default function ClassesSubjects() {
         { withCredentials: true },
       );
       toast.success("Streams assigned to this class successfully!");
+      notifyAcademicDataChanged();
       setAssignStreamOpen(false);
       await fetchAll();
     } catch (err) {
@@ -208,6 +209,7 @@ export default function ClassesSubjects() {
       );
       setSelectedStreamIds((prev) => prev.filter((id) => id !== key));
       toast.success("Stream removed from this class.");
+      notifyAcademicDataChanged();
       if (!keepModalOpen) setAssignStreamOpen(false);
       await fetchAll();
     } catch (err) {
@@ -348,6 +350,7 @@ export default function ClassesSubjects() {
         { withCredentials: true },
       );
       toast.success("Class created successfully!");
+      notifyAcademicDataChanged();
       setNewClassOpen(false);
       resetModal();
       await fetchAll();
@@ -363,26 +366,6 @@ export default function ClassesSubjects() {
   return (
     <>
     <div className="space-y-6 p-6">
-      {/* Header */}
-      <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-lg font-bold text-slate-900 tracking-tight">
-              Academic Curriculum &amp; Class Setup
-            </h2>
-            <span className="text-xs font-mono text-slate-400">·</span>
-            <span className="text-xs font-semibold text-[#4834b8]">
-              Class → Stream (Optional) → Section (Strength) → Subjects → Teachers
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Step-by-step workflow: first create Class with Sections &amp; optional Streams, configure Class &amp; Stream
-            subjects, then assign Class &amp; Subject Teachers from Staff Panel.
-          </p>
-        </div>
-        <AcademicHeaderActions />
-      </div>
-
       {/* Horizontal navbar */}
       <AcademicSetupNav active="classes" />
 
@@ -1100,14 +1083,13 @@ export default function ClassesSubjects() {
           </div>
           <div className="px-5 py-4 border-t border-slate-200 flex justify-end gap-2 shrink-0 bg-white">
             <button type="button" onClick={() => { setNewClassOpen(false); resetModal(); }} className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg">Cancel</button>
-            <button type="button" onClick={createClassFromModal} disabled={creatingClass} className="px-4 py-2 text-sm font-semibold text-[#4834b8] bg-white border border-[#4834b8] rounded-lg disabled:opacity-60">Create Class</button>
             <button
               type="button"
               onClick={createClassFromModal}
               disabled={creatingClass}
               className="px-4 py-2 text-sm font-semibold text-white bg-[#4834b8] rounded-lg inline-flex items-center gap-1.5 disabled:opacity-60"
             >
-              {creatingClass ? "Creating…" : "Create Class & Assign Subjects →"}
+              {creatingClass ? "Creating…" : "Create Class"}
             </button>
           </div>
         </div>

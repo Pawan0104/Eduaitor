@@ -3,6 +3,7 @@ import axios from "axios";
 import { toast } from "react-toastify";
 import { FaArrowLeft, FaEdit, FaPlus, FaTrash } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
+import { ensureDefaultStaffLeaveTypes } from "../lib/staffLeaveTypes";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -40,7 +41,10 @@ export default function LeaveTypesAdmin() {
   };
 
   useEffect(() => {
-    fetchTypes();
+    (async () => {
+      await ensureDefaultStaffLeaveTypes();
+      await fetchTypes();
+    })();
   }, []);
 
   const openCreate = () => {

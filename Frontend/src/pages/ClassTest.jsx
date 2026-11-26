@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
@@ -111,7 +112,7 @@ export default function ClassTest() {
         axios.get(`${API}/subjects/all`, { withCredentials: true }),
         axios.get(`${API}/teachers`, { withCredentials: true }),
       ]);
-      setClasses(cls.data.classes || []);
+      setClasses(sortClassesByName(cls.data.classes || []));
       setSubjects(sub.data.subjects || []);
       setTeachers(tea.data.data || []);
     } catch {

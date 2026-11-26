@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { sortClassesByName } from "../utils/sortClasses";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { FiX } from "react-icons/fi";
@@ -72,8 +73,8 @@ export default function ImportSyllabusCatalog({
 
   const classOptions = useMemo(() => {
     if (!board?.books?.length) return [];
-    return Array.from(new Set(board.books.map((b) => b.className))).sort(
-      (a, b) => Number(a) - Number(b) || a.localeCompare(b),
+    return sortClassesByName(
+      Array.from(new Set(board.books.map((b) => b.className))),
     );
   }, [board]);
 
@@ -261,7 +262,7 @@ export default function ImportSyllabusCatalog({
                     onChange={(e) => setTargetClassId(e.target.value)}
                   >
                     <option value="">Select class…</option>
-                    {classes.map((c) => (
+                    {sortClassesByName(classes).map((c) => (
                       <option key={c._id} value={c._id}>
                         Class {c.name}
                       </option>

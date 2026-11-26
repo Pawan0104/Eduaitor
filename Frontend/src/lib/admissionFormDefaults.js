@@ -112,7 +112,7 @@ export const ADMISSION_STEPS = [
       f("guardianEmail", "Local Guardian Email Address (Contact Email)", "email", false, {
         visible: false,
       }),
-      f("guardianMobile", "Local Guardian Mobile (10 Digits)", "tel", false),
+      f("guardianMobile", "Local Guardian / Alternate Mobile (10 Digits)", "tel", false),
     ],
   },
   {

@@ -66,7 +66,7 @@ export default function FlowSimulator() {
         axios.get(`${API}/streams/all`, { params: { status: "Active" }, withCredentials: true }).catch(() => ({ data: {} })),
       ]);
       const cls = sortClassesByName(clsRes.data.classes || clsRes.data.data || []);
-      setClasses(cls);
+      setClasses(sortClassesByName(cls));
       setSections(secRes.data.sections || secRes.data.data || []);
       setSchoolStreams(strmRes.data?.streams || strmRes.data?.data || []);
       setSubjects(subRes.data.subjects || subRes.data.data || []);

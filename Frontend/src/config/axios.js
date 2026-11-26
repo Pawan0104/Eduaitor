@@ -34,7 +34,11 @@ function attachAuthHeader(config) {
   }
   try {
     const session = localStorage.getItem(ACADEMIC_SESSION_KEY);
-    if (session) config.headers["x-academic-year"] = session;
+    // Callers such as the promotion wizard fetch records from an explicit
+    // session, so never overwrite a header they supplied deliberately.
+    if (session && !config.headers["x-academic-year"]) {
+      config.headers["x-academic-year"] = session;
+    }
   } catch {
     // storage unavailable
   }

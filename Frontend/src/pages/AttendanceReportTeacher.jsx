@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 import React, { useState, useEffect, lazy, Suspense } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -248,7 +249,7 @@ function SubjectWiseReport() {
     (async () => {
       try {
         const res = await axios.get(`${API}/attendance/meta`, { withCredentials: true });
-        setClasses(res.data.teacher.assignedClasses ?? []);
+        setClasses(sortClassesByName(res.data.teacher.assignedClasses ?? []));
         setSubjects(res.data.teacher.subjects ?? []);
       } catch {
         toast.error("Failed to load metadata");

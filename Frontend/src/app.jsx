@@ -16,6 +16,8 @@ import SchoolDetail from "./pages/SchoolDetail";
 import AddSchool from "./pages/AddSchool";
 import FeeReceipt from "./pages/FeeReceipt";
 import FinancialReport from "./pages/FinancialReport";
+import FeeManagement from "./pages/FeeManagement";
+import SchoolCommerce from "./pages/SchoolCommerce";
 
 import SchoolMenu from "./pages/SchoolMenu";
 import Students from "./pages/Students";
@@ -74,6 +76,12 @@ import Syllabus from "./pages/Syllabus";
 import SyllabusCatalogAdmin from "./pages/SyllabusCatalogAdmin";
 import SyllabusBooksViewer from "./pages/SyllabusBooksViewer";
 import ClassAttendanceReportPrincipal from "./pages/ClassAttendanceReportPrincipal";
+import AttendanceDashboard from "./pages/AttendanceDashboard";
+import StudentAttendance from "./pages/StudentAttendance";
+import StaffAttendanceHub from "./pages/StaffAttendanceHub";
+import TransportAttendance from "./pages/TransportAttendance";
+import HostelAttendance from "./pages/HostelAttendance";
+import HostelOuting from "./pages/HostelOuting";
 import Calendar from "./pages/Calendar";
 import Group from "./pages/Group";
 import DiaryPrincipal from "./pages/DiaryPrincipal";
@@ -147,6 +155,7 @@ import Registrations from "./pages/Registrations";
 import AdmissionReports from "./pages/AdmissionReports";
 import ReportsHub from "./pages/ReportsHub";
 import PublicRegistration from "./pages/PublicRegistration";
+import { HomeDashboardPage } from "./components/ReferenceHomeDashboard.jsx";
 
 // message files -
 
@@ -191,7 +200,12 @@ const App = () => {
             </ProtectedRoute>
           }
         >
-          <Route path="menu" element={<SuperAdminMenu />} />
+          <Route
+            path="menu"
+            element={
+              <HomeDashboardPage legacy={SuperAdminMenu} basePath="" />
+            }
+          />
           <Route path="dashboard" element={<Navigate to="/menu" replace />} />
           <Route path="platform-analytics" element={<PlatformAnalytics />} />
           <Route path="access-control" element={<AccessControl />} />
@@ -218,7 +232,12 @@ const App = () => {
             </ProtectedRoute>
           }
         >
-          <Route path="menu" element={<SchoolMenu />} />
+          <Route
+            path="menu"
+            element={
+              <HomeDashboardPage legacy={SchoolMenu} basePath="/school" />
+            }
+          />
           <Route path="dashboard" element={<Navigate to="/school/menu" replace />} />
           <Route path="notification" element={<NotificationPage />} />
           <Route path="smart-notifications" element={<SmartNotifications />} />
@@ -230,7 +249,12 @@ const App = () => {
           <Route path="reports" element={<ReportsHub />} />
           <Route path="student-manage" element={<StudentManagement />} />
           <Route path="student-manage/:id" element={<StudentManagement />} />
-          <Route path="admission-form" element={<AdmissionFormSettings />} />
+          {/* Admission Form uses the same student form as Add Student. */}
+          <Route path="admission-form" element={<StudentManagement />} />
+          <Route
+            path="admission-form/settings"
+            element={<AdmissionFormSettings />}
+          />
           <Route path="academic-sessions" element={<AcademicSessions />} />
           <Route path="student-view/:id" element={<StudentView />} />
           <Route path="id-card/student/:id" element={<IdCard />} />
@@ -255,14 +279,21 @@ const App = () => {
            <Route path="subjects-master" element={<SubjectsMaster />} />
           <Route path="syllabus" element={<Syllabus />} />
           <Route path="attendance" element={<ClassAttendanceReportPrincipal />} />
+          <Route path="attendance/dashboard" element={<AttendanceDashboard />} />
+          <Route path="attendance/student" element={<StudentAttendance />} />
           <Route
             path="attendance/student/:studentId"
             element={<StudentAttendanceDetail />}
           />
-          <Route path="staff-attendance" element={<StaffAttendance />} />
+          <Route path="staff-attendance" element={<StaffAttendanceHub />} />
+          <Route path="transport-attendance" element={<TransportAttendance />} />
+          <Route path="hostel-attendance" element={<HostelAttendance />} />
+          <Route path="hostel-outing" element={<HostelOuting />} />
           <Route path="access-control" element={<AccessControlRbac />} />
           <Route path="staff-roles" element={<SchoolStaffRoles />} />
           <Route path="timetable" element={<TimeTable />} />
+          <Route path="fee-management" element={<FeeManagement />} />
+          <Route path="fees" element={<FeeManagement />} />
           <Route path="fee-structure" element={<FeeStructure />} />
           <Route path="fee-collection" element={<FeeCollection />} />
           <Route path="fee-history" element={<FeeHistory />} />
@@ -298,6 +329,7 @@ const App = () => {
           <Route path="hostel/visitors" element={<HostelVisitors />} />
           <Route path="house" element={<HouseAllocation />} />
           <Route path="commerce" element={<CommerceSuite />} />
+          <Route path="commerce-suite" element={<SchoolCommerce />} />
           <Route path="commerce/store" element={<CommerceStore />} />
           <Route path="commerce/orders" element={<CommerceOrders />} />
           <Route path="commerce/:section" element={<CommerceInventory />} />
@@ -329,7 +361,12 @@ const App = () => {
             </ProtectedRoute>
           }
         >
-          <Route path="menu" element={<TeacherMenu />} />
+          <Route
+            path="menu"
+            element={
+              <HomeDashboardPage legacy={TeacherMenu} basePath="/teacher" />
+            }
+          />
           <Route path="dashboard" element={<Navigate to="/teacher/menu" replace />} />
           <Route path="notification" element={<NotificationPage />} />
           <Route path="students" element={<TeacherStudents />} />
@@ -402,7 +439,12 @@ const App = () => {
             </ProtectedRoute>
           }
         >
-          <Route path="menu" element={<ParentMenu />} />
+          <Route
+            path="menu"
+            element={
+              <HomeDashboardPage legacy={ParentMenu} basePath="/parent" />
+            }
+          />
           <Route path="dashboard" element={<Navigate to="/parent/menu" replace />} />
           <Route path="notification" element={<NotificationPage />} />
           <Route path="student" element={<MyChild />} /> {/* child profile */}
@@ -447,7 +489,12 @@ const App = () => {
             </ProtectedRoute>
           }
         >
-          <Route path="menu" element={<StudentMenu />} />
+          <Route
+            path="menu"
+            element={
+              <HomeDashboardPage legacy={StudentMenu} basePath="/student" />
+            }
+          />
           {/* reuse or make StudentMenu */}
           <Route path="dashboard" element={<Navigate to="/student/menu" replace />} />
           {/* reuse or make StudentDashboard */}
@@ -487,7 +534,12 @@ const App = () => {
           }
         >
           {/* always accessible */}
-          <Route path="menu" element={<StaffMenu />} />
+          <Route
+            path="menu"
+            element={
+              <HomeDashboardPage legacy={StaffMenu} basePath="/staff" />
+            }
+          />
           <Route path="dashboard" element={<Navigate to="/staff/menu" replace />} />
           <Route path="notification" element={<NotificationPage />} />
           <Route path="smart-notifications" element={<SmartNotifications />} />
@@ -504,7 +556,12 @@ const App = () => {
           <Route path="documents" element={<StudentDocuments />} />
           <Route path="student-manage" element={<StudentManagement />} />
           <Route path="student-manage/:id" element={<StudentManagement />} />
-          <Route path="admission-form" element={<AdmissionFormSettings />} />
+          {/* Admission Form uses the same student form as Add Student. */}
+          <Route path="admission-form" element={<StudentManagement />} />
+          <Route
+            path="admission-form/settings"
+            element={<AdmissionFormSettings />}
+          />
           <Route path="academic-sessions" element={<AcademicSessions />} />
           <Route path="student-view/:id" element={<StudentView />} />
           <Route path="attendance" element={<StaffSelfAttendance />} />

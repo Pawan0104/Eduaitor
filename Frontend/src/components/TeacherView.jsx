@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { sortClassesByName } from "../utils/sortClasses";
 import axios from "axios";
 import { useParams, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
@@ -142,7 +143,7 @@ const TeacherView = () => {
             label="Assigned Classes"
             value={
               teacher.assignedClasses?.length
-                ? teacher.assignedClasses
+                ? sortClassesByName(teacher.assignedClasses)
                     .map((c) => c.name || c.className)
                     .join(", ")
                 : "-"

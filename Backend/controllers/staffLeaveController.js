@@ -100,6 +100,11 @@ export const ensureCreditsForPerson = async ({
         used: 0,
         balance: days,
       });
+    } else if (Number(row.credited) !== days) {
+      // Policy quota changed — keep usage, resync credit and available balance.
+      row.credited = days;
+      row.balance = roundHalf(Math.max(0, days - (Number(row.used) || 0)));
+      await row.save();
     }
 
     balances.push(row);

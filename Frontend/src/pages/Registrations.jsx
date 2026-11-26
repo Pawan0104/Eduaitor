@@ -1,3 +1,4 @@
+import { sortClassesByName } from "../utils/sortClasses";
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import axios from "axios";
@@ -43,6 +44,7 @@ import {
   mergeRegistrationSteps,
 } from "../lib/registrationFormDefaults";
 import { INDIA_STATES, districtsForState } from "../lib/indiaLocations";
+import { ACADEMIC_DATA_CHANGED } from "../utils/academicDataEvents";
 
 const STATUS_META = {
   registered: {
@@ -128,6 +130,7 @@ const emptyRegistration = () => ({
   previousSchoolName: "",
   notes: "",
   nextFollowUpDate: "",
+  optionalSubjectIds: [],
 });
 
 const normalizeFieldLabel = (value) =>
@@ -497,6 +500,7 @@ const Registrations = () => {
   const [searchDraft, setSearchDraft] = useState("");
   const [classes, setClasses] = useState([]);
   const [streams, setStreams] = useState([]);
+  const [subjectCatalog, setSubjectCatalog] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState("");
   const [rowMenuId, setRowMenuId] = useState("");
@@ -623,9 +627,9 @@ const Registrations = () => {
       const { data } = await axios.get(`${API}/classes/all`, {
         withCredentials: true,
       });
-      setClasses(data?.classes || []);
+      setClasses(sortClassesByName(data?.classes || []));
     } catch {
-      setClasses([]);
+      setClasses(sortClassesByName([]));
     }
     try {
       const { data } = await axios.get(`${API}/streams/all`, {
@@ -635,6 +639,14 @@ const Registrations = () => {
       setStreams(data?.streams || data?.data || []);
     } catch {
       setStreams([]);
+    }
+    try {
+      const { data } = await axios.get(`${API}/subjects/all`, {
+        withCredentials: true,
+      });
+      setSubjectCatalog(data?.subjects || data?.data || []);
+    } catch {
+      setSubjectCatalog([]);
     }
     try {
       const { data } = await axios.get(`${API}/leads/assignable-users`, {
@@ -677,6 +689,20 @@ const Registrations = () => {
   useEffect(() => {
     loadClasses();
     loadApplyLink();
+
+    const handleFocus = () => loadClasses();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") loadClasses();
+    };
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener(ACADEMIC_DATA_CHANGED, handleFocus);
+
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener(ACADEMIC_DATA_CHANGED, handleFocus);
+    };
   }, [loadClasses, loadApplyLink]);
 
   // Schools with entrance exams switched off always stay in follow-up mode.
@@ -753,6 +779,9 @@ const Registrations = () => {
         previousSchoolName: registration.previousSchoolName || "",
         notes: registration.notes || "",
         nextFollowUpDate: dateInput(registration.nextFollowUpDate),
+        optionalSubjectIds: Array.isArray(registration.optionalSubjectIds)
+          ? registration.optionalSubjectIds.map(String)
+          : [],
       });
       setCustomValues(
         hydrateCustomValues(formSteps, registration.customFields || []),
@@ -855,14 +884,205 @@ const Registrations = () => {
 
   const sectionOptions = (classId) => classSections.get(classId) || [];
 
+  /** Streams linked to a class, from either side of the class–stream link. */
   const streamsForClass = (classId) => {
     const selected = String(classId || "");
+    if (!selected) return [];
+    const cls = (classes || []).find((c) => String(c._id) === selected);
+    const assignedIds = new Set(
+      (cls?.streamIds || []).map((s) => String(s?._id || s)).filter(Boolean),
+    );
     return (streams || []).filter((item) => {
       const linked = (item.classIds || []).map(String);
-      if (!linked.length) return true;
-      if (!selected) return true;
-      return linked.includes(selected);
+      return assignedIds.has(String(item._id)) || linked.includes(selected);
     });
+  };
+
+  const selectedRegistrationClass = (classes || []).find(
+    (c) => String(c._id) === String(regForm.classId),
+  );
+  const selectedRegistrationStream = (streams || []).find(
+    (s) => String(s._id) === String(regForm.streamId),
+  );
+  const subjectNameById = new Map(
+    (subjectCatalog || []).map((s) => [String(s._id), s.name || "Subject"]),
+  );
+
+  // Common compulsory subjects are saved on Class.details[].subjectTeachers
+  // by the Compulsory Subjects step. Show them together with stream subjects.
+  const commonCompulsorySubjects = (() => {
+    const byId = new Map();
+    const details = Array.isArray(selectedRegistrationClass?.details)
+      ? selectedRegistrationClass.details
+      : [];
+    for (const detail of details) {
+      for (const st of detail.subjectTeachers || []) {
+        const id = String(st.subjectId?._id || st.subjectId || "");
+        if (!id || byId.has(id)) continue;
+        byId.set(id, {
+          _id: id,
+          name:
+            st.subjectId?.name ||
+            st.name ||
+            subjectNameById.get(id) ||
+            "Subject",
+          source: "Common",
+        });
+      }
+    }
+    return [...byId.values()];
+  })();
+
+  const streamCompulsorySubjects = (
+    selectedRegistrationStream?.compulsorySubjects ||
+    selectedRegistrationStream?.compulsorySubjectNames?.map((name, i) => ({
+      _id: selectedRegistrationStream.compulsorySubjectIds?.[i],
+      name,
+    })) ||
+    []
+  ).filter((sub) => sub?._id || sub?.name);
+
+  streamCompulsorySubjects.forEach((sub) => {
+    const id = String(sub._id || sub.name);
+    if (id && sub.name && !subjectNameById.has(id)) {
+      subjectNameById.set(id, sub.name);
+    }
+  });
+
+  const commonCompulsoryIds = new Set(
+    commonCompulsorySubjects.map((s) => String(s._id)),
+  );
+  const streamCompulsoryIds = new Set(
+    (selectedRegistrationStream?.compulsorySubjectIds || []).map(String),
+  );
+  const registrationCompulsoryIds = new Set([
+    ...commonCompulsoryIds,
+    ...streamCompulsoryIds,
+  ]);
+
+  const registrationCompulsorySubjects = (() => {
+    const byId = new Map();
+    commonCompulsorySubjects.forEach((s) =>
+      byId.set(String(s._id), s),
+    );
+    streamCompulsorySubjects.forEach((s) => {
+      const id = String(s._id || s.name);
+      if (id && !byId.has(id)) {
+        byId.set(id, { ...s, _id: s._id || id, source: "Stream" });
+      }
+    });
+    return [...byId.values()];
+  })();
+
+  const classSubjectsForRegistration = (() => {
+    const details = Array.isArray(selectedRegistrationClass?.details)
+      ? selectedRegistrationClass.details
+      : [];
+    const relevant = regForm.sectionId
+      ? details.filter(
+          (d) =>
+            String(d.sectionId?._id || d.sectionId) ===
+            String(regForm.sectionId),
+        )
+      : details;
+    const byId = new Map();
+    for (const detail of relevant.length ? relevant : details) {
+      for (const st of detail.subjectTeachers || []) {
+        const sid = String(st.subjectId?._id || st.subjectId || "");
+        if (!sid) continue;
+        const name =
+          st.subjectId?.name ||
+          st.name ||
+          subjectNameById.get(sid) ||
+          "Subject";
+        subjectNameById.set(sid, name);
+        if (!byId.has(sid)) byId.set(sid, { _id: sid, name });
+      }
+    }
+    return [...byId.values()];
+  })();
+
+  const configuredRegistrationGroups =
+    selectedRegistrationClass?.optionalGroups || [];
+  const applicableRegistrationGroups = configuredRegistrationGroups.filter(
+    (g) =>
+      g?.scope === "Common" ||
+      (g?.scope === "Stream" &&
+        String(g.streamId) === String(regForm.streamId)),
+  );
+
+  const optionalGroupsForRegistration = applicableRegistrationGroups
+    .map((group) => {
+      const groupNameById = new Map();
+      (group.subjectIds || []).forEach((id, i) => {
+        const key = String(id);
+        if (key && group.subjectNames?.[i] && !groupNameById.has(key)) {
+          groupNameById.set(key, group.subjectNames[i]);
+        }
+      });
+      const subjects = [
+        ...new Set((group.subjectIds || []).map(String).filter(Boolean)),
+      ]
+        .filter((id) => !registrationCompulsoryIds.has(id))
+        .map((id) => ({
+          _id: id,
+          name:
+            subjectNameById.get(id) || groupNameById.get(id) || "Subject",
+        }));
+      return { ...group, subjects };
+    })
+    .filter((group) => group.subjects.length > 0);
+
+  const optionalSubjectsForRegistration = (() => {
+    const groupIds = new Set(
+      optionalGroupsForRegistration.flatMap((g) =>
+        g.subjects.map((s) => String(s._id)),
+      ),
+    );
+    // Only fall back to class subjects for older classes with no groups at all.
+    const ids = configuredRegistrationGroups.length
+      ? groupIds
+      : new Set(
+          classSubjectsForRegistration
+            .map((s) => String(s._id))
+            .filter((id) => !registrationCompulsoryIds.has(id)),
+        );
+    return [...ids].map((id) => ({
+      _id: id,
+      name: subjectNameById.get(id) || "Subject",
+    }));
+  })();
+
+  const toggleRegistrationOptionalSubject = (subjectId) => {
+    const sid = String(subjectId);
+    setRegForm((prev) => {
+      const list = prev.optionalSubjectIds || [];
+      return {
+        ...prev,
+        optionalSubjectIds: list.includes(sid)
+          ? list.filter((id) => id !== sid)
+          : [...list, sid],
+      };
+    });
+  };
+
+  const renderOptionalSubjectCheckbox = (sub) => {
+    const sid = String(sub._id);
+    const checked = (regForm.optionalSubjectIds || []).includes(sid);
+    return (
+      <label
+        key={sid}
+        className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-700"
+      >
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={() => toggleRegistrationOptionalSubject(sid)}
+          className="accent-indigo-600"
+        />
+        <span className="font-medium">{sub.name}</span>
+      </label>
+    );
   };
 
   const setFilter = (patch) =>
@@ -3107,12 +3327,109 @@ const Registrations = () => {
                 setRegForm((prev) => ({
                   ...prev,
                   [key]: value,
-                  ...(key === "classId" ? { sectionId: "" } : {}),
+                  ...(key === "classId"
+                    ? { sectionId: "", optionalSubjectIds: [] }
+                    : {}),
                 }))
               }
               onChangeCustom={(key, value) =>
                 setCustomValues((prev) => ({ ...prev, [key]: value }))
               }
+              afterStep={{
+                academic_interest: regForm.classId ? (
+                  <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                    <p className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-700">
+                      Subjects
+                    </p>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <p className="mb-1 text-xs font-semibold text-slate-800">
+                          Compulsory subjects
+                        </p>
+                        <p className="mb-2 text-[11px] text-slate-500">
+                          Applied automatically from the selected class and
+                          stream.
+                        </p>
+                        {registrationCompulsorySubjects.length === 0 ? (
+                          <p className="rounded-lg border border-dashed border-slate-200 px-3 py-2 text-[11px] text-slate-500">
+                            No compulsory subjects configured for this class or
+                            stream.
+                          </p>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/60 p-2.5">
+                            {registrationCompulsorySubjects.map((sub) => (
+                              <label
+                                key={String(sub._id || sub.name)}
+                                className="flex items-center gap-1.5 text-[11px] text-slate-700"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked
+                                  disabled
+                                  className="accent-indigo-600"
+                                />
+                                <span className="font-medium">
+                                  {sub.name || "Subject"}
+                                </span>
+                                <span className="rounded bg-white/70 px-1 py-0.5 text-[9px] font-semibold uppercase text-indigo-500">
+                                  {sub.source || "Common"}
+                                </span>
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <p className="mb-1 text-xs font-semibold text-slate-800">
+                          Optional groups / subjects
+                        </p>
+                        <p className="mb-2 text-[11px] text-slate-500">
+                          Select the optional subjects this student is interested
+                          in.
+                        </p>
+                        {optionalSubjectsForRegistration.length === 0 ? (
+                          <p className="rounded-lg border border-dashed border-slate-200 px-3 py-2 text-[11px] text-slate-500">
+                            No optional subjects for this class/stream. Add them
+                            in Optional Groups or assign subjects to the class.
+                          </p>
+                        ) : (
+                          <div className="max-h-44 space-y-2 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/60 p-2.5">
+                            {optionalGroupsForRegistration.length > 0 ? (
+                              optionalGroupsForRegistration.map((group, index) => (
+                                <div
+                                  key={String(group._id || index)}
+                                  className="rounded-lg border border-indigo-100 bg-white p-2"
+                                >
+                                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                                    <span className="truncate text-[11px] font-bold text-slate-800">
+                                      {group.name}
+                                    </span>
+                                    <span className="shrink-0 text-[10px] text-slate-500">
+                                      Select {group.min}–{group.max}
+                                    </span>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    {group.subjects.map(
+                                      renderOptionalSubjectCheckbox,
+                                    )}
+                                  </div>
+                                </div>
+                              ))
+                            ) : (
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {optionalSubjectsForRegistration.map(
+                                  renderOptionalSubjectCheckbox,
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ) : null,
+              }}
               renderBuiltin={{
                 classId: (field) => (
                   <ConfigField field={field}>
@@ -3125,6 +3442,7 @@ const Registrations = () => {
                           ...prev,
                           classId: nextClassId,
                           sectionId: "",
+                          optionalSubjectIds: [],
                           streamId: available.some(
                             (item) => String(item._id) === String(prev.streamId),
                           )
@@ -3151,6 +3469,7 @@ const Registrations = () => {
                         setRegForm((prev) => ({
                           ...prev,
                           streamId: event.target.value,
+                          optionalSubjectIds: [],
                         }))
                       }
                       className={inputClass}

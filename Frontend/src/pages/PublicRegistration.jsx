@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
+import { sortClassesByName } from "../utils/sortClasses";
 import axios from "axios";
 import {
   FiAlertCircle,
@@ -281,7 +282,7 @@ const PublicRegistration = () => {
                           className={inputClass}
                         >
                           <option value="">Select class</option>
-                          {(config?.classes || []).map((cls) => (
+                          {sortClassesByName(config?.classes || []).map((cls) => (
                             <option key={cls._id} value={cls._id}>
                               {cls.name}
                             </option>
