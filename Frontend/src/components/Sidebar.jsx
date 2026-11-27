@@ -118,6 +118,7 @@ const MENU_ICONS = {
   "Fee Defaulters": FileBarChart,
   "Fee History": Receipt,
   "Fee Management": Wallet,
+  "Fee Management (New)": Wallet,
   "Fee MIS Overview": ChartNoAxesCombined,
   "Fee Payment": Receipt,
   "Fee Reports": FileBarChart,
@@ -268,6 +269,7 @@ const REFERENCE_MENU_ORDER = {
   exams: ["Exam Management", "Report Card"],
   finance: [
     "Fee Management",
+    "Fee Management (New)",
     "School Commerce",
     "Certificates & TC",
     "Student Documents",
@@ -368,6 +370,7 @@ const ITEM_GROUP_KEYS = {
 
   // Finance & Office
   "Fee Management": "finance",
+  "Fee Management (New)": "finance",
   "Certificates & TC": "finance",
   "Student Documents": "finance",
   Fees: "finance",
@@ -884,6 +887,13 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       module: "fees",
       group: "finance",
       testId: "sidebar-nav-module_fee_management",
+    },
+    {
+      name: "Fee Management (New)",
+      path: "/school/fee-management-new?tab=overview",
+      module: "fees",
+      group: "finance",
+      testId: "sidebar-nav-module_fee_management_new",
     },
     {
       name: "School Commerce",

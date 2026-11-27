@@ -1,0 +1,66 @@
+import mongoose from "mongoose";
+import sessionScopedPlugin from "../utils/sessionPlugin.js";
+
+const feeNewCancellationSchema = new mongoose.Schema(
+  {
+    reason: { type: String, trim: true, default: "" },
+    cancelledBy: { type: Object, default: null },
+    cancelledAt: { type: Date, default: null },
+  },
+  { _id: false },
+);
+
+/** Settled fee collections only. Refunds live in FeeNewRefund. */
+const feeNewPaymentSchema = new mongoose.Schema(
+  {
+    schoolId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "School",
+      required: true,
+    },
+    academicYear: { type: String, default: "" },
+    studentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Student",
+      required: true,
+    },
+    receiptNo: { type: String, required: true, trim: true },
+    amountPaise: { type: Number, required: true, min: 1 },
+    allocatedPaise: { type: Number, required: true, min: 0 },
+    refundedPaise: { type: Number, default: 0, min: 0 },
+    paymentMode: {
+      type: String,
+      enum: ["Cash", "UPI", "Cheque", "Online", "NetBanking", "DD", "Other"],
+      required: true,
+    },
+    paymentDate: { type: Date, required: true },
+    referenceNo: { type: String, trim: true, default: "" },
+    utr: { type: String, trim: true, default: "" },
+    gatewayReference: { type: String, trim: true, default: undefined },
+    idempotencyKey: { type: String, required: true, trim: true },
+    remarks: { type: String, trim: true, default: "" },
+    status: {
+      type: String,
+      enum: ["settled", "cancelled"],
+      default: "settled",
+    },
+    cancellation: { type: feeNewCancellationSchema, default: null },
+  },
+  { timestamps: true },
+);
+
+feeNewPaymentSchema.index({ schoolId: 1, receiptNo: 1 }, { unique: true });
+feeNewPaymentSchema.index({ schoolId: 1, idempotencyKey: 1 }, { unique: true });
+feeNewPaymentSchema.index(
+  { schoolId: 1, gatewayReference: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { gatewayReference: { $type: "string" } },
+  },
+);
+feeNewPaymentSchema.index({ schoolId: 1, studentId: 1, paymentDate: -1 });
+feeNewPaymentSchema.index({ schoolId: 1, status: 1, paymentDate: -1 });
+
+feeNewPaymentSchema.plugin(sessionScopedPlugin);
+
+export default mongoose.model("FeeNewPayment", feeNewPaymentSchema);

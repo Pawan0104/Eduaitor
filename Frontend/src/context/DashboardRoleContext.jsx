@@ -65,7 +65,12 @@ export const DashboardRoleProvider = ({ children }) => {
   const sessionUserId = String(
     user?._id || user?.id || user?.teacher_id || user?.staff_id || "anonymous",
   );
-  const storageKey = useMemo(() => storageKeyForUser(sessionUserId), [sessionUserId]);
+  const sessionSchoolId = String(user?.school_id || user?.schoolId || "");
+  const sessionIdentity = `${sessionUserId}:${sessionSchoolId}`;
+  const storageKey = useMemo(
+    () => storageKeyForUser(sessionIdentity),
+    [sessionIdentity],
+  );
   const userRef = useRef(user);
   userRef.current = user;
 
@@ -87,6 +92,10 @@ export const DashboardRoleProvider = ({ children }) => {
 
   useEffect(() => {
     let cancelled = false;
+    // Clear the previous school's preview data immediately; API results from
+    // the old school must never remain visible while the new school loads.
+    setStaffMembers([]);
+    setSchoolRoles([]);
     const load = async () => {
       const [staffResult, rolesResult] = await Promise.allSettled([
         api.get("/staff"),
@@ -124,7 +133,7 @@ export const DashboardRoleProvider = ({ children }) => {
     return () => {
       cancelled = true;
     };
-  }, [sessionUserId]);
+  }, [sessionIdentity]);
 
   const setActiveActor = useCallback(
     (nextActorKey) => {

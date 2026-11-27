@@ -2,7 +2,10 @@ import jwt from "jsonwebtoken";
 import { enforceSubmoduleAccess } from "../utils/submoduleAccess.js";
 
 export const authMiddleware = (req, res, next) => {
-  const token = req.cookies.token || req.headers.authorization?.split(" ")[1];
+  // The browser client always sends the current Bearer token. A stale httpOnly
+  // cookie from a previous login must never override it.
+  const token =
+    req.headers.authorization?.split(" ")[1] || req.cookies?.token || "";
 
   if (!token) {
     return res.status(401).json({ message: "Not authenticated" });

@@ -17,6 +17,7 @@ import AddSchool from "./pages/AddSchool";
 import FeeReceipt from "./pages/FeeReceipt";
 import FinancialReport from "./pages/FinancialReport";
 import FeeManagement from "./pages/FeeManagement";
+import FeeManagementNew from "./pages/FeeManagementNew";
 import SchoolCommerce from "./pages/SchoolCommerce";
 
 import SchoolMenu from "./pages/SchoolMenu";
@@ -294,6 +295,7 @@ const App = () => {
           <Route path="timetable" element={<TimeTable />} />
           <Route path="fee-management" element={<FeeManagement />} />
           <Route path="fees" element={<FeeManagement />} />
+          <Route path="fee-management-new" element={<FeeManagementNew />} />
           <Route path="fee-structure" element={<FeeStructure />} />
           <Route path="fee-collection" element={<FeeCollection />} />
           <Route path="fee-history" element={<FeeHistory />} />

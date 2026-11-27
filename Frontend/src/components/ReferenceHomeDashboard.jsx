@@ -44,9 +44,8 @@ import {
   getEffectiveDashboardPermissions,
   getModuleActionSummaryLabel,
 } from "../constants/referenceDashboard.js";
-import {
-  useDashboardRole,
-} from "../context/DashboardRoleContext.jsx";
+import { useAuth } from "../context/AuthContext.jsx";
+import { useDashboardRole } from "../context/DashboardRoleContext.jsx";
 import { resolveDashboardPath } from "../utils/referenceDashboardNavigation.js";
 
 const MODULE_VISUAL_STYLES = {
@@ -152,13 +151,15 @@ const MODULE_VISUAL_STYLES = {
   },
 };
 
-const DEFAULT_COUNTS = {
-  students: 363,
-  registrations: 10,
-  staff: 19,
-  classes: 7,
-  subjects: 26,
-  dueFollowUps: 3,
+// No demo/reference numbers may be rendered before the signed-in school's API
+// data arrives. `null` means "not loaded" and is hidden or shown as a dash.
+const EMPTY_COUNTS = {
+  students: null,
+  registrations: null,
+  staff: null,
+  classes: null,
+  subjects: null,
+  dueFollowUps: null,
   timetableSlots: null,
   homework: null,
   diary: null,
@@ -167,17 +168,6 @@ const DEFAULT_COUNTS = {
   buses: null,
   books: null,
   feeDefaulters: null,
-};
-
-const SCIENCE_SUMMARY = {
-  activeProjectsCount: 3,
-  activeSamplesCount: 4,
-  lockedApprovedExperimentsCount: 2,
-  operationalLabsCount: 4,
-  lowStockReagentsCount: 2,
-  calibrationDueEquipmentCount: 1,
-  pendingQcVerificationsCount: 1,
-  pendingProjectApprovalsCount: 1,
 };
 
 const extractList = (payload) => {
@@ -449,13 +439,20 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
     userOverrides,
   } = useDashboardRole();
 
+  const { user } = useAuth();
+  const schoolKey = String(user?.school_id || user?.schoolId || "");
+
   const [searchQuery, setSearchQuery] = useState("");
   const [groupFilter, setGroupFilter] = useState("All");
   const [expandedModuleId, setExpandedModuleId] = useState(null);
-  const [counts, setCounts] = useState(DEFAULT_COUNTS);
+  const [counts, setCounts] = useState(EMPTY_COUNTS);
+  const [countsLoading, setCountsLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
+    setCounts(EMPTY_COUNTS);
+    setCountsLoading(true);
+
     const load = async () => {
       const permissions = getEffectiveDashboardPermissions(
         activeRole.id,
@@ -476,10 +473,10 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
 
       if (cancelled) return;
 
-      const value = (result, fallback) =>
+      const countOf = (result) =>
         result?.status === "fulfilled"
           ? extractList(result.value?.data).length
-          : fallback;
+          : null;
       const registrations = extractList(
         registrationsRes?.status === "fulfilled"
           ? registrationsRes.value?.data
@@ -494,18 +491,16 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
         .map(String);
 
       const nextCounts = {
-        students: value(studentsRes, DEFAULT_COUNTS.students),
+        students: countOf(studentsRes),
         registrations:
-          registrationsRes?.status === "fulfilled"
-            ? registrations.length
-            : DEFAULT_COUNTS.registrations,
-        staff: value(staffRes, DEFAULT_COUNTS.staff),
-        classes: classList.length || DEFAULT_COUNTS.classes,
-        subjects: value(subjectsRes, DEFAULT_COUNTS.subjects),
+          registrationsRes?.status === "fulfilled" ? registrations.length : null,
+        staff: countOf(staffRes),
+        classes: classesRes?.status === "fulfilled" ? classList.length : null,
+        subjects: countOf(subjectsRes),
         dueFollowUps:
           registrationsRes?.status === "fulfilled"
             ? countDueFollowUps(registrations)
-            : DEFAULT_COUNTS.dueFollowUps,
+            : null,
         timetableSlots: null,
         homework: null,
         diary: null,
@@ -517,10 +512,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
       };
 
       // Only request task counts for modules this actor can actually open.
-      if (
-        (can("homework") || can("assignments")) &&
-        !cancelled
-      ) {
+      if ((can("homework") || can("assignments")) && !cancelled) {
         const homeworkRes = await api
           .get("/homework/school")
           .catch(() => null);
@@ -584,13 +576,16 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
         }
       }
 
-      if (!cancelled) setCounts(nextCounts);
+      if (!cancelled) {
+        setCounts(nextCounts);
+        setCountsLoading(false);
+      }
     };
     load();
     return () => {
       cancelled = true;
     };
-  }, [activeRole.id, userOverrides, activeActorStaffId]);
+  }, [activeRole.id, userOverrides, activeActorStaffId, schoolKey]);
 
   const effectivePermissions = useMemo(
     () =>
@@ -639,12 +634,12 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
     activeActorStaffId,
   );
 
-  const canViewScienceLabs = canAccessDashboardModuleForActor(
-    activeRole.id,
-    "inventory_assets",
-    userOverrides,
-    activeActorStaffId,
-  );
+  const metricValue = (value) =>
+    value === null || value === undefined
+      ? countsLoading
+        ? "…"
+        : "—"
+      : value;
 
   const countBadgeByModule = {
     student_management: counts.students,
@@ -652,9 +647,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
     classes_sections: counts.classes,
     subjects_groups: counts.subjects,
     teacher_management: counts.staff,
-    hostel_management: 34,
-    inventory_assets:
-      SCIENCE_SUMMARY.activeProjectsCount + SCIENCE_SUMMARY.activeSamplesCount,
+    hostel_management: counts.hostels,
     reports_analytics: counts.dueFollowUps > 0 ? counts.dueFollowUps : undefined,
   };
 
@@ -752,10 +745,14 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
         : "Direct Admissions",
       icon: Users,
       iconTone: "text-[#4834b8]",
-      value: hasStudents ? counts.students : counts.registrations,
-      detail: hasAdmissions
-        ? `${counts.registrations} Without-Exam Leads (${counts.dueFollowUps} Due)`
-        : `${counts.classes} Classes · ${counts.subjects} Subjects`,
+      value: hasStudents
+        ? metricValue(counts.students)
+        : metricValue(counts.registrations),
+      detail: countsLoading
+        ? "Loading live school counts…"
+        : hasAdmissions
+          ? `${metricValue(counts.registrations)} Without-Exam Leads (${metricValue(counts.dueFollowUps)} Due)`
+          : `${metricValue(counts.classes)} Classes · ${metricValue(counts.subjects)} Subjects`,
       detailTone: "text-amber-700",
       routeId: hasStudents ? "manage_student" : "registrations",
     });
@@ -768,8 +765,8 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
         title: "Science Labs & Research Projects",
         icon: Microscope,
         iconTone: "text-[#4834b8]",
-        value: SCIENCE_SUMMARY.activeProjectsCount,
-        detail: `${SCIENCE_SUMMARY.activeSamplesCount} Samples · ${SCIENCE_SUMMARY.lockedApprovedExperimentsCount} SI Locked`,
+        value: "—",
+        detail: "Open Science Labs",
         detailTone: "text-[#4834b8]",
         routeId: "module_inventory_assets",
         subTab: "projects",
@@ -779,8 +776,8 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
         title: "SI Reagents & Calibration QC",
         icon: Gauge,
         iconTone: "text-teal-700",
-        value: `${SCIENCE_SUMMARY.operationalLabsCount} Labs`,
-        detail: `${SCIENCE_SUMMARY.lowStockReagentsCount} Low Stock · ${SCIENCE_SUMMARY.calibrationDueEquipmentCount} Cal. Due`,
+        value: "—",
+        detail: "Open Reagents & QC",
         detailTone: "text-rose-600",
         routeId: "module_inventory_assets",
         subTab: "reagents_inventory",
@@ -789,14 +786,12 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
   }
 
   if (hasHostel || hasTransport) {
-    const hostelDetail =
-      counts.hostels !== null
-        ? `${counts.hostels} Hostel${counts.hostels === 1 ? "" : "s"}`
-        : "3 Hostels";
-    const fleetDetail =
-      counts.buses !== null
-        ? `${counts.buses} GPS Bus${counts.buses === 1 ? "" : "es"}`
-        : null;
+    const hostelDetail = Number.isFinite(counts.hostels)
+      ? `${counts.hostels} Hostel${counts.hostels === 1 ? "" : "s"}`
+      : null;
+    const fleetDetail = Number.isFinite(counts.buses)
+      ? `${counts.buses} GPS Bus${counts.buses === 1 ? "" : "es"}`
+      : null;
     overviewCards.push({
       id: "hostel-fleet",
       title:
@@ -807,10 +802,10 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
             : "Transport & GPS Fleet",
       icon: hasHostel ? GraduationCap : Bus,
       iconTone: hasHostel ? "text-emerald-700" : "text-amber-800",
-      value: hasHostel ? (counts.boarders ?? "…") : (counts.buses ?? "…"),
-      detail: [hasHostel ? hostelDetail : null, fleetDetail]
-        .filter(Boolean)
-        .join(" · "),
+      value: hasHostel ? metricValue(counts.boarders) : metricValue(counts.buses),
+      detail:
+        [hasHostel ? hostelDetail : null, fleetDetail].filter(Boolean).join(" · ") ||
+        (countsLoading ? "Loading live school counts…" : "Live data unavailable"),
       detailTone: "text-emerald-700",
       routeId: hasHostel
         ? "module_hostel_management"
@@ -824,7 +819,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
       title: "Staff & Teachers",
       icon: Briefcase,
       iconTone: "text-emerald-700",
-      value: counts.staff,
+      value: metricValue(counts.staff),
       detail: "Teaching & non-teaching directory",
       detailTone: "text-emerald-700",
       routeId: "staff_panel",
@@ -837,7 +832,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
       title: "Fee Desk",
       icon: CreditCard,
       iconTone: "text-emerald-700",
-      value: counts.feeDefaulters ?? "…",
+      value: metricValue(counts.feeDefaulters),
       detail: "Fee defaulters to follow up",
       detailTone: "text-rose-600",
       routeId: "module_fee_management",
@@ -851,7 +846,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
       title: "Library",
       icon: BookOpen,
       iconTone: "text-rose-700",
-      value: counts.books ?? "…",
+      value: metricValue(counts.books),
       detail: "Titles in catalog",
       detailTone: "text-rose-700",
       routeId: "module_library",
@@ -895,40 +890,14 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
     });
   }
 
-  if (canOpenModule("timetable")) {
+  if (hasFees && counts.feeDefaulters > 0) {
     reminders.push({
-      id: "substitute-cover",
-      label: "1 Active Substitute Cover",
-      routeId: "module_timetable",
-      subTab: "proxy_mgmt",
-      tone: "blue",
+      id: "fee-defaulters",
+      label: `${counts.feeDefaulters} Fee Defaulters`,
+      routeId: "module_fee_management",
+      subTab: "defaulters",
+      tone: "rose",
     });
-  }
-
-  if (canViewScienceLabs) {
-    reminders.push(
-      {
-        id: "reagent-alerts",
-        label: `${SCIENCE_SUMMARY.lowStockReagentsCount + SCIENCE_SUMMARY.calibrationDueEquipmentCount} Reagent Batch / Expiry Alerts`,
-        routeId: "module_inventory_assets",
-        subTab: "reagents_inventory",
-        tone: "rose",
-      },
-      {
-        id: "calibration-due",
-        label: `${SCIENCE_SUMMARY.calibrationDueEquipmentCount} Instrument Calibration Due`,
-        routeId: "module_inventory_assets",
-        subTab: "equipment_calibration",
-        tone: "indigo",
-      },
-      {
-        id: "qc-verification",
-        label: `${SCIENCE_SUMMARY.pendingQcVerificationsCount} QC Verification · ${SCIENCE_SUMMARY.pendingProjectApprovalsCount} Project Approval`,
-        routeId: "module_inventory_assets",
-        subTab: "qc_testing",
-        tone: "teal",
-      },
-    );
   }
 
   const navigateToModule = (routeId, subTab) => {
@@ -962,6 +931,14 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
         data-testid="home-scientific-overview"
         className="space-y-3"
       >
+        {countsLoading && (
+          <p
+            data-testid="home-live-data-loading"
+            className="text-[11px] font-semibold text-slate-500"
+          >
+            Loading live school data…
+          </p>
+        )}
         {visibleOverviewCards.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {visibleOverviewCards.map((card) => {

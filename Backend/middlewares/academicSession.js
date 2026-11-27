@@ -67,7 +67,7 @@ const loadSessions = async (schoolId) => {
 const readUser = (req) => {
   if (req.user) return req.user;
   const token =
-    req.cookies?.token || req.headers.authorization?.split(" ")[1] || "";
+    req.headers.authorization?.split(" ")[1] || req.cookies?.token || "";
   if (!token) return null;
   try {
     return jwt.verify(token, process.env.JWT_SECRET);

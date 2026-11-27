@@ -1,0 +1,576 @@
+import React, { useCallback, useState } from "react";
+import { toast } from "react-toastify";
+import { CheckCheck, Eye, Pencil, Plus, RefreshCw, Search } from "lucide-react";
+import { feeNewApi } from "../lib/feeNewApi";
+import { useFeeNewList, useFeeNewPagedList } from "../lib/feeNewHooks";
+import {
+  feeNewFieldClass,
+  FeeNewButton,
+  FeeNewCard,
+  FeeNewField,
+  FeeNewModal,
+  FeeNewPager,
+  FeeNewPill,
+  FeeNewState,
+  FeeNewTable,
+} from "./FeeNewUI";
+import {
+  effectiveDueStatus,
+  findById,
+  formatPaise,
+  formatRupees,
+  idOf,
+  labelFor,
+  outstandingPaise,
+  rupeesToPaise,
+  statusTone,
+  studentLabel,
+} from "../lib/feeNewUtils";
+
+export const STUDENT_FEE_SCREENS = [
+  { key: "assignments", label: "Fee Assignment" },
+  { key: "dues", label: "Due Generation & Dues" },
+  { key: "ledger", label: "Student Ledger" },
+];
+
+function displayAmount(row, paiseKeys, rupeesKeys = []) {
+  for (const key of paiseKeys) {
+    if (row?.[key] !== undefined && row?.[key] !== null) return formatPaise(row[key]);
+  }
+  for (const key of rupeesKeys) {
+    if (row?.[key] !== undefined && row?.[key] !== null) return formatRupees(row[key]);
+  }
+  return "—";
+}
+
+function AssignmentsScreen({ meta, session }) {
+  const [studentFilter, setStudentFilter] = useState("");
+  const loader = useCallback(
+    () => feeNewApi.listAssignments({ studentId: studentFilter }),
+    [studentFilter],
+  );
+  const { rows, loading, reload } = useFeeNewList(loader);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [detail, setDetail] = useState(null);
+  const [form, setForm] = useState(null);
+  const [editing, setEditing] = useState(null);
+
+  const openForm = (row) => {
+    setForm(
+      row
+        ? {
+            studentId: idOf(row.studentId),
+            academicYear: row.academicYear || session || "",
+            structureVersionId: idOf(row.structureVersionId),
+            planId: idOf(row.planId),
+            startDate: row.startDate ? String(row.startDate).slice(0, 10) : "",
+            optionalHeadIds: (row.optionalHeadIds || []).map(idOf),
+            discountRuleIds: (row.discountRuleIds || []).map(idOf),
+            customAdjustments: (row.customAdjustments || []).map((item) => ({
+              headId: idOf(item.headId),
+              amountRupees: String(Number(item.amountPaise || 0) / 100 || ""),
+              reason: item.reason || "",
+            })),
+            remarks: row.remarks || "",
+            basedOnAssignmentId: idOf(row.basedOnAssignmentId),
+          }
+        : {
+            studentId: studentFilter || "",
+            academicYear: session || "",
+            structureVersionId: "",
+            planId: "",
+            startDate: "",
+            optionalHeadIds: [],
+            discountRuleIds: [],
+            customAdjustments: [],
+            remarks: "",
+            basedOnAssignmentId: "",
+          },
+    );
+    setEditing(row || null);
+    setOpen(true);
+  };
+
+  const toggleInList = (field, id) =>
+    setForm((current) => ({
+      ...current,
+      [field]: current[field].includes(id)
+        ? current[field].filter((value) => value !== id)
+        : [...current[field], id],
+    }));
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!form.studentId || !form.structureVersionId || !form.startDate) {
+      toast.error("Student, structure version and start date are required");
+      return;
+    }
+    const invalidAdjustment = form.customAdjustments.some(
+      (item) => !item.headId || !item.reason.trim() || Number(item.amountRupees) <= 0,
+    );
+    if (invalidAdjustment) {
+      toast.error("Each adjustment needs a head, positive amount and reason");
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = {
+        studentId: form.studentId,
+        academicYear: form.academicYear,
+        structureVersionId: form.structureVersionId,
+        planId: form.planId || null,
+        startDate: form.startDate,
+        optionalHeadIds: form.optionalHeadIds,
+        discountRuleIds: form.discountRuleIds,
+        customAdjustments: form.customAdjustments.map((item) => ({
+          headId: item.headId,
+          amountPaise: rupeesToPaise(item.amountRupees),
+          reason: item.reason.trim(),
+        })),
+        remarks: form.remarks.trim(),
+        basedOnAssignmentId: form.basedOnAssignmentId || null,
+      };
+      if (editing) await feeNewApi.updateAssignment(idOf(editing), payload);
+      else await feeNewApi.createAssignment(payload);
+      toast.success(editing ? "Student fee assignment updated" : "Student fee assignment created");
+      setOpen(false);
+      await reload();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const approve = async (row) => {
+    setBusy(true);
+    try {
+      await feeNewApi.approveAssignment(idOf(row));
+      toast.success("Assignment approved");
+      await reload();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const view = async (row) => {
+    try {
+      const body = await feeNewApi.getAssignment(idOf(row));
+      setDetail(body?.data ?? body ?? row);
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  return (
+    <FeeNewCard
+      title="Student Fee Assignments"
+      description="Assign a published structure version and plan to a student, then approve it."
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <select className={`${feeNewFieldClass} w-auto min-w-[180px]`} value={studentFilter} onChange={(event) => setStudentFilter(event.target.value)}>
+            <option value="">All students</option>
+            {meta.students.map((student) => (
+              <option key={idOf(student)} value={idOf(student)}>{studentLabel(student)}</option>
+            ))}
+          </select>
+          <FeeNewButton variant="primary" onClick={() => openForm(null)}>
+            <Plus size={14} /> New Assignment
+          </FeeNewButton>
+        </div>
+      }
+    >
+      <FeeNewTable headers={["Student", "Academic year", "Structure", "Plan", "Start date", "Status", "Actions"]}>
+        {rows.map((row) => (
+          <tr key={idOf(row)} className="hover:bg-slate-50/60">
+            <td className="px-3 py-2.5 font-semibold text-slate-800">
+              {studentLabel(findById(meta.students, row.studentId) || row.studentId)}
+            </td>
+            <td className="px-3 py-2.5">{row.academicYear || "—"}</td>
+            <td className="px-3 py-2.5">{labelFor(meta.structures, row.structureVersionId)}</td>
+            <td className="px-3 py-2.5">{labelFor(meta.plans, row.planId)}</td>
+            <td className="px-3 py-2.5">{row.startDate || "—"}</td>
+            <td className="px-3 py-2.5">
+              <FeeNewPill tone={statusTone(row.status || "draft")}>
+                {row.status || (row.approvedAt ? "Approved" : "Draft")}
+              </FeeNewPill>
+            </td>
+            <td className="px-3 py-2.5">
+              <div className="flex items-center gap-1">
+                <FeeNewButton size="sm" title="View details" onClick={() => view(row)}><Eye size={13} /></FeeNewButton>
+                <FeeNewButton size="sm" title="Edit assignment" onClick={() => openForm(row)}><Pencil size={13} /></FeeNewButton>
+                <FeeNewButton size="sm" title="Approve" disabled={busy} onClick={() => approve(row)}>
+                  <CheckCheck size={13} /> Approve
+                </FeeNewButton>
+              </div>
+            </td>
+          </tr>
+        ))}
+      </FeeNewTable>
+      <FeeNewState loading={loading} empty={!loading && rows.length === 0} emptyText="No fee assignments yet." />
+
+      <FeeNewModal
+        open={open}
+        title={editing ? "Edit Student Fee Assignment" : "Student Fee Assignment"}
+        onClose={() => setOpen(false)}
+        width="max-w-5xl"
+        footer={
+          <>
+            <FeeNewButton onClick={() => setOpen(false)}>Cancel</FeeNewButton>
+            <FeeNewButton type="submit" variant="primary" disabled={busy} form="fee-new-assignment-form">
+              {busy ? "Saving…" : editing ? "Update Assignment" : "Create Assignment"}
+            </FeeNewButton>
+          </>
+        }
+      >
+        {form && (
+          <form id="fee-new-assignment-form" onSubmit={submit} className="space-y-4">
+            <div className="grid sm:grid-cols-3 gap-3">
+              <FeeNewField label="Student" required>
+                <select className={feeNewFieldClass} value={form.studentId} onChange={(event) => setForm({ ...form, studentId: event.target.value })}>
+                  <option value="">Select student</option>
+                  {meta.students.map((student) => (
+                    <option key={idOf(student)} value={idOf(student)}>{studentLabel(student)}</option>
+                  ))}
+                </select>
+              </FeeNewField>
+              <FeeNewField label="Academic year">
+                <input className={feeNewFieldClass} value={form.academicYear} onChange={(event) => setForm({ ...form, academicYear: event.target.value })} placeholder="YYYY-YY" />
+              </FeeNewField>
+              <FeeNewField label="Structure version" required>
+                <select className={feeNewFieldClass} value={form.structureVersionId} onChange={(event) => setForm({ ...form, structureVersionId: event.target.value })}>
+                  <option value="">Select version</option>
+                  {meta.structures.map((structure) => (
+                    <option key={idOf(structure)} value={idOf(structure)}>{structure.name} · {structure.academicYear || ""}</option>
+                  ))}
+                </select>
+              </FeeNewField>
+              <FeeNewField label="Installment plan">
+                <select className={feeNewFieldClass} value={form.planId} onChange={(event) => setForm({ ...form, planId: event.target.value })}>
+                  <option value="">None</option>
+                  {meta.plans.map((plan) => (
+                    <option key={idOf(plan)} value={idOf(plan)}>{plan.name} · {plan.mode || "overall"}</option>
+                  ))}
+                </select>
+              </FeeNewField>
+              <FeeNewField label="Start date" required>
+                <input type="date" className={feeNewFieldClass} value={form.startDate} onChange={(event) => setForm({ ...form, startDate: event.target.value })} />
+              </FeeNewField>
+              <FeeNewField label="Based on assignment">
+                <select className={feeNewFieldClass} value={form.basedOnAssignmentId} onChange={(event) => setForm({ ...form, basedOnAssignmentId: event.target.value })}>
+                  <option value="">None</option>
+                  {rows.map((row) => (
+                    <option key={idOf(row)} value={idOf(row)}>
+                      {studentLabel(findById(meta.students, row.studentId) || row.studentId)} · {row.academicYear || ""}
+                    </option>
+                  ))}
+                </select>
+              </FeeNewField>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div className="border border-slate-200 rounded-lg p-3">
+                <div className="text-[11px] font-bold text-slate-700 mb-2">Optional heads</div>
+                <div className="max-h-32 overflow-y-auto space-y-1.5">
+                  {meta.heads.filter((head) => head.isOptional).length === 0 && (
+                    <p className="text-[11px] text-slate-400">No optional heads configured.</p>
+                  )}
+                  {meta.heads.filter((head) => head.isOptional).map((head) => (
+                    <label key={idOf(head)} className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
+                      <input type="checkbox" className="accent-[#4834b8]" checked={form.optionalHeadIds.includes(idOf(head))} onChange={() => toggleInList("optionalHeadIds", idOf(head))} />
+                      {head.name}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div className="border border-slate-200 rounded-lg p-3">
+                <div className="text-[11px] font-bold text-slate-700 mb-2">Discount rules</div>
+                <div className="max-h-32 overflow-y-auto space-y-1.5">
+                  {meta.discountRules.length === 0 && (
+                    <p className="text-[11px] text-slate-400">No discount rules configured.</p>
+                  )}
+                  {meta.discountRules.map((rule) => (
+                    <label key={idOf(rule)} className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
+                      <input type="checkbox" className="accent-[#4834b8]" checked={form.discountRuleIds.includes(idOf(rule))} onChange={() => toggleInList("discountRuleIds", idOf(rule))} />
+                      {rule.name} {rule.requiresApproval ? "(approval)" : ""}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="border border-slate-200 rounded-lg overflow-hidden">
+              <div className="px-3 py-2 bg-slate-50 flex items-center justify-between">
+                <span className="text-[11px] font-bold text-slate-700">Custom adjustments</span>
+                <FeeNewButton size="sm" onClick={() => setForm({ ...form, customAdjustments: [...form.customAdjustments, { headId: "", amountRupees: "", reason: "" }] })}>
+                  <Plus size={12} /> Add adjustment
+                </FeeNewButton>
+              </div>
+              {form.customAdjustments.map((item, index) => (
+                <div key={index} className="p-3 grid sm:grid-cols-[1.5fr_1fr_2fr_auto] gap-2 items-end">
+                  <FeeNewField label="Head" required>
+                    <select className={feeNewFieldClass} value={item.headId} onChange={(event) => setForm({ ...form, customAdjustments: form.customAdjustments.map((row, rowIndex) => rowIndex === index ? { ...row, headId: event.target.value } : row) })}>
+                      <option value="">Select head</option>
+                      {meta.heads.map((head) => (
+                        <option key={idOf(head)} value={idOf(head)}>{head.name}</option>
+                      ))}
+                    </select>
+                  </FeeNewField>
+                  <FeeNewField label="Amount (₹)" required>
+                    <input type="number" step="0.01" className={feeNewFieldClass} value={item.amountRupees} onChange={(event) => setForm({ ...form, customAdjustments: form.customAdjustments.map((row, rowIndex) => rowIndex === index ? { ...row, amountRupees: event.target.value } : row) })} />
+                  </FeeNewField>
+                  <FeeNewField label="Reason" required>
+                    <input className={feeNewFieldClass} value={item.reason} onChange={(event) => setForm({ ...form, customAdjustments: form.customAdjustments.map((row, rowIndex) => rowIndex === index ? { ...row, reason: event.target.value } : row) })} />
+                  </FeeNewField>
+                  <FeeNewButton size="sm" variant="danger" onClick={() => setForm({ ...form, customAdjustments: form.customAdjustments.filter((_, rowIndex) => rowIndex !== index) })}>×</FeeNewButton>
+                </div>
+              ))}
+            </div>
+
+            <FeeNewField label="Remarks">
+              <textarea rows={2} className={feeNewFieldClass} value={form.remarks} onChange={(event) => setForm({ ...form, remarks: event.target.value })} />
+            </FeeNewField>
+          </form>
+        )}
+      </FeeNewModal>
+
+      <FeeNewModal
+        open={Boolean(detail)}
+        title="Assignment details"
+        onClose={() => setDetail(null)}
+        width="max-w-3xl"
+      >
+        <pre className="text-[11px] text-slate-600 whitespace-pre-wrap break-words bg-slate-50 rounded-lg p-3">
+          {JSON.stringify(detail, null, 2)}
+        </pre>
+      </FeeNewModal>
+    </FeeNewCard>
+  );
+}
+
+function DuesScreen({ meta, session }) {
+  const [studentId, setStudentId] = useState("");
+  const [assignmentId, setAssignmentId] = useState("");
+  const [status, setStatus] = useState("");
+  const [mode, setMode] = useState("assignment");
+  const [generateAssignmentId, setGenerateAssignmentId] = useState("");
+  const [generateClassId, setGenerateClassId] = useState("");
+  const [generateYear, setGenerateYear] = useState(session || "");
+  const [busy, setBusy] = useState(false);
+
+  const assignments = useFeeNewList(
+    useCallback(() => feeNewApi.listAssignments(), []),
+  );
+  const duesLoader = useCallback(
+    ({ page, limit }) =>
+      feeNewApi.listDues({ studentId, assignmentId, status, page, limit }),
+    [studentId, assignmentId, status],
+  );
+  const dues = useFeeNewPagedList(duesLoader);
+
+  const generate = async () => {
+    if (mode === "assignment" && !generateAssignmentId) {
+      toast.error("Select an assignment to generate dues");
+      return;
+    }
+    if (mode === "class" && !generateClassId) {
+      toast.error("Select a class to generate dues");
+      return;
+    }
+    setBusy(true);
+    try {
+      await feeNewApi.generateDues(
+        mode === "assignment"
+          ? { assignmentId: generateAssignmentId }
+          : { classId: generateClassId, academicYear: generateYear },
+      );
+      toast.success("Dues generated successfully");
+      await Promise.all([dues.reload(), assignments.reload()]);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <FeeNewCard
+        title="Generate Dues"
+        description="Create dues from an approved assignment or for a whole class/session."
+      >
+        <div className="flex flex-wrap items-end gap-3">
+          <FeeNewField label="Mode">
+            <select className={`${feeNewFieldClass} w-auto`} value={mode} onChange={(event) => setMode(event.target.value)}>
+              <option value="assignment">By assignment</option>
+              <option value="class">By class &amp; session</option>
+            </select>
+          </FeeNewField>
+          {mode === "assignment" ? (
+            <FeeNewField label="Assignment">
+              <select className={`${feeNewFieldClass} w-auto min-w-[240px]`} value={generateAssignmentId} onChange={(event) => setGenerateAssignmentId(event.target.value)}>
+                <option value="">Select assignment</option>
+                {assignments.rows.map((row) => (
+                  <option key={idOf(row)} value={idOf(row)}>
+                    {studentLabel(findById(meta.students, row.studentId) || row.studentId)} · {row.academicYear || ""}
+                  </option>
+                ))}
+              </select>
+            </FeeNewField>
+          ) : (
+            <>
+              <FeeNewField label="Class">
+                <select className={`${feeNewFieldClass} w-auto min-w-[180px]`} value={generateClassId} onChange={(event) => setGenerateClassId(event.target.value)}>
+                  <option value="">Select class</option>
+                  {meta.classes.map((item) => (
+                    <option key={idOf(item)} value={idOf(item)}>{item.className || item.name || idOf(item)}</option>
+                  ))}
+                </select>
+              </FeeNewField>
+              <FeeNewField label="Academic year">
+                <input className={`${feeNewFieldClass} w-auto`} value={generateYear} onChange={(event) => setGenerateYear(event.target.value)} placeholder="YYYY-YY" />
+              </FeeNewField>
+            </>
+          )}
+          <FeeNewButton variant="primary" disabled={busy} onClick={generate}>
+            <RefreshCw size={13} /> {busy ? "Generating…" : "Generate Dues"}
+          </FeeNewButton>
+        </div>
+      </FeeNewCard>
+
+      <FeeNewCard title="Dues" description="Pending and overdue dues with dates and outstanding balances.">
+        <div className="mb-3 flex flex-wrap items-end gap-3">
+          <FeeNewField label="Student">
+            <select className={`${feeNewFieldClass} w-auto min-w-[180px]`} value={studentId} onChange={(event) => setStudentId(event.target.value)}>
+              <option value="">All students</option>
+              {meta.students.map((student) => (
+                <option key={idOf(student)} value={idOf(student)}>{studentLabel(student)}</option>
+              ))}
+            </select>
+          </FeeNewField>
+          <FeeNewField label="Assignment">
+            <select className={`${feeNewFieldClass} w-auto min-w-[200px]`} value={assignmentId} onChange={(event) => setAssignmentId(event.target.value)}>
+              <option value="">All assignments</option>
+              {assignments.rows.map((row) => (
+                <option key={idOf(row)} value={idOf(row)}>{studentLabel(findById(meta.students, row.studentId) || row.studentId)} · {row.academicYear || ""}</option>
+              ))}
+            </select>
+          </FeeNewField>
+          <FeeNewField label="Status">
+            <select className={`${feeNewFieldClass} w-auto`} value={status} onChange={(event) => setStatus(event.target.value)}>
+              <option value="">All</option>
+              <option value="pending">Pending</option>
+              <option value="overdue">Overdue</option>
+              <option value="partial">Partial</option>
+              <option value="paid">Paid</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </FeeNewField>
+          <FeeNewButton size="sm" onClick={dues.reload}>
+            <Search size={13} /> Refresh
+          </FeeNewButton>
+        </div>
+        <FeeNewTable headers={["Student", "Head / Label", "Due date", "Amount", "Outstanding", "Status"]}>
+          {dues.rows.map((row) => {
+            const effective = effectiveDueStatus(row);
+            return (
+              <tr key={idOf(row)} className="hover:bg-slate-50/60">
+                <td className="px-3 py-2.5 font-semibold text-slate-800">
+                  {studentLabel(findById(meta.students, row.studentId) || row.studentId)}
+                </td>
+                <td className="px-3 py-2.5">
+                  {row.headId ? labelFor(meta.heads, row.headId) : row.label || row.name || "Fee due"}
+                </td>
+                <td className="px-3 py-2.5">{row.dueDate || "—"}</td>
+                <td className="px-3 py-2.5">{displayAmount(row, ["amountPaise", "totalPaise"], ["amount"])}</td>
+                <td className="px-3 py-2.5 font-semibold">{formatPaise(outstandingPaise(row))}</td>
+                <td className="px-3 py-2.5"><FeeNewPill tone={statusTone(effective)}>{effective}</FeeNewPill></td>
+              </tr>
+            );
+          })}
+        </FeeNewTable>
+        <FeeNewState loading={dues.loading} empty={!dues.loading && dues.rows.length === 0} emptyText="No dues match these filters." />
+        <FeeNewPager
+          page={dues.page}
+          limit={dues.limit}
+          total={dues.total}
+          totalPages={dues.totalPages}
+          onPage={dues.goToPage}
+          onLimit={dues.changeLimit}
+        />
+      </FeeNewCard>
+    </div>
+  );
+}
+
+function LedgerScreen({ meta }) {
+  const [studentId, setStudentId] = useState("");
+  const loader = useCallback(
+    () => (studentId ? feeNewApi.getLedger(studentId) : Promise.resolve({ data: [] })),
+    [studentId],
+  );
+  const { rows, loading, reload } = useFeeNewList(loader);
+  const totalDebit = rows.reduce((sum, row) => sum + Number(row.debitPaise || 0), 0);
+  const totalCredit = rows.reduce((sum, row) => sum + Number(row.creditPaise || 0), 0);
+
+  return (
+    <FeeNewCard
+      title="Student Ledger"
+      description="Chronological account activity across dues, collections and refunds."
+      actions={
+        <div className="flex items-center gap-2">
+          <select className={`${feeNewFieldClass} w-auto min-w-[220px]`} value={studentId} onChange={(event) => setStudentId(event.target.value)}>
+            <option value="">Select student</option>
+            {meta.students.map((student) => (
+              <option key={idOf(student)} value={idOf(student)}>{studentLabel(student)}</option>
+            ))}
+          </select>
+          <FeeNewButton size="sm" disabled={!studentId} onClick={reload}><Search size={13} /> Load</FeeNewButton>
+        </div>
+      }
+    >
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4">
+        <FeeNewStatLite label="Entries" value={rows.length} />
+        <FeeNewStatLite label="Debit (fees)" value={formatPaise(totalDebit)} />
+        <FeeNewStatLite label="Credit (payments)" value={formatPaise(totalCredit)} />
+      </div>
+      <FeeNewTable headers={["Date", "Particulars", "Debit", "Credit", "Balance", "Reference"]}>
+        {rows.map((row, index) => (
+          <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
+            <td className="px-3 py-2.5">{row.date || row.createdAt ? String(row.date || row.createdAt).slice(0, 10) : "—"}</td>
+            <td className="px-3 py-2.5">{row.particulars || row.description || row.narration || row.type || "—"}</td>
+            <td className="px-3 py-2.5">{row.debitPaise ? formatPaise(row.debitPaise) : "—"}</td>
+            <td className="px-3 py-2.5">{row.creditPaise ? formatPaise(row.creditPaise) : "—"}</td>
+            <td className="px-3 py-2.5 font-semibold">{displayAmount(row, ["balancePaise", "runningBalancePaise"], ["balance"])}</td>
+            <td className="px-3 py-2.5 text-slate-500">{row.referenceNo || row.receiptNo || row.voucherNo || "—"}</td>
+          </tr>
+        ))}
+      </FeeNewTable>
+      <FeeNewState loading={loading} empty={!loading && rows.length === 0} emptyText={studentId ? "No ledger entries for this student." : "Select a student to view the ledger."} />
+    </FeeNewCard>
+  );
+}
+
+function FeeNewStatLite({ label, value }) {
+  return (
+    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+      <div className="text-[10px] font-semibold uppercase text-slate-500">{label}</div>
+      <div className="text-sm font-bold text-slate-900 mt-0.5">{value}</div>
+    </div>
+  );
+}
+
+export default function FeeNewStudentFees({ screen, meta, session }) {
+  switch (screen) {
+    case "dues":
+      return <DuesScreen meta={meta} session={session} />;
+    case "ledger":
+      return <LedgerScreen meta={meta} />;
+    case "assignments":
+    default:
+      return <AssignmentsScreen meta={meta} session={session} />;
+  }
+}

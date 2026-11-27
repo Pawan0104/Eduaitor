@@ -1,12 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useAuth } from "../context/AuthContext";
+import { scopedStorageKey } from "../utils/schoolStorageScope";
 
 export const ATTENDANCE_TODAY = new Date().toISOString().split("T")[0];
 
 const STORAGE_PREFIX = "eduaitor.attendance.";
 
+const fullKey = (key) => scopedStorageKey(STORAGE_PREFIX, key);
+
 export const loadStored = (key, fallback) => {
   try {
-    const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${key}`);
+    const raw = window.localStorage.getItem(fullKey(key));
     if (!raw) return fallback;
     return JSON.parse(raw);
   } catch {
@@ -16,7 +20,7 @@ export const loadStored = (key, fallback) => {
 
 export const saveStored = (key, value) => {
   try {
-    window.localStorage.setItem(`${STORAGE_PREFIX}${key}`, JSON.stringify(value));
+    window.localStorage.setItem(fullKey(key), JSON.stringify(value));
   } catch {
     // Storage can be unavailable in private browsing — the UI still works in memory.
   }
@@ -209,7 +213,18 @@ export function FilterDate({ value, onChange, label = "Date", ariaLabel }) {
 }
 
 export function useStoredState(key, initialValue) {
+  const { user } = useAuth();
+  const schoolKey = String(user?.school_id || user?.schoolId || "");
   const [value, setValue] = useState(() => loadStored(key, initialValue));
+
+  // Never carry one school's locally cached attendance marks into another.
+  useEffect(() => {
+    setValue(loadStored(key, initialValue));
+    // initialValue is intentionally excluded: callers pass a fresh literal on
+    // every render, but its contents are only the first-load fallback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, schoolKey]);
+
   const update = (next) => {
     setValue(next);
     saveStored(key, next);

@@ -14,6 +14,7 @@ export const SUB_MODULES = [
   { id: "notifications.alerts", label: "Notifications", module: null, routes: ["/school/notification", "/teacher/notification", "/staff/notification", "/parent/notification", "/student/notification"], api: ["/notifications/*"] },
   // ── Finance & Office (reference desk) ──────────────────────────────────
   { id: "finance.feeManagement", label: "Fee Management", module: "fees", routes: ["/school/fee-management", "/school/fees"], api: ["/fees/*", "/fee-collect/*", "/fee-history/*", "/fee-structure/*"] },
+  { id: "finance.feeManagementNew", label: "Fee Management (New)", module: "fees", routes: ["/school/fee-management-new"], api: ["/fee-new/*"] },
   { id: "finance.schoolCommerce", label: "School Commerce", module: "commerce", routes: ["/school/commerce-suite"], api: ["/commerce/*"] },
   { id: "finance.certificates", label: "Certificates & TC", module: "certificates", routes: ["/school/certificates"], api: ["/certificates/*"] },
   { id: "finance.documents", label: "Student Documents", module: "documents", routes: ["/school/documents"], api: ["/students/documents/*"] },

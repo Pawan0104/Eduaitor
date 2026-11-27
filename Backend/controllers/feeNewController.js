@@ -1,0 +1,940 @@
+/**
+ * Thin HTTP layer for the isolated fee-new module. Heavy logic lives in
+ * Backend/services/feeNewService.js and feeNewReportService.js.
+ */
+import Class from "../models/class.js";
+import FeeNewAssignment from "../models/feeNewAssignment.js";
+import FeeNewCategory from "../models/feeNewCategory.js";
+import FeeNewDiscountRule from "../models/feeNewDiscountRule.js";
+import FeeNewDue from "../models/feeNewDue.js";
+import FeeNewHead from "../models/feeNewHead.js";
+import FeeNewInstallmentPlan from "../models/feeNewInstallmentPlan.js";
+import FeeNewPayment from "../models/feeNewPayment.js";
+import FeeNewRefund from "../models/feeNewRefund.js";
+import FeeNewServiceEnrollment from "../models/feeNewServiceEnrollment.js";
+import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
+import Student from "../models/student.js";
+
+import {
+  cancelReceipt,
+  collectFee,
+  createAssignment,
+  createRefund,
+  generateDues,
+  publishStructure,
+  updateAssignment,
+  approveAssignment,
+  writeFeeNewAudit,
+} from "../services/feeNewService.js";
+import { buildFeeNewReport } from "../services/feeNewReportService.js";
+import { requirePaise, toPaise } from "../utils/feeNewMoney.js";
+import {
+  academicYearFromReq,
+  actorFromReq,
+  badRequest,
+  dateRangeFilter,
+  feeNewAsyncHandler,
+  feeNewMessage,
+  feeNewPaginated,
+  feeNewSuccess,
+  notFound,
+  optionalDate,
+  optionalObjectId,
+  optionalString,
+  parseFeeNewPagination,
+  requireObjectId,
+  requireString,
+  schoolIdFromReq,
+  uniqueIds,
+} from "../utils/feeNewUtils.js";
+
+const ownedOr404 = async (Model, id, schoolId, label) => {
+  const doc = await Model.findOne({
+    _id: requireObjectId(id, label),
+    schoolId,
+  });
+  if (!doc) throw notFound(`${label} not found`);
+  return doc;
+};
+
+const audit = (req, action, entityType, entityId, summary) =>
+  writeFeeNewAudit(req, { action, entityType, entityId, summary });
+
+const validateEnum = (value, allowed, label, fallback) => {
+  if (value === undefined || value === null || value === "") return fallback;
+  const normalized = String(value).trim();
+  if (!allowed.includes(normalized)) throw badRequest(`Invalid ${label}`);
+  return normalized;
+};
+
+const validateHeadIds = async (schoolId, values, label) => {
+  const ids = uniqueIds(values, label);
+  if (!ids.length) return [];
+  const count = await FeeNewHead.countDocuments({
+    _id: { $in: ids },
+    schoolId,
+  });
+  if (count !== ids.length) throw badRequest(`Invalid ${label}`);
+  return ids;
+};
+
+const parsePlanLines = async (schoolId, mode, lines) => {
+  if (!Array.isArray(lines) || !lines.length) {
+    throw badRequest("Installment plan needs at least one line");
+  }
+  return Promise.all(
+    lines.map(async (line) => {
+      const headId =
+        mode === "head-wise"
+          ? requireObjectId(line?.headId, "plan line headId")
+          : optionalObjectId(line?.headId, "plan line headId");
+      const label = requireString(line?.label, "Plan line label", { max: 120 });
+      const dueDate = optionalDate(line?.dueDate, "plan line dueDate");
+      if (!dueDate) throw badRequest("plan line dueDate is required");
+      const amountPaise =
+        line?.amountPaise === undefined ||
+        line?.amountPaise === null ||
+        line?.amountPaise === ""
+          ? null
+          : requirePaise(line.amountPaise, { field: "plan line amountPaise" });
+      const serviceStart = optionalDate(line?.serviceStart, "serviceStart");
+      const serviceEnd = optionalDate(line?.serviceEnd, "serviceEnd");
+      if (
+        serviceStart &&
+        serviceEnd &&
+        new Date(serviceEnd) < new Date(serviceStart)
+      ) {
+        throw badRequest("serviceEnd cannot be before serviceStart");
+      }
+      return {
+        headId,
+        label,
+        dueDate,
+        amountPaise,
+        serviceStart,
+        serviceEnd,
+        prorate: Boolean(line?.prorate),
+      };
+    }),
+  ).then(async (parsed) => {
+    const ids = parsed
+      .map((line) => line.headId)
+      .filter((id) => Boolean(id))
+      .map(String);
+    await validateHeadIds(schoolId, ids, "plan line heads");
+    return parsed;
+  });
+};
+
+/** GET /meta — school-scoped dropdown payload, no credentials/secrets. */
+export const getMeta = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+
+  const [categories, heads, structures, plans, discountRules, students, classes, enrollments] =
+    await Promise.all([
+      FeeNewCategory.find({ schoolId, active: true })
+        .sort({ name: 1 })
+        .select("name code categoryId active")
+        .lean(),
+      FeeNewHead.find({ schoolId, active: true })
+        .sort({ name: 1 })
+        .select("name code categoryId serviceType active")
+        .lean(),
+      FeeNewStructureVersion.find({ schoolId, status: "Published" })
+        .sort({ version: -1 })
+        .select("name classId version status lines")
+        .lean(),
+      FeeNewInstallmentPlan.find({ schoolId, active: true })
+        .sort({ name: 1 })
+        .select("name mode lines active")
+        .lean(),
+      FeeNewDiscountRule.find({ schoolId, active: true })
+        .sort({ name: 1 })
+        .select("name type valuePaise rateBasisPoints appliesToHeadIds active")
+        .lean(),
+      Student.find({ schoolId })
+        .sort({ firstName: 1 })
+        .select("firstName lastName studentId classId rollNo")
+        .lean(),
+      Class.find({ schoolId })
+        .sort({ name: 1 })
+        .select("name sections")
+        .lean(),
+      FeeNewServiceEnrollment.find({ schoolId, active: true })
+        .sort({ startDate: -1 })
+        .select("studentId type route pickupPoint roomType messPlan startDate endDate active")
+        .lean(),
+    ]);
+
+  feeNewSuccess(res, {
+    categories,
+    heads,
+    structures,
+    plans,
+    discountRules,
+    students,
+    classes,
+    enrollments,
+  });
+});
+
+/* ─── Categories ──────────────────────────────────────────────── */
+
+export const listCategories = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const paging = parseFeeNewPagination(req.query);
+  const filter = { schoolId };
+  if (req.query.active !== undefined) {
+    filter.active = String(req.query.active) === "true";
+  }
+  if (req.query.search) {
+    filter.name = { $regex: String(req.query.search).trim(), $options: "i" };
+  }
+  const [data, total] = await Promise.all([
+    FeeNewCategory.find(filter)
+      .sort({ name: 1 })
+      .skip(paging.skip)
+      .limit(paging.limit)
+      .lean(),
+    FeeNewCategory.countDocuments(filter),
+  ]);
+  feeNewPaginated(res, { data, total, ...paging });
+});
+
+export const createCategory = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const name = requireString(req.body?.name, "name", { max: 120 });
+  const code = optionalString(req.body?.code, { max: 60 }) || undefined;
+  const doc = new FeeNewCategory({
+    schoolId,
+    name,
+    code,
+    description: optionalString(req.body?.description),
+    active: req.body?.active !== false,
+  });
+  await doc.save();
+  await audit(req, "category_created", "FeeNewCategory", doc._id, name);
+  feeNewMessage(res, "Category created", doc, 201);
+});
+
+export const updateCategory = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(FeeNewCategory, req.params.id, schoolId, "Category");
+  if (req.body?.name !== undefined) {
+    doc.name = requireString(req.body.name, "name", { max: 120 });
+  }
+  if (req.body?.code !== undefined) {
+    doc.code = optionalString(req.body.code, { max: 60 }) || undefined;
+  }
+  if (req.body?.description !== undefined) {
+    doc.description = optionalString(req.body.description);
+  }
+  if (req.body?.active !== undefined) doc.active = Boolean(req.body.active);
+  await doc.save();
+  await audit(req, "category_updated", "FeeNewCategory", doc._id, doc.name);
+  feeNewMessage(res, "Category updated", doc);
+});
+
+export const deleteCategory = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(FeeNewCategory, req.params.id, schoolId, "Category");
+  await doc.deleteOne();
+  await audit(req, "category_deleted", "FeeNewCategory", doc._id, doc.name);
+  feeNewMessage(res, "Category deleted");
+});
+
+/* ─── Heads ───────────────────────────────────────────────────── */
+
+export const listHeads = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const paging = parseFeeNewPagination(req.query);
+  const filter = { schoolId };
+  if (req.query.active !== undefined) {
+    filter.active = String(req.query.active) === "true";
+  }
+  if (req.query.serviceType) {
+    filter.serviceType = validateEnum(
+      req.query.serviceType,
+      ["none", "transport", "hostel"],
+      "serviceType",
+    );
+  }
+  if (req.query.search) {
+    filter.name = { $regex: String(req.query.search).trim(), $options: "i" };
+  }
+  const [data, total] = await Promise.all([
+    FeeNewHead.find(filter)
+      .sort({ name: 1 })
+      .skip(paging.skip)
+      .limit(paging.limit)
+      .lean(),
+    FeeNewHead.countDocuments(filter),
+  ]);
+  feeNewPaginated(res, { data, total, ...paging });
+});
+
+export const createHead = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const categoryId = optionalObjectId(req.body?.categoryId, "categoryId");
+  if (categoryId) {
+    await ownedOr404(FeeNewCategory, categoryId, schoolId, "Category");
+  }
+  const doc = new FeeNewHead({
+    schoolId,
+    name: requireString(req.body?.name, "name", { max: 120 }),
+    code: optionalString(req.body?.code, { max: 60 }) || undefined,
+    description: optionalString(req.body?.description),
+    categoryId,
+    serviceType: validateEnum(
+      req.body?.serviceType,
+      ["none", "transport", "hostel"],
+      "serviceType",
+      "none",
+    ),
+    active: req.body?.active !== false,
+  });
+  await doc.save();
+  await audit(req, "head_created", "FeeNewHead", doc._id, doc.name);
+  feeNewMessage(res, "Fee head created", doc, 201);
+});
+
+export const updateHead = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(FeeNewHead, req.params.id, schoolId, "Fee head");
+  if (req.body?.name !== undefined) {
+    doc.name = requireString(req.body.name, "name", { max: 120 });
+  }
+  if (req.body?.code !== undefined) {
+    doc.code = optionalString(req.body.code, { max: 60 }) || undefined;
+  }
+  if (req.body?.description !== undefined) {
+    doc.description = optionalString(req.body.description);
+  }
+  if (req.body?.categoryId !== undefined) {
+    const categoryId = optionalObjectId(req.body.categoryId, "categoryId");
+    if (categoryId) {
+      await ownedOr404(FeeNewCategory, categoryId, schoolId, "Category");
+    }
+    doc.categoryId = categoryId;
+  }
+  if (req.body?.serviceType !== undefined) {
+    doc.serviceType = validateEnum(
+      req.body.serviceType,
+      ["none", "transport", "hostel"],
+      "serviceType",
+    );
+  }
+  if (req.body?.active !== undefined) doc.active = Boolean(req.body.active);
+  await doc.save();
+  await audit(req, "head_updated", "FeeNewHead", doc._id, doc.name);
+  feeNewMessage(res, "Fee head updated", doc);
+});
+
+export const deleteHead = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(FeeNewHead, req.params.id, schoolId, "Fee head");
+  await doc.deleteOne();
+  await audit(req, "head_deleted", "FeeNewHead", doc._id, doc.name);
+  feeNewMessage(res, "Fee head deleted");
+});
+
+/* ─── Structure versions ──────────────────────────────────────── */
+
+export const listStructures = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const paging = parseFeeNewPagination(req.query);
+  const filter = { schoolId };
+  if (req.query.status) {
+    filter.status = validateEnum(
+      req.query.status,
+      ["Draft", "Published", "Archived"],
+      "status",
+    );
+  }
+  if (req.query.classId) {
+    filter.classId = requireObjectId(req.query.classId, "classId");
+  }
+  const [data, total] = await Promise.all([
+    FeeNewStructureVersion.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(paging.skip)
+      .limit(paging.limit)
+      .lean(),
+    FeeNewStructureVersion.countDocuments(filter),
+  ]);
+  feeNewPaginated(res, { data, total, ...paging });
+});
+
+export const getStructure = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(
+    FeeNewStructureVersion,
+    req.params.id,
+    schoolId,
+    "Fee structure version",
+  );
+  feeNewSuccess(res, doc);
+});
+
+export const createStructure = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const classId = requireObjectId(req.body?.classId, "classId");
+  await ownedOr404(Class, classId, schoolId, "Class");
+
+  if (!Array.isArray(req.body?.lines) || !req.body.lines.length) {
+    throw badRequest("lines must be a non-empty array");
+  }
+  const headIds = await validateHeadIds(
+    schoolId,
+    req.body.lines.map((line) => line?.headId),
+    "fee heads",
+  );
+  const headMap = new Map(
+    (
+      await FeeNewHead.find({ schoolId, _id: { $in: headIds } })
+        .select("name serviceType")
+        .lean()
+    ).map((head) => [String(head._id), head]),
+  );
+
+  const lines = req.body.lines.map((line) => {
+    const head = headMap.get(String(line.headId));
+    const rawAmount =
+      line.amountPaise !== undefined && line.amountPaise !== null
+        ? line.amountPaise
+        : line.amountRupees !== undefined
+          ? line.amountRupees
+          : line.amount;
+    return {
+      headId: head._id,
+      headName: head.name,
+      serviceType: head.serviceType,
+      amountPaise:
+        line.amountPaise !== undefined && line.amountPaise !== null
+          ? requirePaise(rawAmount, { field: "line amountPaise" })
+          : toPaise(rawAmount, { field: "line amount" }),
+      appliesTo: validateEnum(
+        line.appliesTo,
+        ["All", "New", "Old"],
+        "appliesTo",
+        "All",
+      ),
+    };
+  });
+
+  const doc = new FeeNewStructureVersion({
+    schoolId,
+    academicYear: year,
+    classId,
+    name: requireString(req.body?.name, "name", { max: 120 }),
+    description: optionalString(req.body?.description),
+    status: "Draft",
+    version: 0,
+    lines,
+  });
+  await doc.save();
+  await audit(req, "structure_created", "FeeNewStructureVersion", doc._id, doc.name);
+  feeNewMessage(res, "Draft fee structure created", doc, 201);
+});
+
+export const publishFeeStructure = feeNewAsyncHandler(async (req, res) => {
+  const doc = await publishStructure(req, req.params.id);
+  feeNewMessage(res, "Fee structure published", doc);
+});
+
+/* ─── Installment plans ───────────────────────────────────────── */
+
+export const listPlans = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const paging = parseFeeNewPagination(req.query);
+  const filter = { schoolId };
+  if (req.query.active !== undefined) {
+    filter.active = String(req.query.active) === "true";
+  }
+  if (req.query.mode) {
+    filter.mode = validateEnum(req.query.mode, ["overall", "head-wise"], "mode");
+  }
+  const [data, total] = await Promise.all([
+    FeeNewInstallmentPlan.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(paging.skip)
+      .limit(paging.limit)
+      .lean(),
+    FeeNewInstallmentPlan.countDocuments(filter),
+  ]);
+  feeNewPaginated(res, { data, total, ...paging });
+});
+
+export const createPlan = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const mode = validateEnum(
+    req.body?.mode,
+    ["overall", "head-wise"],
+    "mode",
+  );
+  if (!mode) throw badRequest("mode is required");
+  const lines = await parsePlanLines(schoolId, mode, req.body?.lines);
+  const doc = new FeeNewInstallmentPlan({
+    schoolId,
+    academicYear: year,
+    name: requireString(req.body?.name, "name", { max: 120 }),
+    description: optionalString(req.body?.description),
+    mode,
+    lines,
+    active: req.body?.active !== false,
+  });
+  await doc.save();
+  await audit(req, "plan_created", "FeeNewInstallmentPlan", doc._id, doc.name);
+  feeNewMessage(res, "Installment plan created", doc, 201);
+});
+
+export const updatePlan = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(
+    FeeNewInstallmentPlan,
+    req.params.id,
+    schoolId,
+    "Installment plan",
+  );
+  const mode = req.body?.mode
+    ? validateEnum(req.body.mode, ["overall", "head-wise"], "mode")
+    : doc.mode;
+  if (req.body?.name !== undefined) {
+    doc.name = requireString(req.body.name, "name", { max: 120 });
+  }
+  if (req.body?.description !== undefined) {
+    doc.description = optionalString(req.body.description);
+  }
+  doc.mode = mode;
+  if (req.body?.lines !== undefined) {
+    doc.lines = await parsePlanLines(schoolId, mode, req.body.lines);
+  }
+  if (req.body?.active !== undefined) doc.active = Boolean(req.body.active);
+  await doc.save();
+  await audit(req, "plan_updated", "FeeNewInstallmentPlan", doc._id, doc.name);
+  feeNewMessage(res, "Installment plan updated", doc);
+});
+
+export const deletePlan = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(
+    FeeNewInstallmentPlan,
+    req.params.id,
+    schoolId,
+    "Installment plan",
+  );
+  await doc.deleteOne();
+  await audit(req, "plan_deleted", "FeeNewInstallmentPlan", doc._id, doc.name);
+  feeNewMessage(res, "Installment plan deleted");
+});
+
+/* ─── Discount rules ──────────────────────────────────────────── */
+
+export const listDiscountRules = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const paging = parseFeeNewPagination(req.query);
+  const filter = { schoolId };
+  if (req.query.active !== undefined) {
+    filter.active = String(req.query.active) === "true";
+  }
+  const [data, total] = await Promise.all([
+    FeeNewDiscountRule.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(paging.skip)
+      .limit(paging.limit)
+      .lean(),
+    FeeNewDiscountRule.countDocuments(filter),
+  ]);
+  feeNewPaginated(res, { data, total, ...paging });
+});
+
+const parseDiscountRule = async (schoolId, body, existing = null) => {
+  const type = reqEnumType(body?.type ?? existing?.type);
+  const valuePaise =
+    type === "flat"
+      ? requirePaise(
+          body?.valuePaise !== undefined
+            ? body.valuePaise
+            : existing?.valuePaise ?? 0,
+          { field: "discount valuePaise" },
+        )
+      : null;
+  const rateBasisPoints =
+    type === "percent"
+      ? Number(
+          body?.rateBasisPoints !== undefined
+            ? body.rateBasisPoints
+            : existing?.rateBasisPoints ?? 0,
+        )
+      : null;
+  if (
+    type === "percent" &&
+    (!Number.isInteger(rateBasisPoints) ||
+      rateBasisPoints < 0 ||
+      rateBasisPoints > 10000)
+  ) {
+    throw badRequest("rateBasisPoints must be an integer between 0 and 10000");
+  }
+  const appliesToHeadIds =
+    body?.appliesToHeadIds !== undefined
+      ? await validateHeadIds(schoolId, body.appliesToHeadIds, "discount heads")
+      : existing?.appliesToHeadIds || [];
+  const fromDate =
+    body?.fromDate !== undefined
+      ? optionalDate(body.fromDate, "fromDate")
+      : existing?.fromDate || null;
+  const toDate =
+    body?.toDate !== undefined
+      ? optionalDate(body.toDate, "toDate")
+      : existing?.toDate || null;
+  if (fromDate && toDate && new Date(toDate) < new Date(fromDate)) {
+    throw badRequest("toDate cannot be before fromDate");
+  }
+  return {
+    name: body?.name !== undefined
+      ? requireString(body.name, "name", { max: 120 })
+      : existing?.name,
+    description:
+      body?.description !== undefined
+        ? optionalString(body.description)
+        : existing?.description || "",
+    type,
+    valuePaise,
+    rateBasisPoints,
+    appliesToHeadIds,
+    studentCategory:
+      body?.studentCategory !== undefined
+        ? optionalString(body.studentCategory, { max: 80 })
+        : existing?.studentCategory || "",
+    fromDate,
+    toDate,
+    active: body?.active !== undefined ? Boolean(body.active) : existing?.active ?? true,
+  };
+};
+
+const reqEnumType = (value) => {
+  const type = String(value || "").trim();
+  if (!["flat", "percent"].includes(type)) throw badRequest("Invalid discount type");
+  return type;
+};
+
+export const createDiscountRule = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const fields = await parseDiscountRule(schoolId, req.body || {});
+  if (!fields.name) throw badRequest("name is required");
+  const doc = new FeeNewDiscountRule({ schoolId, academicYear: year, ...fields });
+  await doc.save();
+  await audit(req, "discount_rule_created", "FeeNewDiscountRule", doc._id, doc.name);
+  feeNewMessage(res, "Discount rule created", doc, 201);
+});
+
+export const updateDiscountRule = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(
+    FeeNewDiscountRule,
+    req.params.id,
+    schoolId,
+    "Discount rule",
+  );
+  const fields = await parseDiscountRule(schoolId, req.body || {}, doc);
+  Object.assign(doc, fields);
+  await doc.save();
+  await audit(req, "discount_rule_updated", "FeeNewDiscountRule", doc._id, doc.name);
+  feeNewMessage(res, "Discount rule updated", doc);
+});
+
+export const deleteDiscountRule = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(
+    FeeNewDiscountRule,
+    req.params.id,
+    schoolId,
+    "Discount rule",
+  );
+  await doc.deleteOne();
+  await audit(req, "discount_rule_deleted", "FeeNewDiscountRule", doc._id, doc.name);
+  feeNewMessage(res, "Discount rule deleted");
+});
+
+/* ─── Service enrollments ─────────────────────────────────────── */
+
+const validateEnrollmentDates = (startDate, endDate) => {
+  if (!startDate) throw badRequest("startDate is required");
+  if (endDate && new Date(endDate) < new Date(startDate)) {
+    throw badRequest("endDate cannot be before startDate");
+  }
+};
+
+export const listEnrollments = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const paging = parseFeeNewPagination(req.query);
+  const filter = { schoolId };
+  if (req.query.studentId) {
+    filter.studentId = requireObjectId(req.query.studentId, "studentId");
+  }
+  if (req.query.type) {
+    filter.type = validateEnum(req.query.type, ["transport", "hostel"], "type");
+  }
+  if (req.query.active !== undefined) {
+    filter.active = String(req.query.active) === "true";
+  }
+  const [data, total] = await Promise.all([
+    FeeNewServiceEnrollment.find(filter)
+      .sort({ startDate: -1 })
+      .skip(paging.skip)
+      .limit(paging.limit)
+      .lean(),
+    FeeNewServiceEnrollment.countDocuments(filter),
+  ]);
+  feeNewPaginated(res, { data, total, ...paging });
+});
+
+export const createEnrollment = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const studentId = requireObjectId(req.body?.studentId, "studentId");
+  await ownedOr404(Student, studentId, schoolId, "Student");
+  const startDate = optionalDate(req.body?.startDate, "startDate");
+  const endDate = optionalDate(req.body?.endDate, "endDate");
+  validateEnrollmentDates(startDate, endDate);
+
+  const doc = new FeeNewServiceEnrollment({
+    schoolId,
+    academicYear: year,
+    studentId,
+    type: validateEnum(req.body?.type, ["transport", "hostel"], "type"),
+    route: optionalString(req.body?.route, { max: 120 }),
+    pickupPoint: optionalString(req.body?.pickupPoint, { max: 120 }),
+    roomType: optionalString(req.body?.roomType, { max: 120 }),
+    messPlan: optionalString(req.body?.messPlan, { max: 120 }),
+    startDate,
+    endDate,
+    active: req.body?.active !== false,
+    referenceNo: optionalString(req.body?.referenceNo, { max: 120 }),
+  });
+  await doc.save();
+  await audit(req, "enrollment_created", "FeeNewServiceEnrollment", doc._id, doc.type);
+  feeNewMessage(res, "Service enrollment created", doc, 201);
+});
+
+export const updateEnrollment = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(
+    FeeNewServiceEnrollment,
+    req.params.id,
+    schoolId,
+    "Service enrollment",
+  );
+  if (req.body?.type !== undefined) {
+    doc.type = validateEnum(req.body.type, ["transport", "hostel"], "type");
+  }
+  if (req.body?.startDate !== undefined) {
+    doc.startDate = optionalDate(req.body.startDate, "startDate");
+  }
+  if (req.body?.endDate !== undefined) {
+    doc.endDate = optionalDate(req.body.endDate, "endDate");
+  }
+  validateEnrollmentDates(doc.startDate, doc.endDate);
+  for (const key of ["route", "pickupPoint", "roomType", "messPlan", "referenceNo"]) {
+    if (req.body?.[key] !== undefined) {
+      doc[key] = optionalString(req.body[key], { max: 120 });
+    }
+  }
+  if (req.body?.active !== undefined) doc.active = Boolean(req.body.active);
+  await doc.save();
+  await audit(req, "enrollment_updated", "FeeNewServiceEnrollment", doc._id, doc.type);
+  feeNewMessage(res, "Service enrollment updated", doc);
+});
+
+export const deleteEnrollment = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(
+    FeeNewServiceEnrollment,
+    req.params.id,
+    schoolId,
+    "Service enrollment",
+  );
+  await doc.deleteOne();
+  await audit(req, "enrollment_deleted", "FeeNewServiceEnrollment", doc._id, doc.type);
+  feeNewMessage(res, "Service enrollment deleted");
+});
+
+/* ─── Assignments ─────────────────────────────────────────────── */
+
+export const listAssignments = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const paging = parseFeeNewPagination(req.query);
+  const filter = { schoolId };
+  if (req.query.studentId) {
+    filter.studentId = requireObjectId(req.query.studentId, "studentId");
+  }
+  if (req.query.classId) {
+    filter.classId = requireObjectId(req.query.classId, "classId");
+  }
+  if (req.query.status) {
+    filter["approval.status"] = validateEnum(
+      req.query.status,
+      ["draft", "pending", "approved", "rejected"],
+      "status",
+    );
+  }
+  const [data, total] = await Promise.all([
+    FeeNewAssignment.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(paging.skip)
+      .limit(paging.limit)
+      .lean(),
+    FeeNewAssignment.countDocuments(filter),
+  ]);
+  feeNewPaginated(res, { data, total, ...paging });
+});
+
+export const getAssignment = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(FeeNewAssignment, req.params.id, schoolId, "Assignment");
+  feeNewSuccess(res, doc);
+});
+
+export const createFeeNewAssignment = feeNewAsyncHandler(async (req, res) => {
+  const doc = await createAssignment(req, req.body || {});
+  feeNewMessage(res, "Assignment created as draft", doc, 201);
+});
+
+export const updateFeeNewAssignment = feeNewAsyncHandler(async (req, res) => {
+  const doc = await updateAssignment(req, req.params.id, req.body || {});
+  feeNewMessage(res, "Assignment updated", doc);
+});
+
+export const approveFeeNewAssignment = feeNewAsyncHandler(async (req, res) => {
+  const doc = await approveAssignment(req, req.params.id);
+  feeNewMessage(res, "Assignment approved", doc);
+});
+
+/* ─── Dues ────────────────────────────────────────────────────── */
+
+export const generateFeeNewDues = feeNewAsyncHandler(async (req, res) => {
+  const result = await generateDues(req, req.body || {});
+  feeNewMessage(res, "Dues generated", result);
+});
+
+export const listDues = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const paging = parseFeeNewPagination(req.query);
+  const filter = { schoolId };
+  if (req.query.studentId) {
+    filter.studentId = requireObjectId(req.query.studentId, "studentId");
+  }
+  if (req.query.assignmentId) {
+    filter.assignmentId = requireObjectId(req.query.assignmentId, "assignmentId");
+  }
+  if (req.query.status) {
+    filter.status = validateEnum(
+      req.query.status,
+      ["pending", "partial", "paid", "overdue", "cancelled"],
+      "status",
+    );
+  }
+  const [data, total] = await Promise.all([
+    FeeNewDue.find(filter)
+      .sort({ dueDate: 1 })
+      .skip(paging.skip)
+      .limit(paging.limit)
+      .lean(),
+    FeeNewDue.countDocuments(filter),
+  ]);
+  feeNewPaginated(res, { data, total, ...paging });
+});
+
+/* ─── Ledger ──────────────────────────────────────────────────── */
+
+export const getLedger = feeNewAsyncHandler(async (req, res) => {
+  const result = await buildFeeNewReport(req, {
+    ...req.query,
+    type: "ledger",
+    studentId: req.params.studentId,
+  });
+  feeNewPaginated(res, result);
+});
+
+/* ─── Collections / receipts / refunds ────────────────────────── */
+
+export const createCollection = feeNewAsyncHandler(async (req, res) => {
+  const payment = await collectFee(req, req.body || {});
+  feeNewMessage(res, "Fee collected", payment, 201);
+});
+
+export const listCollections = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const paging = parseFeeNewPagination(req.query);
+  const filter = {
+    schoolId,
+    ...dateRangeFilter(req.query, "paymentDate"),
+  };
+  if (req.query.studentId) {
+    filter.studentId = requireObjectId(req.query.studentId, "studentId");
+  }
+  if (req.query.status) {
+    filter.status = validateEnum(req.query.status, ["settled", "cancelled"], "status");
+  }
+  const [data, total] = await Promise.all([
+    FeeNewPayment.find(filter)
+      .sort({ paymentDate: -1 })
+      .skip(paging.skip)
+      .limit(paging.limit)
+      .lean(),
+    FeeNewPayment.countDocuments(filter),
+  ]);
+  feeNewPaginated(res, { data, total, ...paging });
+});
+
+export const getReceipt = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(FeeNewPayment, req.params.id, schoolId, "Receipt");
+  feeNewSuccess(res, doc);
+});
+
+export const cancelFeeNewReceipt = feeNewAsyncHandler(async (req, res) => {
+  const doc = await cancelReceipt(req, req.params.id, req.body || {});
+  feeNewMessage(res, "Receipt cancelled", doc);
+});
+
+export const createFeeNewRefund = feeNewAsyncHandler(async (req, res) => {
+  const doc = await createRefund(req, req.body || {});
+  feeNewMessage(res, "Refund processed", doc, 201);
+});
+
+export const listRefunds = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const paging = parseFeeNewPagination(req.query);
+  const filter = { schoolId, ...dateRangeFilter(req.query, "createdAt") };
+  const [data, total] = await Promise.all([
+    FeeNewRefund.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(paging.skip)
+      .limit(paging.limit)
+      .lean(),
+    FeeNewRefund.countDocuments(filter),
+  ]);
+  feeNewPaginated(res, { data, total, ...paging });
+});
+
+/* ─── Reports / audit ─────────────────────────────────────────── */
+
+export const getReports = feeNewAsyncHandler(async (req, res) => {
+  const result = await buildFeeNewReport(req, req.query || {});
+  feeNewPaginated(res, result);
+});
+
+export const getAudit = feeNewAsyncHandler(async (req, res) => {
+  const result = await buildFeeNewReport(req, {
+    ...req.query,
+    type: "audit",
+  });
+  feeNewPaginated(res, result);
+});
+
+/** Exported for reuse by tests / future services. */
+export const feeNewControllerActor = actorFromReq;
