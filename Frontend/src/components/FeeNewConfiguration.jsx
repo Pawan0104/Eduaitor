@@ -76,8 +76,8 @@ function CategoriesScreen({ meta, refreshMeta }) {
       code: row?.code || "",
       active: row ? Boolean(row.active) : true,
     });
-    setEditing(row || null);
-    setOpen(true);
+    crud.setEditing(row || null);
+    crud.setOpen(true);
   };
 
   const submit = async (event) => {
@@ -96,7 +96,7 @@ function CategoriesScreen({ meta, refreshMeta }) {
       if (crud.editing) await feeNewApi.updateCategory(idOf(crud.editing), payload);
       else await feeNewApi.createCategory(payload);
       toast.success(crud.editing ? "Fee category updated" : "Fee category created");
-      setOpen(false);
+      crud.setOpen(false);
       await Promise.all([reload(), refreshMeta?.()]);
     } catch (error) {
       toast.error(error.message);
@@ -239,8 +239,8 @@ function HeadsScreen({ meta, refreshMeta }) {
           }
         : empty,
     );
-    setEditing(row || null);
-    setOpen(true);
+    crud.setEditing(row || null);
+    crud.setOpen(true);
   };
 
   const submit = async (event) => {
@@ -264,7 +264,7 @@ function HeadsScreen({ meta, refreshMeta }) {
       if (crud.editing) await feeNewApi.updateHead(idOf(crud.editing), payload);
       else await feeNewApi.createHead(payload);
       toast.success(crud.editing ? "Fee head updated" : "Fee head created");
-      setOpen(false);
+      crud.setOpen(false);
       await Promise.all([reload(), refreshMeta?.()]);
     } catch (error) {
       toast.error(error.message);
@@ -413,8 +413,8 @@ function StructureScreen({ meta, session, refreshMeta }) {
       basedOnVersionId: "",
       lines: [{ ...emptyLine }],
     });
-    setEditing(null);
-    setOpen(true);
+    crud.setEditing(null);
+    crud.setOpen(true);
   };
 
   const updateLine = (index, patch) =>
@@ -455,7 +455,7 @@ function StructureScreen({ meta, session, refreshMeta }) {
       };
       await feeNewApi.createStructure(payload);
       toast.success("Fee structure version created");
-      setOpen(false);
+      crud.setOpen(false);
       await Promise.all([reload(), refreshMeta?.()]);
     } catch (error) {
       toast.error(error.message);
@@ -682,8 +682,8 @@ function PlansScreen({ meta, session }) {
             lines: [{ ...emptyPlanLine }],
           },
     );
-    setEditing(row || null);
-    setOpen(true);
+    crud.setEditing(row || null);
+    crud.setOpen(true);
   };
 
   const updateLine = (index, patch) =>
@@ -732,7 +732,7 @@ function PlansScreen({ meta, session }) {
       if (crud.editing) await feeNewApi.updatePlan(idOf(crud.editing), payload);
       else await feeNewApi.createPlan(payload);
       toast.success(crud.editing ? "Installment plan updated" : "Installment plan created");
-      setOpen(false);
+      crud.setOpen(false);
       await Promise.all([reload(), refreshMeta?.()]);
     } catch (error) {
       toast.error(error.message);
@@ -902,8 +902,8 @@ function DiscountsScreen({ meta, refreshMeta }) {
           }
         : empty,
     );
-    setEditing(row || null);
-    setOpen(true);
+    crud.setEditing(row || null);
+    crud.setOpen(true);
   };
 
   const submit = async (event) => {
@@ -930,7 +930,7 @@ function DiscountsScreen({ meta, refreshMeta }) {
       if (crud.editing) await feeNewApi.updateDiscountRule(idOf(crud.editing), payload);
       else await feeNewApi.createDiscountRule(payload);
       toast.success(crud.editing ? "Discount rule updated" : "Discount rule created");
-      setOpen(false);
+      crud.setOpen(false);
       await Promise.all([reload(), refreshMeta?.()]);
     } catch (error) {
       toast.error(error.message);
@@ -1095,8 +1095,8 @@ function EnrollmentsScreen({ meta, refreshMeta }) {
           }
         : empty,
     );
-    setEditing(row || null);
-    setOpen(true);
+    crud.setEditing(row || null);
+    crud.setOpen(true);
   };
 
   const submit = async (event) => {
@@ -1134,7 +1134,7 @@ function EnrollmentsScreen({ meta, refreshMeta }) {
       if (crud.editing) await feeNewApi.updateEnrollment(idOf(crud.editing), payload);
       else await feeNewApi.createEnrollment(payload);
       toast.success(crud.editing ? "Enrollment updated" : "Enrollment created");
-      setOpen(false);
+      crud.setOpen(false);
       await Promise.all([reload(), refreshMeta?.()]);
     } catch (error) {
       toast.error(error.message);
