@@ -1,38 +1,6 @@
 import React from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { Award, FileCheck2, ReceiptText, ShoppingBag } from "lucide-react";
-
-export const FINANCE_MODULES = [
-  {
-    key: "certificates",
-    label: "Certificates",
-    path: "certificates",
-    icon: Award,
-    testId: "finance-tab-certificates",
-  },
-  {
-    key: "fee_management",
-    label: "Fee Management",
-    path: "fee-management",
-    icon: ReceiptText,
-    testId: "finance-tab-fee-management",
-  },
-  {
-    key: "school_commerce",
-    label: "School Commerce Suite",
-    path: "commerce-suite",
-    icon: ShoppingBag,
-    testId: "finance-tab-school-commerce",
-  },
-  {
-    key: "documents",
-    label: "Student Documents",
-    path: "documents",
-    icon: FileCheck2,
-    testId: "finance-tab-documents",
-  },
-];
 
 const PERMISSION_CHIPS = ["View", "Create", "Edit", "Delete", "Export"];
 
@@ -64,8 +32,6 @@ export default function FinanceOfficeShell({
   const { user } = useAuth();
   const isStaffArea = location.pathname.startsWith("/staff");
   const area = isStaffArea ? "/staff" : "/school";
-
-  const go = (module) => navigate(`${area}/${module.path}`);
 
   return (
     <div className="w-full max-w-[1500px] mx-auto px-4 sm:px-6 lg:px-8 py-5 min-w-0 space-y-4">
@@ -103,29 +69,6 @@ export default function FinanceOfficeShell({
           <div className="flex flex-wrap items-center gap-2">{headerActions}</div>
         ) : null}
       </section>
-
-      <nav className="inline-flex flex-wrap items-center gap-1 p-1 bg-white border border-slate-200 rounded-xl">
-        {FINANCE_MODULES.map((module) => {
-          const Icon = module.icon;
-          const isActive = active === module.key;
-          return (
-            <button
-              key={module.key}
-              type="button"
-              data-testid={module.testId}
-              onClick={() => go(module)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition ${
-                isActive
-                  ? "bg-[#4834b8] text-white"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-              }`}
-            >
-              <Icon size={13} />
-              {module.label}
-            </button>
-          );
-        })}
-      </nav>
 
       <section className="bg-white border border-slate-200 rounded-xl px-3 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-[11px] text-slate-500">
         <span className="font-semibold text-slate-700">

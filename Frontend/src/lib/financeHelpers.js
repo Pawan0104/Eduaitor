@@ -100,9 +100,7 @@ export function paymentModeLabel(mode) {
 export function backendPaymentMode(mode) {
   const value = String(mode || "").toLowerCase();
   if (value.includes("upi")) return "UPI";
-  if (value.includes("cheque")) return "Cheque";
-  if (value.includes("razor") || value.includes("online") || value.includes("bank")) {
-    return "Online";
-  }
-  return "Cash";
+  if (value.includes("cheque") || value.includes("demand draft")) return "Cheque";
+  if (value === "cash" || !value) return "Cash";
+  return "Online";
 }

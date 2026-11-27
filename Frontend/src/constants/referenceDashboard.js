@@ -344,6 +344,12 @@ export const DASHBOARD_MODULES = [
         moduleSubTab: "reference_workspace",
       },
       {
+        label: "Fee MIS Overview",
+        actionHint: "view",
+        routeId: "module_fee_management",
+        moduleSubTab: "mis_fee_overview",
+      },
+      {
         label: "Financial Reports & Razorpay",
         actionHint: "export",
         routeId: "module_fee_management",

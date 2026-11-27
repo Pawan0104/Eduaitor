@@ -68,6 +68,8 @@ const SUB_TAB_PATHS = {
       defaulters: "/school/defaulters",
       reference_workspace:
         "/school/fee-management?view=reference&group=masters&screen=installments",
+      mis_fee_overview:
+        "/school/fee-management?view=reference&group=mis&screen=feemis",
       gateway_reports: "/school/financial-report",
     },
     module_certificates: {

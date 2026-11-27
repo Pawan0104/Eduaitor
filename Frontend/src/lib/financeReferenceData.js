@@ -1,18 +1,21 @@
 import { ACADEMIC_SESSION } from "./financeConstants";
 
+// Mirrors the reference installment-payment dropdown in the same order.
 export const REF_PAYMENT_MODES = [
   "Cash",
   "Cheque",
-  "NEFT",
-  "RTGS",
   "Bank Process",
   "Demand Draft",
   "Paytm",
+  "Neft",
   "Online",
-  "UPI",
   "Other",
   "Card Swap",
+  "SBI",
+  "HDFC",
+  "UPI",
   "Employee Ward",
+  "RTGS",
   "Visa Card",
 ];
 
@@ -333,6 +336,11 @@ export const REF_FEE_SETTINGS_SEED = [
 ];
 
 export const REF_FEE_GROUPS_CONFIG = [
+  {
+    key: "mis",
+    label: "Fee MIS",
+    screens: [{ key: "feemis", label: "Overview" }],
+  },
   {
     key: "masters",
     label: "Fee Masters",

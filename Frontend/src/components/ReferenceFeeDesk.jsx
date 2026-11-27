@@ -4,8 +4,10 @@ import { toast } from "react-toastify";
 import {
   ArrowLeft,
   Banknote,
+  BarChart3,
   Download,
   FileText,
+  List,
   RefreshCw,
   Receipt,
   Search,
@@ -64,6 +66,7 @@ import {
 } from "../lib/financeHelpers";
 
 const DEFAULT_SCREEN = {
+  mis: "feemis",
   masters: "installments",
   cheque: "managecheques",
   reports: "reports",
@@ -214,6 +217,7 @@ export default function ReferenceFeeDesk() {
   const screenConfig =
     groupConfig.screens.find((item) => item.key === screen) ||
     groupConfig.screens[0];
+  const isFeeMisOverview = group === "mis" && screen === "feemis";
 
   const cancelledReceiptNos = useMemo(
     () => new Set(receiptAudits.map((row) => String(row.receiptNo))),
@@ -1189,19 +1193,79 @@ export default function ReferenceFeeDesk() {
   }
 
   function InstallmentPaymentScreen() {
+    const rememberKey = "ref-fee-payment-details";
+    const [classFilter, setClassFilter] = useState("");
     const [studentId, setStudentId] = useState("");
     const [feeDetails, setFeeDetails] = useState(null);
     const [selectedPeriods, setSelectedPeriods] = useState([]);
-    const [amount, setAmount] = useState(0);
+    const [chargeAmount, setChargeAmount] = useState(0);
+    const [paidAmount, setPaidAmount] = useState(0);
     const [paymentMode, setPaymentMode] = useState("Cash");
     const [paidDate, setPaidDate] = useState(todayISO());
     const [remarks, setRemarks] = useState("");
+    const [schoolReceiptNo, setSchoolReceiptNo] = useState("");
+    const [concessionId, setConcessionId] = useState("");
+    const [keepDetails, setKeepDetails] = useState(false);
     const [collecting, setCollecting] = useState(false);
+
+    useEffect(() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(rememberKey) || "null");
+        if (saved?.paymentMode) setPaymentMode(saved.paymentMode);
+        if (saved?.paidDate) setPaidDate(saved.paidDate);
+        if (typeof saved?.remarks === "string") setRemarks(saved.remarks);
+        if (saved) setKeepDetails(true);
+      } catch {
+        // Ignore malformed local payment preferences.
+      }
+    }, []);
+
+    useEffect(() => {
+      try {
+        if (keepDetails) {
+          localStorage.setItem(
+            rememberKey,
+            JSON.stringify({ paymentMode, paidDate, remarks }),
+          );
+        } else {
+          localStorage.removeItem(rememberKey);
+        }
+      } catch {
+        // Local storage is optional.
+      }
+    }, [keepDetails, paymentMode, paidDate, remarks]);
+
+    const classOptions = useMemo(
+      () =>
+        [...new Set(students.map((student) => classLabel(student)).filter(Boolean))].sort(
+          (a, b) => a.localeCompare(b, undefined, { numeric: true }),
+        ),
+      [students],
+    );
+    const filteredStudents = useMemo(
+      () =>
+        classFilter
+          ? students.filter((student) => classLabel(student) === classFilter)
+          : students,
+      [classFilter, students],
+    );
+
+    useEffect(() => {
+      if (
+        studentId &&
+        !filteredStudents.some((student) => String(student._id) === String(studentId))
+      ) {
+        setStudentId("");
+      }
+    }, [filteredStudents, studentId]);
 
     const loadDetails = useCallback(async (id) => {
       if (!id) {
         setFeeDetails(null);
         setSelectedPeriods([]);
+        setConcessionId("");
+        setChargeAmount(0);
+        setPaidAmount(0);
         return;
       }
       const res = await financeHttp
@@ -1209,52 +1273,112 @@ export default function ReferenceFeeDesk() {
         .catch(() => null);
       const data = res?.data;
       setFeeDetails(data?.success ? data : null);
+      setConcessionId("");
       const openInstallments = asArray(data?.installments).filter(
-        (row) => row.status !== "Paid" && numeric(row.dueAmount) > 0,
+        (row) => String(row.status).toLowerCase() !== "paid" && numeric(row.dueAmount) > 0,
       );
       setSelectedPeriods(openInstallments.map((row) => row.key));
-      setAmount(openInstallments.reduce((sum, row) => sum + numeric(row.dueAmount), 0));
+      const total = openInstallments.reduce(
+        (sum, row) => sum + numeric(row.dueAmount),
+        0,
+      );
+      setChargeAmount(total);
+      setPaidAmount(total);
     }, []);
 
     useEffect(() => {
       loadDetails(studentId);
     }, [studentId, loadDetails]);
 
-    const togglePeriod = (key) =>
-      setSelectedPeriods((current) =>
-        current.includes(key)
-          ? current.filter((item) => item !== key)
-          : [...current, key],
-      );
+    const installmentsList = asArray(feeDetails?.installments);
+    const headRows = asArray(feeDetails?.heads);
+    const concessionRows = studentConcessions.filter(
+      (row) =>
+        String(row.studentId) === String(studentId) &&
+        String(row.status).toLowerCase() !== "paused",
+    );
+    const selectedConcession = concessionRows.find(
+      (row) => String(row.id) === String(concessionId),
+    );
+    const studentBalance = numeric(
+      feeDetails?.balanceDue ?? feeDetails?.totalDue ?? feeDetails?.finalFee,
+    );
+    const concessionValueFor = (row) => {
+      if (!row) return 0;
+      const value = numeric(row.value);
+      if (String(row.discountType).toLowerCase().includes("percent")) {
+        return Math.round((studentBalance * value) / 100);
+      }
+      return Math.min(value, studentBalance);
+    };
+    const concessionAmount = concessionValueFor(selectedConcession);
+    const selectedDue = installmentsList.length
+      ? installmentsList
+          .filter((row) => selectedPeriods.includes(row.key))
+          .reduce((sum, row) => sum + numeric(row.dueAmount), 0)
+      : studentBalance;
+    const payable = Math.max(0, numeric(chargeAmount) - concessionAmount);
+    const dueAfterPayment = Math.max(0, payable - numeric(paidAmount));
+
+    const applySelectedAmount = (
+      keys = selectedPeriods,
+      discount = concessionAmount,
+    ) => {
+      const total = installmentsList.length
+        ? installmentsList
+            .filter((row) => keys.includes(row.key))
+            .reduce((sum, row) => sum + numeric(row.dueAmount), 0)
+        : studentBalance;
+      setChargeAmount(total);
+      setPaidAmount(Math.max(0, total - discount));
+    };
+
+    const togglePeriod = (key) => {
+      const next = selectedPeriods.includes(key)
+        ? selectedPeriods.filter((item) => item !== key)
+        : [...selectedPeriods, key];
+      setSelectedPeriods(next);
+      applySelectedAmount(next);
+    };
+
+    const selectAllPeriods = () => {
+      const next = installmentsList.map((row) => row.key);
+      setSelectedPeriods(next);
+      applySelectedAmount(next);
+    };
 
     const collect = async () => {
       if (!studentId) {
         toast.warning("Select a student.");
         return;
       }
-      if (!selectedPeriods.length) {
+      if (installmentsList.length && !selectedPeriods.length) {
         toast.warning("Select at least one unpaid installment.");
         return;
       }
-      if (!(numeric(amount) > 0)) {
-        toast.warning("Enter a valid amount.");
+      if (!(numeric(paidAmount) > 0)) {
+        toast.warning("Enter a valid paid amount.");
         return;
       }
       const mode = backendPaymentMode(paymentMode);
-      const reference = remarks.trim();
+      const noteParts = [
+        schoolReceiptNo.trim() ? `School Receipt ${schoolReceiptNo.trim()}` : "",
+        selectedConcession ? `Concession ${selectedConcession.title}` : "",
+        remarks.trim(),
+        `Counter collection · ${paymentMode}`,
+      ].filter(Boolean);
+      const reference = noteParts.join(" · ");
       setCollecting(true);
       const result = await safeRequest(async () =>
         financeHttp.post("/fee-collect", {
           studentId,
-          amountPaid: numeric(amount),
+          amountPaid: numeric(paidAmount),
           paymentMode: mode,
           paidDate,
-          remarks: reference || `Counter collection · ${paymentMode}`,
+          remarks: reference,
           periodKeys: selectedPeriods,
-          ...(mode === "UPI" ? { utr: reference || `UPI${Date.now()}` } : {}),
-          ...(mode === "Online"
-            ? { transactionId: reference || `ONLINE${Date.now()}` }
-            : {}),
+          ...(mode === "UPI" ? { utr: reference } : {}),
+          ...(mode === "Online" ? { transactionId: reference } : {}),
         }),
       );
       setCollecting(false);
@@ -1263,90 +1387,221 @@ export default function ReferenceFeeDesk() {
           `Receipt ${result?.data?.data?.receipt?.receiptNo || "generated"} created.`,
         );
         setRemarks("");
+        setSchoolReceiptNo("");
         await Promise.allSettled([loadAll(), loadDetails(studentId)]);
       }
     };
 
-    const installmentsList = asArray(feeDetails?.installments);
+    const reset = () => {
+      setStudentId("");
+      setFeeDetails(null);
+      setSelectedPeriods([]);
+      setChargeAmount(0);
+      setPaidAmount(0);
+      setConcessionId("");
+      setSchoolReceiptNo("");
+      if (!keepDetails) {
+        setPaymentMode("Cash");
+        setPaidDate(todayISO());
+        setRemarks("");
+      }
+    };
 
     return (
       <ReferencePanel
         title="Fee Payment"
-        description="Select a student, choose unpaid installments and post the payment to the live fee ledger."
+        description="Select a student, review the fee structure and post the payment with the same modes used in the reference fee portal."
       >
-        <div className="grid lg:grid-cols-[320px_minmax(0,1fr)_300px] gap-4">
-          <div className="space-y-3">
-            <ReferenceStudentPicker students={students} value={studentId} onChange={setStudentId} />
+        <div className="grid lg:grid-cols-[minmax(0,1fr)_320px] gap-4">
+          <div className="space-y-4 min-w-0">
+            <div className="grid md:grid-cols-2 gap-3">
+              <FinanceField label="Class">
+                <select
+                  value={classFilter}
+                  onChange={(event) => setClassFilter(event.target.value)}
+                  className={financeFieldClass}
+                >
+                  <option value="">Class</option>
+                  {classOptions.map((item) => (
+                    <option key={item} value={item}>{item}</option>
+                  ))}
+                </select>
+              </FinanceField>
+              <ReferenceStudentPicker
+                students={filteredStudents}
+                value={studentId}
+                onChange={setStudentId}
+                label="Student"
+              />
+            </div>
+
             {feeDetails && (
-              <div className="border border-slate-200 rounded-lg p-3 text-[11px] text-slate-600 space-y-1">
-                <div className="font-bold text-slate-800 text-xs">
-                  {feeDetails.student?.name || studentName(students.find((s) => String(s._id) === String(studentId)))}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                <div className="border border-slate-200 rounded-lg p-2.5">
+                  <div className="text-[10px] text-slate-500">Final Fee</div>
+                  <div className="text-xs font-bold text-slate-800">{money(feeDetails.finalFee)}</div>
                 </div>
-                <div>Final Fee: {money(feeDetails.finalFee)}</div>
-                <div>Total Paid: {money(feeDetails.totalPaid)}</div>
-                <div className="text-rose-600 font-semibold">Balance: {money(feeDetails.balanceDue ?? feeDetails.totalDue)}</div>
+                <div className="border border-slate-200 rounded-lg p-2.5">
+                  <div className="text-[10px] text-slate-500">Total Paid</div>
+                  <div className="text-xs font-bold text-slate-800">{money(feeDetails.totalPaid)}</div>
+                </div>
+                <div className="border border-slate-200 rounded-lg p-2.5">
+                  <div className="text-[10px] text-slate-500">Discount</div>
+                  <div className="text-xs font-bold text-rose-600">{money(feeDetails.discountAmount ?? 0)}</div>
+                </div>
+                <div className="border border-slate-200 rounded-lg p-2.5">
+                  <div className="text-[10px] text-slate-500">Balance</div>
+                  <div className="text-xs font-bold text-indigo-600">{money(studentBalance)}</div>
+                </div>
               </div>
             )}
+
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-3 py-2 border-b border-slate-200">
+                <h3 className="text-xs font-bold text-slate-800">Fee Structure</h3>
+              </div>
+              <FinanceTable headers={["Title", "Payable", "Paid", "Due"]}>
+                {headRows.length ? (
+                  headRows.map((row) => (
+                    <tr key={row._id || row.name}>
+                      <td className="px-3 py-2.5">{row.name}</td>
+                      <td className="px-3 py-2.5">{money(row.amount)}</td>
+                      <td className="px-3 py-2.5">{money(row.paid)}</td>
+                      <td className="px-3 py-2.5">{money(row.due)}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={4} className="px-3 py-8 text-center text-slate-400">
+                      {studentId ? "No fee head data returned for this student." : "Select a student to load the fee structure."}
+                    </td>
+                  </tr>
+                )}
+              </FinanceTable>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-xs font-bold text-slate-800">Installments</h3>
+                <FinanceButton variant="secondary" onClick={selectAllPeriods}>
+                  Select All
+                </FinanceButton>
+              </div>
+              <FinanceTable headers={["Select", "Installment", "Due Date", "Due", "Status"]}>
+                {installmentsList.length ? (
+                  installmentsList.map((row) => (
+                    <tr key={row.key || row.id}>
+                      <td className="px-3 py-2.5">
+                        <input
+                          type="checkbox"
+                          checked={selectedPeriods.includes(row.key)}
+                          onChange={() => togglePeriod(row.key)}
+                          className="h-4 w-4 accent-[#4834b8]"
+                        />
+                      </td>
+                      <td className="px-3 py-2.5">{row.label || row.title || row.key}</td>
+                      <td className="px-3 py-2.5">{dateValue(row.dueDate)}</td>
+                      <td className="px-3 py-2.5">{money(row.dueAmount)}</td>
+                      <td className="px-3 py-2.5">{row.status}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={5} className="px-3 py-8 text-center text-slate-400">
+                      {studentId ? "No installment data returned for this student." : "Select a student to load installments."}
+                    </td>
+                  </tr>
+                )}
+              </FinanceTable>
+            </div>
           </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-xs font-bold text-slate-800">Unpaid Installments</h3>
-              <FinanceButton
-                variant="secondary"
-                onClick={() => setSelectedPeriods(installmentsList.map((row) => row.key))}
-              >
-                Select All
+          <div className="space-y-3 border border-slate-200 rounded-xl p-3">
+            <div className="grid grid-cols-3 gap-2">
+              <FinanceField label="Amount">
+                <input type="number" min="0" value={chargeAmount} onChange={(event) => setChargeAmount(event.target.value)} className={financeFieldClass} />
+              </FinanceField>
+              <FinanceField label="Concession">
+                <select
+                  value={concessionId}
+                  onChange={(event) => {
+                    const nextId = event.target.value;
+                    const nextRow = concessionRows.find(
+                      (row) => String(row.id) === String(nextId),
+                    );
+                    setConcessionId(nextId);
+                    applySelectedAmount(selectedPeriods, concessionValueFor(nextRow));
+                  }}
+                  className={financeFieldClass}
+                >
+                  <option value="">Select Concession</option>
+                  {concessionRows.map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.title} · {row.discountType} {row.value}
+                    </option>
+                  ))}
+                </select>
+              </FinanceField>
+              <FinanceField label="Payable(Amount - Concession)">
+                <input readOnly value={payable} className={`${financeFieldClass} bg-slate-50`} />
+              </FinanceField>
+            </div>
+
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <FinanceField label="Paid">
+                  <input type="number" min="0" value={paidAmount} onChange={(event) => setPaidAmount(event.target.value)} className={financeFieldClass} />
+                </FinanceField>
+              </div>
+              <FinanceButton variant="secondary" onClick={() => applySelectedAmount()} title="Calculate payable amount">
+                =
               </FinanceButton>
             </div>
-            <FinanceTable headers={["Select", "Installment", "Due Date", "Due", "Status"]}>
-              {installmentsList.length ? (
-                installmentsList.map((row) => (
-                  <tr key={row.key || row.id}>
-                    <td className="px-3 py-2.5">
-                      <input
-                        type="checkbox"
-                        checked={selectedPeriods.includes(row.key)}
-                        onChange={() => togglePeriod(row.key)}
-                        className="h-4 w-4 accent-[#4834b8]"
-                      />
-                    </td>
-                    <td className="px-3 py-2.5">{row.label || row.title || row.key}</td>
-                    <td className="px-3 py-2.5">{dateValue(row.dueDate)}</td>
-                    <td className="px-3 py-2.5">{money(row.dueAmount)}</td>
-                    <td className="px-3 py-2.5">{row.status}</td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={5} className="px-3 py-8 text-center text-slate-400">
-                    {studentId ? "No installment data returned for this student." : "Select a student to load installments."}
-                  </td>
-                </tr>
-              )}
-            </FinanceTable>
-          </div>
+            <div className="text-[11px] text-slate-600">
+              Due (Payable - Paid): <span className="font-bold text-rose-600">{money(dueAfterPayment)}</span>
+            </div>
 
-          <div className="space-y-3 border border-slate-200 rounded-lg p-3">
-            <FinanceField label="Amount" required>
-              <input type="number" min="0" value={amount} onChange={(event) => setAmount(event.target.value)} className={financeFieldClass} />
-            </FinanceField>
-            <FinanceField label="Payment Mode" required>
-              <select value={paymentMode} onChange={(event) => setPaymentMode(event.target.value)} className={financeFieldClass}>
-                {REF_PAYMENT_MODES.map((mode) => (
-                  <option key={mode} value={mode}>{mode}</option>
-                ))}
-              </select>
-            </FinanceField>
-            <FinanceField label="Payment Date" required>
-              <input type="date" value={paidDate} onChange={(event) => setPaidDate(event.target.value)} className={financeFieldClass} />
-            </FinanceField>
-            <FinanceField label="Reference / Remarks">
-              <textarea rows={3} value={remarks} onChange={(event) => setRemarks(event.target.value)} className={financeFieldClass} placeholder="UTR, cheque no or narration" />
-            </FinanceField>
-            <FinanceButton className="w-full" disabled={collecting} onClick={collect}>
-              <Receipt size={13} /> {collecting ? "Collecting…" : "Collect Fee"}
-            </FinanceButton>
+            <div className="border-t border-slate-200 pt-3 space-y-3">
+              <FinanceField label="School Receipt No">
+                <input
+                  value={schoolReceiptNo}
+                  onChange={(event) => setSchoolReceiptNo(event.target.value)}
+                  className={financeFieldClass}
+                  placeholder="School Receipt No"
+                />
+              </FinanceField>
+              <FinanceField label="Payment Mode" required>
+                <select value={paymentMode} onChange={(event) => setPaymentMode(event.target.value)} className={financeFieldClass}>
+                  <option value="">Select Payment Mode</option>
+                  {REF_PAYMENT_MODES.map((mode) => (
+                    <option key={mode} value={mode}>{mode}</option>
+                  ))}
+                </select>
+              </FinanceField>
+              <FinanceField label="Payment Date" required>
+                <input type="date" value={paidDate} onChange={(event) => setPaidDate(event.target.value)} className={financeFieldClass} />
+              </FinanceField>
+              <FinanceField label="Payment Note">
+                <textarea rows={3} value={remarks} onChange={(event) => setRemarks(event.target.value)} className={financeFieldClass} placeholder="UTR, cheque no or narration" />
+              </FinanceField>
+              <label className="flex items-start gap-2 text-[11px] text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={keepDetails}
+                  onChange={(event) => setKeepDetails(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-[#4834b8]"
+                />
+                Keep same payment detail for the next fee payment
+              </label>
+              <div className="flex gap-2">
+                <FinanceButton className="flex-1" disabled={collecting} onClick={collect}>
+                  <Receipt size={13} /> {collecting ? "Taking Fee…" : "Take Fee"}
+                </FinanceButton>
+                <FinanceButton variant="secondary" onClick={reset}>
+                  Reset
+                </FinanceButton>
+              </div>
+            </div>
           </div>
         </div>
       </ReferencePanel>
@@ -2418,6 +2673,248 @@ export default function ReferenceFeeDesk() {
     );
   }
 
+  function FeeMisScreen() {
+    const [viewMode, setViewMode] = useState("chart");
+    const today = useMemo(() => todayISO(), []);
+    const sessionYear =
+      Number(String(ACADEMIC_SESSION).slice(0, 4)) || new Date().getFullYear();
+    const sessionStart = `${sessionYear}-04-01`;
+    const sessionEnd = `${sessionYear + 1}-03-31`;
+    const currentMonth = today.slice(0, 7);
+    const currentMonthLabel = new Date(`${currentMonth}-01T00:00:00`).toLocaleString(
+      "en",
+      { month: "long" },
+    );
+
+    const receiptDateKey = (value) => {
+      const raw = String(value || "");
+      if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+      const parsed = new Date(value);
+      if (Number.isNaN(parsed.getTime())) return "";
+      return new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 10);
+    };
+    const receiptAmount = (row) =>
+      numeric(row.amountPaid ?? row.amount ?? row.total ?? 0);
+    const receiptKey = (row) =>
+      receiptDateKey(row.paidDate || row.createdAt || row.date || row.paymentDate);
+
+    const summary = useMemo(() => {
+      let todayCollection = 0;
+      let monthCollection = 0;
+      let sessionCollection = 0;
+      activeReceipts.forEach((row) => {
+        const dateKey = receiptKey(row);
+        if (!dateKey) return;
+        const amount = receiptAmount(row);
+        if (dateKey === today) todayCollection += amount;
+        if (dateKey.startsWith(currentMonth)) monthCollection += amount;
+        if (dateKey >= sessionStart && dateKey <= sessionEnd) {
+          sessionCollection += amount;
+        }
+      });
+      const receiptDiscount = activeReceipts.reduce(
+        (sum, row) =>
+          sum + numeric(row.discountAmount ?? row.discount ?? row.concessionAmount),
+        0,
+      );
+      const activeConcessions = studentConcessions.filter(
+        (row) => String(row.status || "Active").toLowerCase() !== "removed",
+      );
+      const concessionDiscount = activeConcessions.reduce(
+        (sum, row) => sum + numeric(row.discountAmount ?? row.amount ?? row.value),
+        0,
+      );
+      return {
+        todayCollection,
+        monthCollection,
+        sessionCollection,
+        totalDiscount: receiptDiscount || concessionDiscount,
+        discountHint: receiptDiscount ? "From receipt ledger" : "Active concessions",
+      };
+    }, [activeReceipts, studentConcessions, today, currentMonth, sessionStart, sessionEnd]);
+
+    const monthRows = useMemo(() => {
+      const keys = [];
+      for (let month = 4; month <= 12; month += 1) {
+        keys.push(`${sessionYear}-${String(month).padStart(2, "0")}`);
+      }
+      for (let month = 1; month <= 3; month += 1) {
+        keys.push(`${sessionYear + 1}-${String(month).padStart(2, "0")}`);
+      }
+      return keys.map((key) => ({
+        key,
+        label: new Date(`${key}-01T00:00:00`).toLocaleString("en", {
+          month: "short",
+        }),
+        amount: activeReceipts.reduce(
+          (sum, row) => (receiptKey(row).startsWith(key) ? sum + receiptAmount(row) : sum),
+          0,
+        ),
+      }));
+    }, [activeReceipts, sessionYear]);
+
+    const lastTenDays = useMemo(() => {
+      const end = new Date(`${today}T00:00:00Z`);
+      return Array.from({ length: 10 }, (_, index) => {
+        const day = new Date(end);
+        day.setUTCDate(day.getUTCDate() - (9 - index));
+        const key = day.toISOString().slice(0, 10);
+        return {
+          key,
+          label: key.slice(5),
+          amount: activeReceipts.reduce(
+            (sum, row) => (receiptKey(row) === key ? sum + receiptAmount(row) : sum),
+            0,
+          ),
+        };
+      });
+    }, [activeReceipts, today]);
+
+    const CollectionChart = ({ rows, title }) => {
+      const max = Math.max(...rows.map((row) => row.amount), 1);
+      return (
+        <div className="border border-slate-200 rounded-lg p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h3 className="text-xs font-bold text-slate-800">{title}</h3>
+            <span className="text-[10px] text-slate-500">
+              Total {money(rows.reduce((sum, row) => sum + row.amount, 0))}
+            </span>
+          </div>
+          {viewMode === "list" ? (
+            <FinanceTable headers={["Period", "Collection"]}>
+              {rows.map((row) => (
+                <tr key={row.key}>
+                  <td className="px-3 py-2.5">{row.key}</td>
+                  <td className="px-3 py-2.5 font-semibold">{money(row.amount)}</td>
+                </tr>
+              ))}
+            </FinanceTable>
+          ) : (
+            <div className="overflow-x-auto">
+              <div className="min-w-[420px]">
+                <div className="h-32 flex items-end gap-1.5">
+                  {rows.map((row) => (
+                    <div
+                      key={row.key}
+                      className="flex-1 h-full flex flex-col justify-end"
+                      title={`${row.key}: ${money(row.amount)}`}
+                    >
+                      <div
+                        className="mx-auto w-full max-w-[28px] rounded-t bg-[#4834b8] hover:bg-[#5b46d6]"
+                        style={{
+                          height: `${Math.max(row.amount ? 4 : 2, (row.amount / max) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="flex gap-1.5 mt-1.5 border-t border-slate-100 pt-1.5">
+                  {rows.map((row) => (
+                    <div
+                      key={row.key}
+                      className="flex-1 min-w-0 text-center text-[9px] text-slate-500 truncate"
+                      title={row.key}
+                    >
+                      {row.label}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <FinanceStatCard
+            label="Today collection"
+            value={money(summary.todayCollection)}
+            hint={today}
+            tone="green"
+          />
+          <FinanceStatCard
+            label={`${currentMonthLabel} collection`}
+            value={money(summary.monthCollection)}
+            hint={currentMonth}
+            tone="indigo"
+          />
+          <FinanceStatCard
+            label={`${sessionYear}-${sessionYear + 1} collection`}
+            value={money(summary.sessionCollection)}
+            hint={`${sessionStart} to ${sessionEnd}`}
+            tone="green"
+          />
+          <FinanceStatCard
+            label="Total Discount"
+            value={money(summary.totalDiscount)}
+            hint={summary.discountHint}
+            tone="red"
+          />
+        </div>
+
+        <ReferencePanel
+          title="Fee MIS Overview"
+          description="Reference-style collection dashboard derived from the live fee ledger and local concession register."
+          actions={[
+            <FinanceButton
+              key="take-fee"
+              onClick={() => goToScreen("payment", "installmentpayment")}
+            >
+              <Receipt size={13} /> Take Fee
+            </FinanceButton>,
+            <FinanceButton
+              key="reports"
+              variant="secondary"
+              onClick={() => goToScreen("reports", "reports")}
+            >
+              <FileText size={13} /> Reports
+            </FinanceButton>,
+          ]}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="text-[11px] text-slate-500">
+              Showing {activeReceipts.length} active receipt(s) and{" "}
+              {studentConcessions.length} concession assignment(s).
+            </div>
+            <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className={`px-2.5 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                  viewMode === "list"
+                    ? "bg-[#4834b8] text-white"
+                    : "text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                <List size={12} /> Display in list
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("chart")}
+                className={`px-2.5 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                  viewMode === "chart"
+                    ? "bg-[#4834b8] text-white"
+                    : "text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                <BarChart3 size={12} /> Display in chart
+              </button>
+            </div>
+          </div>
+          <div className="grid xl:grid-cols-2 gap-4">
+            <CollectionChart rows={monthRows} title="Month wise fees collection" />
+            <CollectionChart rows={lastTenDays} title="Last 10 days Fees collection" />
+          </div>
+        </ReferencePanel>
+      </div>
+    );
+  }
+
   function ReportsScreen() {
     const [selectedReportKey, setSelectedReportKey] = useState("dailycollection");
     const [fromDate, setFromDate] = useState("");
@@ -2628,6 +3125,8 @@ export default function ReferenceFeeDesk() {
 
   const renderScreen = () => {
     switch (screen) {
+      case "feemis":
+        return <FeeMisScreen />;
       case "installments":
         return <InstallmentsScreen />;
       case "feecategory":
@@ -2714,9 +3213,15 @@ export default function ReferenceFeeDesk() {
     <FinanceOfficeShell
       active="fee_management"
       breadcrumbTitle="Fee Management"
-      eyebrow={`Session ${ACADEMIC_SESSION} · Reference-style Fee Workspace`}
-      title="Fee Management Workspace"
-      description="Fee masters, payments, cheques, concessions, refunds, vouchers and reports inside the existing Finance & Office area."
+      eyebrow={`Session ${ACADEMIC_SESSION} · ${
+        isFeeMisOverview ? "Fee MIS" : "Reference-style Fee Workspace"
+      }`}
+      title={isFeeMisOverview ? "Fee MIS Overview" : "Fee Management Workspace"}
+      description={
+        isFeeMisOverview
+          ? "Collection summary and monthly trends derived from the live fee ledger and local concession register."
+          : "Fee masters, payments, cheques, concessions, refunds, vouchers and reports inside the existing Finance & Office area."
+      }
       headerActions={
         <>
           <FinanceButton variant="secondary" onClick={goToClassic}>
@@ -2728,91 +3233,97 @@ export default function ReferenceFeeDesk() {
         </>
       }
     >
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <FinanceStatCard
-          label="Active Receipts"
-          value={activeReceipts.length}
-          tone="green"
-        />
-        <FinanceStatCard
-          label="Collected"
-          value={money(
-            activeReceipts.reduce(
-              (sum, row) => sum + numeric(row.amountPaid ?? row.amount),
-              0,
-            ),
-          )}
-          tone="indigo"
-        />
-        <FinanceStatCard label="Defaulters" value={defaulters.length} tone="red" />
-        <FinanceStatCard
-          label="Local Registers"
-          value={
-            installments.length +
-            feeTypes.length +
-            cheques.length +
-            concessions.length
-          }
-          hint="Persisted in this browser"
-        />
-      </div>
+      {!isFeeMisOverview && (
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <FinanceStatCard
+              label="Active Receipts"
+              value={activeReceipts.length}
+              tone="green"
+            />
+            <FinanceStatCard
+              label="Collected"
+              value={money(
+                activeReceipts.reduce(
+                  (sum, row) => sum + numeric(row.amountPaid ?? row.amount),
+                  0,
+                ),
+              )}
+              tone="indigo"
+            />
+            <FinanceStatCard label="Defaulters" value={defaulters.length} tone="red" />
+            <FinanceStatCard
+              label="Local Registers"
+              value={
+                installments.length +
+                feeTypes.length +
+                cheques.length +
+                concessions.length
+              }
+              hint="Persisted in this browser"
+            />
+          </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="flex flex-wrap items-center gap-1 p-2 border-b border-slate-200">
-          {REF_FEE_GROUPS_CONFIG.map((item) => {
-            const Icon =
-              item.key === "payment" || item.key === "bulk"
-                ? Banknote
-                : item.key === "reports"
-                  ? FileText
-                  : item.key === "cheque"
-                    ? Receipt
-                    : item.key === "concession" || item.key === "refund"
-                      ? ShieldCheck
-                      : item.key === "voucher"
-                        ? Banknote
-                        : Users;
-            const active = item.key === group;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => goToScreen(item.key, DEFAULT_SCREEN[item.key])}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                  active
-                    ? "bg-[#4834b8] text-white"
-                    : "text-slate-600 hover:bg-slate-50"
-                }`}
-              >
-                <Icon size={13} />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-        <div className="flex flex-wrap items-center gap-1 px-2 py-2 bg-slate-50">
-          {groupConfig.screens.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => goToScreen(groupConfig.key, item.key)}
-              className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold cursor-pointer ${
-                item.key === screenConfig.key
-                  ? "bg-white text-[#4834b8] border border-indigo-200 shadow-sm"
-                  : "text-slate-500 hover:text-slate-800"
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </div>
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="flex flex-wrap items-center gap-1 p-2 border-b border-slate-200">
+              {REF_FEE_GROUPS_CONFIG.map((item) => {
+                const Icon =
+                  item.key === "mis"
+                    ? BarChart3
+                    : item.key === "payment" || item.key === "bulk"
+                      ? Banknote
+                      : item.key === "reports"
+                        ? FileText
+                        : item.key === "cheque"
+                          ? Receipt
+                          : item.key === "concession" || item.key === "refund"
+                            ? ShieldCheck
+                            : item.key === "voucher"
+                              ? Banknote
+                              : Users;
+                const active = item.key === group;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => goToScreen(item.key, DEFAULT_SCREEN[item.key])}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                      active
+                        ? "bg-[#4834b8] text-white"
+                        : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    <Icon size={13} />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center gap-1 px-2 py-2 bg-slate-50">
+              {groupConfig.screens.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => goToScreen(groupConfig.key, item.key)}
+                  className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold cursor-pointer ${
+                    item.key === screenConfig.key
+                      ? "bg-white text-[#4834b8] border border-indigo-200 shadow-sm"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
-      <div className="flex items-center gap-2 text-[11px] text-slate-500">
-        <span className="font-bold text-slate-700">{groupConfig.label}</span>
-        <span>/</span>
-        <span>{screenConfig.label}</span>
-      </div>
+          <div className="flex items-center gap-2 text-[11px] text-slate-500">
+            <span className="font-bold text-slate-700">{groupConfig.label}</span>
+            <span>/</span>
+            <span>{screenConfig.label}</span>
+          </div>
+        </>
+      )}
 
       {renderScreen()}
     </FinanceOfficeShell>

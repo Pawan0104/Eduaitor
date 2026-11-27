@@ -118,6 +118,9 @@ const MENU_ICONS = {
   "Fee Defaulters": FileBarChart,
   "Fee History": Receipt,
   "Fee Management": Wallet,
+  "Fee MIS Overview": ChartNoAxesCombined,
+  "Fee Payment": Receipt,
+  "Fee Reports": FileBarChart,
   "Fee Report": FileBarChart,
   "Fee Structure": FileText,
   Fees: Wallet,
@@ -208,6 +211,19 @@ const MENU_ICONS = {
 const getItemIcon = (item, size = 16) => {
   const Icon = MENU_ICONS[item?.name] || CircleHelp;
   return <Icon size={size} strokeWidth={1.8} aria-hidden="true" />;
+};
+
+// Menu targets may carry query state (for example the reference fee screens).
+// Active styling should follow the route only, not its view parameters.
+const routePathOnly = (path = "") => String(path).split("?")[0];
+
+const searchParamsEqual = (currentSearch = "", targetPath = "") => {
+  const current = new URLSearchParams(currentSearch);
+  const target = new URLSearchParams(String(targetPath).split("?")[1] || "");
+  for (const [key, value] of target.entries()) {
+    if (current.get(key) !== value) return false;
+  }
+  return true;
 };
 
 // ── WORK-BASED NAVIGATION GROUPS ──────────────────────────────────────────────
@@ -508,6 +524,24 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
 
   const subscribedModules = user?.subscribed_modules || [];
   const needsModuleCheck = role !== "super_admin";
+
+  // The top-bar role switcher previews dashboard data only. It must not remove
+  // Finance & Office navigation once the school role arrives asynchronously.
+  const privilegedLogin = role === "super_admin" || role === "school_admin";
+  const FINANCE_MODULE_KEYS = ["fees", "commerce", "certificates", "documents"];
+
+  const loginAllowsModule = (moduleKey) => {
+    if (!moduleKey) return true;
+    if (privilegedLogin) return true;
+    return (
+      (user?.permissions || []).includes(moduleKey) ||
+      subscribedModules.includes(moduleKey)
+    );
+  };
+
+  const isFinanceMenuTarget = (item) =>
+    item?.group === "finance" || FINANCE_MODULE_KEYS.includes(item?.module);
+
   const activeRolePermissions = activeSchoolRole?.permissions || null;
   const previewRoleUser = activeRolePermissions
     ? {
@@ -570,6 +604,11 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
 
   const activeRoleAllowsMenuItem = (item) => {
     if (!activeRolePermissions) return true;
+    // Finance & Office links follow the signed-in account. A previewed school
+    // role must not hide them a few seconds after page load.
+    if (isFinanceMenuTarget(item) && loginAllowsModule(item?.module)) {
+      return true;
+    }
     if (previewRoleUser && item?.path && !canAccessRoute(previewRoleUser, item.path)) {
       return false;
     }
@@ -587,6 +626,9 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
   const hasModule = (moduleKey) => {
     if (!needsModuleCheck) return true;
     if (!moduleKey) return true;
+    if (FINANCE_MODULE_KEYS.includes(moduleKey) && loginAllowsModule(moduleKey)) {
+      return true;
+    }
     if (activeRolePermissions) return activeRolePermissions.includes(moduleKey);
     return subscribedModules.includes(moduleKey);
   };
@@ -838,7 +880,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     // Finance & Office
     {
       name: "Fee Management",
-      path: "/school/fee-management",
+      path: "/school/fee-management?view=reference&group=mis&screen=feemis",
       module: "fees",
       group: "finance",
       testId: "sidebar-nav-module_fee_management",
@@ -1523,7 +1565,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
   const renderMenuItem = (item, index) => {
     const isSubscribed = hasModule(item.module);
     const isParentActive = item.children?.some(
-      (c) => location.pathname === c.path,
+      (c) => location.pathname === routePathOnly(c.path),
     );
     const variant = !isSubscribed
       ? "locked"
@@ -1580,7 +1622,12 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
               {item.children
                 .filter((child) => !child.module || hasModule(child.module))
                 .map((child, i) => {
-                  const isActive = location.pathname === child.path;
+                  const childPath = routePathOnly(child.path);
+                  const isActive =
+                    location.pathname === childPath &&
+                    child.path?.includes("?")
+                      ? searchParamsEqual(location.search, child.path)
+                      : location.pathname === childPath;
                   return (
                     <div
                       key={i}
@@ -1605,7 +1652,11 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       );
     }
 
-    const isActive = location.pathname === item.path;
+    const isActive =
+      location.pathname === routePathOnly(item.path) &&
+      item.path?.includes("?")
+        ? searchParamsEqual(location.search, item.path)
+        : location.pathname === item.path;
     const leafVariant = !isSubscribed
       ? "locked"
       : isActive
