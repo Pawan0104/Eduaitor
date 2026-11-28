@@ -6,6 +6,7 @@ import mongoose from "mongoose";
 
 import FeeNewAssignment from "../models/feeNewAssignment.js";
 import FeeNewAuditLog from "../models/feeNewAuditLog.js";
+import FeeNewConcession from "../models/feeNewConcession.js";
 import FeeNewCounter from "../models/feeNewCounter.js";
 import FeeNewDiscountRule from "../models/feeNewDiscountRule.js";
 import FeeNewDue from "../models/feeNewDue.js";
@@ -82,6 +83,49 @@ export function deriveDueStatus(due) {
   if (Number.isFinite(dueDate) && dueDate < Date.now()) return "overdue";
   if (paid - refunded > 0) return "partial";
   return "pending";
+}
+
+/**
+ * Authoritative due balance. Assignment discounts are already frozen into
+ * `netPaise`; student concessions are subtracted separately so they can be
+ * reversed without regenerating dues.
+ */
+export function dueOutstandingPaise(due) {
+  return Math.max(
+    0,
+    Number(due.netPaise || 0) -
+      Number(due.concessionPaise || 0) -
+      Number(due.paidPaise || 0) +
+      Number(due.refundedPaise || 0),
+  );
+}
+
+/** Persist the derived balance and status for one due. */
+async function syncDueAmounts(due, session = null) {
+  const outstandingPaise = dueOutstandingPaise(due);
+  const status = deriveDueStatus({ ...due, outstandingPaise });
+  await FeeNewDue.updateOne(
+    { _id: due._id, schoolId: due.schoolId },
+    { $set: { outstandingPaise, status } },
+    opts(session),
+  );
+  return outstandingPaise;
+}
+
+/** Accept either a strict rupee amount or an explicit paise integer. */
+function parseMoneyAmount(body, field = "amount") {
+  try {
+    if (
+      body?.amountPaise !== undefined &&
+      body?.amountPaise !== null &&
+      body?.amountPaise !== ""
+    ) {
+      return requirePaise(body.amountPaise, { field: "amountPaise" });
+    }
+    return toPaise(body?.[field], { field });
+  } catch (error) {
+    throw badRequest(error?.message || "Invalid concession amount");
+  }
 }
 
 /** Largest-remainder split weighted by integer paise values. */
@@ -868,6 +912,7 @@ export async function generateDues(req, body = {}) {
               originalPaise: row.originalPaise,
               discountPaise: row.discountPaise,
               netPaise: row.netPaise,
+              concessionPaise: 0,
               dueDate: row.dueDate,
               paidPaise: 0,
               refundedPaise: 0,
@@ -1010,12 +1055,7 @@ export async function collectFee(req, body = {}) {
       );
       if (!updated) throw conflict(`Due ${dueId} outstanding amount changed`);
 
-      const outstanding = Math.max(
-        0,
-        Number(updated.netPaise) -
-          Number(updated.paidPaise) +
-          Number(updated.refundedPaise),
-      );
+      const outstanding = dueOutstandingPaise(updated);
       const status = deriveDueStatus({
         ...updated.toObject(),
         outstandingPaise: outstanding,
@@ -1201,12 +1241,7 @@ export async function createRefund(req, body = {}) {
         { new: true, ...opts(session) },
       );
       if (!updatedDue) throw conflict("Linked due not found");
-      const outstanding = Math.max(
-        0,
-        Number(updatedDue.netPaise) -
-          Number(updatedDue.paidPaise) +
-          Number(updatedDue.refundedPaise),
-      );
+      const outstanding = dueOutstandingPaise(updatedDue);
       await FeeNewDue.updateOne(
         { _id: updatedDue._id, schoolId },
         {
@@ -1273,9 +1308,279 @@ export async function cancelReceipt(req, id, body = {}) {
   });
 }
 
+/* ─── Student concessions ─────────────────────────────────────── */
+
+async function concessionEligibleDues({
+  schoolId,
+  academicYear,
+  studentId,
+  headId,
+  session = null,
+}) {
+  const filter = {
+    schoolId,
+    academicYear,
+    studentId,
+    status: { $ne: "cancelled" },
+  };
+  if (headId) filter.headId = headId;
+  return FeeNewDue.find(filter, null, opts(session)).sort({
+    dueDate: 1,
+    createdAt: 1,
+  });
+}
+
+/** Apply a concession oldest-due-first and return the per-due allocations. */
+async function applyConcessionAllocations({
+  schoolId,
+  academicYear,
+  studentId,
+  headId,
+  amountPaise,
+  session = null,
+}) {
+  const dues = await concessionEligibleDues({
+    schoolId,
+    academicYear,
+    studentId,
+    headId,
+    session,
+  });
+  const capacity = dues.reduce(
+    (total, due) => total + dueOutstandingPaise(due),
+    0,
+  );
+  if (capacity < amountPaise) {
+    throw badRequest(
+      headId
+        ? "Concession amount exceeds this student's outstanding dues for the selected head"
+        : "Concession amount exceeds this student's outstanding dues",
+    );
+  }
+
+  const allocations = [];
+  let remaining = amountPaise;
+  for (const due of dues) {
+    if (remaining <= 0) break;
+    const available = dueOutstandingPaise(due);
+    if (available <= 0) continue;
+
+    const amount = Math.min(remaining, available);
+    const updated = await FeeNewDue.findOneAndUpdate(
+      {
+        _id: due._id,
+        schoolId,
+        concessionPaise: Number(due.concessionPaise || 0),
+        paidPaise: Number(due.paidPaise || 0),
+        refundedPaise: Number(due.refundedPaise || 0),
+      },
+      { $inc: { concessionPaise: amount } },
+      { new: true, ...opts(session) },
+    );
+    if (!updated) {
+      throw conflict("A due changed while applying this concession; please retry");
+    }
+    await syncDueAmounts(updated, session);
+    allocations.push({ dueId: updated._id, amountPaise: amount });
+    remaining -= amount;
+  }
+  return allocations;
+}
+
+/** Return previously granted concession amounts back onto their dues. */
+async function reverseConcessionAllocations({
+  schoolId,
+  allocations = [],
+  session = null,
+}) {
+  for (const allocation of allocations) {
+    const amount = Number(allocation.amountPaise || 0);
+    if (!amount) continue;
+    const updated = await FeeNewDue.findOneAndUpdate(
+      {
+        _id: allocation.dueId,
+        schoolId,
+        concessionPaise: { $gte: amount },
+      },
+      { $inc: { concessionPaise: -amount } },
+      { new: true, ...opts(session) },
+    );
+    if (!updated) {
+      throw conflict("A due changed while reversing this concession; please retry");
+    }
+    await syncDueAmounts(updated, session);
+  }
+}
+
+async function findStudentForConcession(schoolId, studentId) {
+  const student = await Student.findOne(
+    { _id: studentId, schoolId },
+    "classId",
+  ).lean();
+  if (!student) throw badRequest("Student not found for this school");
+  return student;
+}
+
+/** One-off discount for one student, consumed against that student's dues. */
+export async function createConcession(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const studentId = requireObjectId(body.studentId, "studentId");
+  const headId = optionalObjectId(body.headId, "headId");
+  const amountPaise = parseMoneyAmount(body);
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    throw badRequest("Concession amount must be greater than zero");
+  }
+  const reason = requireString(body.reason, "reason", { max: 300 });
+  const student = await findStudentForConcession(schoolId, studentId);
+  if (headId) await findOwned(FeeNewHead, headId, schoolId, "Fee head");
+
+  return withFeeNewTransaction(async (session) => {
+    const allocations = await applyConcessionAllocations({
+      schoolId,
+      academicYear: year,
+      studentId,
+      headId,
+      amountPaise,
+      session,
+    });
+    const doc = new FeeNewConcession({
+      schoolId,
+      academicYear: year,
+      studentId,
+      classId: student.classId || null,
+      headId,
+      amountPaise,
+      appliedPaise: amountPaise,
+      reason,
+      status: "active",
+      allocations,
+      createdBy: actorFromReq(req),
+    });
+    await doc.save(opts(session));
+    await writeFeeNewAudit(req, {
+      action: "concession_created",
+      entityType: "FeeNewConcession",
+      entityId: doc._id,
+      summary: `Concession of ${amountPaise} paise for student ${studentId}`,
+    }, session);
+    return doc;
+  });
+}
+
+/** Edit an active concession: reverse the old allocation, then reapply. */
+export async function updateConcession(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const hasAmount =
+    (body.amountPaise !== undefined &&
+      body.amountPaise !== null &&
+      body.amountPaise !== "") ||
+    (body.amount !== undefined && body.amount !== null && body.amount !== "");
+  const hasReason = body.reason !== undefined;
+  const headProvided = body.headId !== undefined;
+  const requestedHeadId = headProvided
+    ? optionalObjectId(body.headId, "headId")
+    : null;
+  if (requestedHeadId) {
+    await findOwned(FeeNewHead, requestedHeadId, schoolId, "Fee head");
+  }
+
+  return withFeeNewTransaction(async (session) => {
+    const doc = await findOwned(
+      FeeNewConcession,
+      id,
+      schoolId,
+      "Concession",
+      session,
+    );
+    if (doc.status !== "active") {
+      throw conflict("Cancelled concessions cannot be edited");
+    }
+
+    const amountPaise = hasAmount
+      ? parseMoneyAmount(body)
+      : Number(doc.amountPaise);
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+      throw badRequest("Concession amount must be greater than zero");
+    }
+    const headId = headProvided ? requestedHeadId : doc.headId;
+    const reason = hasReason
+      ? requireString(body.reason, "reason", { max: 300 })
+      : doc.reason;
+
+    await reverseConcessionAllocations({
+      schoolId,
+      allocations: doc.allocations,
+      session,
+    });
+    const allocations = await applyConcessionAllocations({
+      schoolId,
+      academicYear: doc.academicYear,
+      studentId: doc.studentId,
+      headId,
+      amountPaise,
+      session,
+    });
+
+    doc.headId = headId;
+    doc.amountPaise = amountPaise;
+    doc.appliedPaise = amountPaise;
+    doc.reason = reason;
+    doc.allocations = allocations;
+    await doc.save(opts(session));
+
+    await writeFeeNewAudit(req, {
+      action: "concession_updated",
+      entityType: "FeeNewConcession",
+      entityId: doc._id,
+      summary: `Concession updated to ${amountPaise} paise for student ${doc.studentId}`,
+    }, session);
+    return doc;
+  });
+}
+
+/** Cancel an active concession and restore its applied amount to the dues. */
+export async function cancelConcession(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const reason = requireString(body.reason, "reason", { max: 300 });
+
+  return withFeeNewTransaction(async (session) => {
+    const doc = await findOwned(
+      FeeNewConcession,
+      id,
+      schoolId,
+      "Concession",
+      session,
+    );
+    if (doc.status === "cancelled") {
+      throw conflict("Concession is already cancelled");
+    }
+
+    await reverseConcessionAllocations({
+      schoolId,
+      allocations: doc.allocations,
+      session,
+    });
+    doc.status = "cancelled";
+    doc.cancellationReason = reason;
+    doc.cancelledBy = actorFromReq(req);
+    doc.cancelledAt = new Date();
+    await doc.save(opts(session));
+
+    await writeFeeNewAudit(req, {
+      action: "concession_cancelled",
+      entityType: "FeeNewConcession",
+      entityId: doc._id,
+      summary: `Cancelled ${doc.appliedPaise} paise concession for student ${doc.studentId}`,
+    }, session);
+    return doc;
+  });
+}
+
 /** Shared DB handles for report composition. */
 export const feeNewModels = {
   FeeNewAssignment,
+  FeeNewConcession,
   FeeNewDue,
   FeeNewPayment,
   FeeNewPaymentAllocation,

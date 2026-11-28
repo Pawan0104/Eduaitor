@@ -6,6 +6,7 @@
  */
 import FeeNewAssignment from "../models/feeNewAssignment.js";
 import FeeNewAuditLog from "../models/feeNewAuditLog.js";
+import FeeNewConcession from "../models/feeNewConcession.js";
 import FeeNewDue from "../models/feeNewDue.js";
 import FeeNewHead from "../models/feeNewHead.js";
 import FeeNewPayment from "../models/feeNewPayment.js";
@@ -245,6 +246,7 @@ async function outstandingReport(schoolId, query, paging) {
         headName: due.headName,
         label: due.label,
         netPaise: due.netPaise,
+        concessionPaise: due.concessionPaise || 0,
         paidPaise: due.paidPaise,
         refundedPaise: due.refundedPaise,
         outstandingPaise: due.outstandingPaise,
@@ -316,36 +318,85 @@ async function defaultersReport(schoolId, query, paging) {
 }
 
 async function discountReport(schoolId, query, paging) {
-  const filter = { schoolId, "approval.status": "approved" };
-  Object.assign(filter, dateRangeFilter(query, "createdAt"));
+  const dateFilter = dateRangeFilter(query, "createdAt");
+  const assignmentFilter = {
+    schoolId,
+    "approval.status": "approved",
+    ...dateFilter,
+  };
+  const concessionFilter = { schoolId, status: "active", ...dateFilter };
   if (query.studentId) {
-    filter.studentId = requireObjectId(query.studentId, "studentId");
+    const studentId = requireObjectId(query.studentId, "studentId");
+    assignmentFilter.studentId = studentId;
+    concessionFilter.studentId = studentId;
   }
   if (query.classId) {
-    filter.classId = requireObjectId(query.classId, "classId");
+    const classId = requireObjectId(query.classId, "classId");
+    assignmentFilter.classId = classId;
+    concessionFilter.classId = classId;
   }
   if (query.headId) {
-    filter["snapshot.lines.headId"] = requireObjectId(query.headId, "headId");
+    const headId = requireObjectId(query.headId, "headId");
+    assignmentFilter["snapshot.lines.headId"] = headId;
+    concessionFilter.headId = headId;
   }
 
-  const assignments = await FeeNewAssignment.find(filter).lean();
+  const [assignments, concessions] = await Promise.all([
+    FeeNewAssignment.find(assignmentFilter).lean(),
+    FeeNewConcession.find(concessionFilter).lean(),
+  ]);
+
+  const headIds = new Set();
+  for (const assignment of assignments) {
+    for (const line of assignment.snapshot?.lines || []) {
+      if (line.headId) headIds.add(String(line.headId));
+    }
+  }
+  for (const concession of concessions) {
+    if (concession.headId) headIds.add(String(concession.headId));
+  }
+  const heads = await FeeNewHead.find(
+    { schoolId, _id: { $in: [...headIds] } },
+    "name",
+  ).lean();
+  const headMap = new Map(heads.map((head) => [String(head._id), head.name]));
+
   const rows = [];
   for (const assignment of assignments) {
     for (const line of assignment.snapshot?.lines || []) {
       if (!line.discountPaise) continue;
       if (query.headId && String(line.headId) !== String(query.headId)) continue;
       rows.push({
+        kind: "assignment_discount",
         assignmentId: assignment._id,
         studentId: assignment.studentId,
         classId: assignment.classId,
         headId: line.headId,
-        headName: line.headName,
+        headName: line.headName || headMap.get(String(line.headId)) || "",
         discountPaise: line.discountPaise,
         originalPaise: line.originalPaise,
         netPaise: line.netPaise,
         createdAt: assignment.createdAt,
       });
     }
+  }
+  for (const concession of concessions) {
+    if (!concession.appliedPaise) continue;
+    rows.push({
+      kind: "student_concession",
+      concessionId: concession._id,
+      studentId: concession.studentId,
+      classId: concession.classId,
+      headId: concession.headId,
+      headName: concession.headId
+        ? headMap.get(String(concession.headId)) || ""
+        : "All heads",
+      discountPaise: concession.appliedPaise,
+      amountPaise: concession.appliedPaise,
+      reason: concession.reason,
+      status: concession.status,
+      createdAt: concession.createdAt,
+    });
   }
   rows.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const paged = pageSlice(rows, paging.page, paging.limit, paging.skip);
@@ -438,13 +489,15 @@ async function ledgerReport(schoolId, query, paging) {
   const studentId = requireObjectId(query.studentId, "studentId");
   const dateFilter = dateRangeFilter(query, "date");
 
-  const [assignments, dues, payments, allocations, refunds] = await Promise.all([
-    FeeNewAssignment.find({ schoolId, studentId }).lean(),
-    FeeNewDue.find({ schoolId, studentId }).lean(),
-    FeeNewPayment.find({ schoolId, studentId, status: "settled" }).lean(),
-    FeeNewPaymentAllocation.find({ schoolId, studentId }).lean(),
-    FeeNewRefund.find({ schoolId, studentId }).lean(),
-  ]);
+  const [assignments, dues, payments, allocations, refunds, concessions] =
+    await Promise.all([
+      FeeNewAssignment.find({ schoolId, studentId }).lean(),
+      FeeNewDue.find({ schoolId, studentId }).lean(),
+      FeeNewPayment.find({ schoolId, studentId, status: "settled" }).lean(),
+      FeeNewPaymentAllocation.find({ schoolId, studentId }).lean(),
+      FeeNewRefund.find({ schoolId, studentId }).lean(),
+      FeeNewConcession.find({ schoolId, studentId, status: "active" }).lean(),
+    ]);
 
   const rows = [];
   const inRange = (date) => {
@@ -518,6 +571,20 @@ async function ledgerReport(schoolId, query, paging) {
       description: `${refund.type}: ${refund.reason}`,
       amountPaise: refund.amountPaise,
       signedPaise: refund.amountPaise,
+    });
+  }
+
+  for (const concession of concessions) {
+    if (!inRange(concession.createdAt)) continue;
+    rows.push({
+      kind: "concession",
+      date: concession.createdAt,
+      referenceId: concession._id,
+      description: `Student concession: ${concession.reason}`,
+      amountPaise: concession.appliedPaise,
+      creditPaise: concession.appliedPaise,
+      signedPaise: -concession.appliedPaise,
+      status: concession.status,
     });
   }
 

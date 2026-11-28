@@ -6,8 +6,10 @@ import express from "express";
 
 import {
   approveFeeNewAssignment,
+  cancelFeeNewConcession,
   cancelFeeNewReceipt,
   createCategory,
+  createFeeNewConcession,
   createCollection,
   createDiscountRule,
   createEnrollment,
@@ -32,6 +34,7 @@ import {
   listAssignments,
   listCategories,
   listCollections,
+  listConcessions,
   listDiscountRules,
   listDues,
   listEnrollments,
@@ -40,7 +43,9 @@ import {
   listRefunds,
   listStructures,
   publishFeeStructure,
+  seedFeeNewDemoData,
   updateFeeNewAssignment,
+  updateFeeNewConcession,
   updateCategory,
   updateDiscountRule,
   updateEnrollment,
@@ -58,6 +63,9 @@ router.use(
   requireRoles("school_admin", "staff_admin"),
   checkModuleAccess("fees"),
 );
+
+/** Idempotent sample-data loader (static route, before any :id routes). */
+router.post("/demo/seed", seedFeeNewDemoData);
 
 /** Meta / dropdowns (school scoped, sanitized). */
 router.get("/meta", getMeta);
@@ -91,6 +99,12 @@ router.get("/discount-rules", listDiscountRules);
 router.post("/discount-rules", createDiscountRule);
 router.put("/discount-rules/:id", updateDiscountRule);
 router.delete("/discount-rules/:id", deleteDiscountRule);
+
+/** One-off concessions granted to an individual student. */
+router.get("/concessions", listConcessions);
+router.post("/concessions", createFeeNewConcession);
+router.put("/concessions/:id", updateFeeNewConcession);
+router.post("/concessions/:id/cancel", cancelFeeNewConcession);
 
 /** Transport / hostel enrollments. */
 router.get("/enrollments", listEnrollments);

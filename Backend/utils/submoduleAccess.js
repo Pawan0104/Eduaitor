@@ -4,6 +4,14 @@ import { findSubmoduleForApi } from "../constants/submodules.js";
 
 const PRIVILEGED_ROLES = ["super_admin", "school_admin"];
 
+// The merged workspace is a second front-end over the same isolated fee-new
+// API. Treat either grant as sufficient so granular staff roles can use both
+// entry points without duplicating the fee-new routes.
+const FEE_NEW_ALIASES = {
+  "finance.feeManagementNew": "finance.feeManagementMerged",
+  "finance.feeManagementMerged": "finance.feeManagementNew",
+};
+
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
 /** Read the freshest role/person permissions for the authenticated user. */
@@ -78,10 +86,14 @@ export const enforceSubmoduleAccess = async (req, res, next) => {
       return next();
     }
 
+    const acceptedIds = [submodule.id];
+    const aliasId = FEE_NEW_ALIASES[submodule.id];
+    if (aliasId) acceptedIds.push(aliasId);
+
     const granted =
       fresh.submodulePermissions.includes("*") ||
       fresh.submodulePermissions.includes("all") ||
-      fresh.submodulePermissions.includes(submodule.id) ||
+      acceptedIds.some((id) => fresh.submodulePermissions.includes(id)) ||
       (submodule.module && fresh.submodulePermissions.includes(submodule.module));
 
     if (!granted) {

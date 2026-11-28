@@ -5,6 +5,7 @@
 import Class from "../models/class.js";
 import FeeNewAssignment from "../models/feeNewAssignment.js";
 import FeeNewCategory from "../models/feeNewCategory.js";
+import FeeNewConcession from "../models/feeNewConcession.js";
 import FeeNewDiscountRule from "../models/feeNewDiscountRule.js";
 import FeeNewDue from "../models/feeNewDue.js";
 import FeeNewHead from "../models/feeNewHead.js";
@@ -16,17 +17,21 @@ import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
 import Student from "../models/student.js";
 
 import {
+  approveAssignment,
+  cancelConcession,
   cancelReceipt,
   collectFee,
   createAssignment,
+  createConcession,
   createRefund,
   generateDues,
   publishStructure,
   updateAssignment,
-  approveAssignment,
+  updateConcession,
   writeFeeNewAudit,
 } from "../services/feeNewService.js";
 import { buildFeeNewReport } from "../services/feeNewReportService.js";
+import { seedMergedDemoData } from "../services/feeNewDemoSeedService.js";
 import { requirePaise, toPaise } from "../utils/feeNewMoney.js";
 import {
   academicYearFromReq,
@@ -659,6 +664,53 @@ export const deleteDiscountRule = feeNewAsyncHandler(async (req, res) => {
   feeNewMessage(res, "Discount rule deleted");
 });
 
+/* ─── Student concessions ─────────────────────────────────────── */
+
+export const listConcessions = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const paging = parseFeeNewPagination(req.query);
+  const filter = {
+    schoolId,
+    ...dateRangeFilter(req.query, "createdAt"),
+  };
+  if (req.query.studentId) {
+    filter.studentId = requireObjectId(req.query.studentId, "studentId");
+  }
+  if (req.query.classId) {
+    filter.classId = requireObjectId(req.query.classId, "classId");
+  }
+  if (req.query.headId) {
+    filter.headId = requireObjectId(req.query.headId, "headId");
+  }
+  if (req.query.status) {
+    filter.status = validateEnum(req.query.status, ["active", "cancelled"], "status");
+  }
+  const [data, total] = await Promise.all([
+    FeeNewConcession.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(paging.skip)
+      .limit(paging.limit)
+      .lean(),
+    FeeNewConcession.countDocuments(filter),
+  ]);
+  feeNewPaginated(res, { data, total, ...paging });
+});
+
+export const createFeeNewConcession = feeNewAsyncHandler(async (req, res) => {
+  const doc = await createConcession(req, req.body || {});
+  feeNewMessage(res, "Concession applied to student dues", doc, 201);
+});
+
+export const updateFeeNewConcession = feeNewAsyncHandler(async (req, res) => {
+  const doc = await updateConcession(req, req.params.id, req.body || {});
+  feeNewMessage(res, "Concession updated", doc);
+});
+
+export const cancelFeeNewConcession = feeNewAsyncHandler(async (req, res) => {
+  const doc = await cancelConcession(req, req.params.id, req.body || {});
+  feeNewMessage(res, "Concession cancelled; dues restored", doc);
+});
+
 /* ─── Service enrollments ─────────────────────────────────────── */
 
 const validateEnrollmentDates = (startDate, endDate) => {
@@ -934,6 +986,12 @@ export const getAudit = feeNewAsyncHandler(async (req, res) => {
     type: "audit",
   });
   feeNewPaginated(res, result);
+});
+
+/** POST /demo/seed — idempotent sample data for the merged fee workspace. */
+export const seedFeeNewDemoData = feeNewAsyncHandler(async (req, res) => {
+  const result = await seedMergedDemoData(req);
+  feeNewSuccess(res, result);
 });
 
 /** Exported for reuse by tests / future services. */

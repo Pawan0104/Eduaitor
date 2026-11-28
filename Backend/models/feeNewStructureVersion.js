@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import sessionScopedPlugin from "../utils/sessionPlugin.js";
+import { badRequest } from "../utils/feeNewUtils.js";
 
 const feeNewStructureLineSchema = new mongoose.Schema(
   {
@@ -65,25 +66,22 @@ feeNewStructureVersionSchema.index(
 );
 feeNewStructureVersionSchema.index({ schoolId: 1, classId: 1, status: 1 });
 
-feeNewStructureVersionSchema.pre("save", function (next) {
+// Mongoose 9 uses promise-style middleware. Callback-style `next` hooks here
+// previously threw "next is not a function" on save, which surfaced as a
+// generic "Fee Management (New) request failed" toast when creating versions.
+feeNewStructureVersionSchema.pre("save", function () {
   const prior = this.$__?.priorDoc;
   if (prior?.status === "Published" && this.isModified()) {
-    return next(
-      new Error("Published fee structure versions are immutable"),
-    );
+    throw badRequest("Published fee structure versions are immutable");
   }
-  return next();
 });
 
-feeNewStructureVersionSchema.pre("findOneAndUpdate", function (next) {
+feeNewStructureVersionSchema.pre("findOneAndUpdate", function () {
   const filter = this.getFilter() || {};
   const update = this.getUpdate() || {};
   if (filter.status === "Published" || update?.$set?.status === "Published") {
-    return next(
-      new Error("Published fee structure versions are immutable"),
-    );
+    throw badRequest("Published fee structure versions are immutable");
   }
-  return next();
 });
 
 feeNewStructureVersionSchema.plugin(sessionScopedPlugin);

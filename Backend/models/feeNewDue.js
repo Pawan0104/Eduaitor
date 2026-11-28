@@ -2,9 +2,9 @@ import mongoose from "mongoose";
 import sessionScopedPlugin from "../utils/sessionPlugin.js";
 
 /**
- * Student-wise dues. `paidPaise` / `refundedPaise` / `outstandingPaise` are
- * only changed by collection or refund flows. Due generation uses
- * $setOnInsert and never overwrites them on rerun.
+ * Student-wise dues. `concessionPaise` / `paidPaise` / `refundedPaise` /
+ * `outstandingPaise` are only changed by concession, collection or refund
+ * flows. Due generation uses $setOnInsert and never overwrites them on rerun.
  */
 const feeNewDueSchema = new mongoose.Schema(
   {
@@ -46,8 +46,11 @@ const feeNewDueSchema = new mongoose.Schema(
     headName: { type: String, required: true, trim: true },
     label: { type: String, required: true, trim: true },
     originalPaise: { type: Number, required: true, min: 0 },
+    /** Snapshot discount from the assignment. */
     discountPaise: { type: Number, default: 0, min: 0 },
     netPaise: { type: Number, required: true, min: 0 },
+    /** One-off student concessions applied after dues were generated. */
+    concessionPaise: { type: Number, default: 0, min: 0 },
     dueDate: { type: Date, required: true },
     paidPaise: { type: Number, default: 0, min: 0 },
     refundedPaise: { type: Number, default: 0, min: 0 },
