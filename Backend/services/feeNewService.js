@@ -1321,9 +1321,16 @@ export async function collectFee(req, body = {}) {
   });
   const paymentMode = String(body.mode || body.paymentMode || "").trim();
   if (
-    !["Cash", "UPI", "Cheque", "Online", "NetBanking", "DD", "Other"].includes(
-      paymentMode,
-    )
+    ![
+      "Cash",
+      "UPI",
+      "Cheque",
+      "Bank Transfer",
+      "Online",
+      "NetBanking",
+      "DD",
+      "Other",
+    ].includes(paymentMode)
   ) {
     throw badRequest("Invalid payment mode");
   }

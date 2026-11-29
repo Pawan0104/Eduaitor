@@ -1,4 +1,4 @@
-import { apiErrorMessage, financeHttp } from "./financeApi";
+import { financeHttp } from "./financeApi";
 
 /**
  * Isolated client for the new Fee Management workspace.
@@ -26,7 +26,15 @@ async function request(method, path, { params, data } = {}) {
   try {
     response = await financeHttp.request(config);
   } catch (error) {
-    throw new Error(apiErrorMessage(error, "Fee request failed"));
+    const status = error?.response?.status;
+    const serverMessage =
+      error?.response?.data?.message || error?.response?.data?.error;
+    const message = serverMessage || error?.message || "Fee request failed";
+    throw new Error(
+      status && !String(message).includes(String(status))
+        ? `${message} (HTTP ${status})`
+        : message,
+    );
   }
 
   const body = response?.data;

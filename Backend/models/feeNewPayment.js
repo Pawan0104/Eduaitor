@@ -40,7 +40,16 @@ const feeNewPaymentSchema = new mongoose.Schema(
     refundedPaise: { type: Number, default: 0, min: 0 },
     paymentMode: {
       type: String,
-      enum: ["Cash", "UPI", "Cheque", "Online", "NetBanking", "DD", "Other"],
+      enum: [
+        "Cash",
+        "UPI",
+        "Cheque",
+        "Bank Transfer",
+        "Online",
+        "NetBanking",
+        "DD",
+        "Other",
+      ],
       required: true,
     },
     paymentDate: { type: Date, required: true },
