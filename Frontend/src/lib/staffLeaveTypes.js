@@ -70,7 +70,9 @@ export const defaultQuotaForCode = (code) =>
 
 export const fetchStaffLeaveTypes = async ({ activeOnly = false } = {}) => {
   const { data } = await get("/staff-leave/types", {
-    params: activeOnly ? { active: 1 } : {},
+    // Bypass browser/axios caching so a stale empty catalog cannot trigger
+    // duplicate default-type POSTs for a school that already has them.
+    params: { ...(activeOnly ? { active: 1 } : {}), _: Date.now() },
   });
   return Array.isArray(data?.data) ? data.data : [];
 };
@@ -121,8 +123,10 @@ export const toAttendanceLeaveType = (
   };
 };
 
+let defaultTypesSeedPromise = null;
+
 /** Create the standard leave types that are not already in the catalog. */
-export const ensureDefaultStaffLeaveTypes = async () => {
+const seedDefaultStaffLeaveTypes = async () => {
   try {
     const types = await fetchStaffLeaveTypes({ activeOnly: false });
     const codes = new Set(types.map(staffLeaveTypeCode).filter(Boolean));
@@ -145,8 +149,21 @@ export const ensureDefaultStaffLeaveTypes = async () => {
           { withCredentials: true },
         );
       } catch (error) {
-        // Another admin may have created the same code in parallel.
+        // Another admin may have created the code in parallel. Re-read the
+        // catalog on the next pass and stop if it now contains the code; do
+        // not keep POSTing every default and flooding the console with 400s.
         if (error?.response?.status !== 400) throw error;
+        try {
+          const refreshed = await fetchStaffLeaveTypes({ activeOnly: false });
+          refreshed.forEach((type) => {
+            const code = staffLeaveTypeCode(type);
+            if (code) codes.add(code);
+          });
+        } catch {
+          /* keep the codes already known */
+        }
+        if (codes.has(type.code)) continue;
+        break;
       }
     }
     return missing.length;
@@ -154,6 +171,19 @@ export const ensureDefaultStaffLeaveTypes = async () => {
     // Leave management should still open if seeding is unavailable.
     return 0;
   }
+};
+
+/**
+ * Several leave screens mount at once. Share one in-flight seeding run so a
+ * fresh school cannot fire duplicate create requests from each component.
+ */
+export const ensureDefaultStaffLeaveTypes = () => {
+  if (!defaultTypesSeedPromise) {
+    defaultTypesSeedPromise = seedDefaultStaffLeaveTypes().finally(() => {
+      defaultTypesSeedPromise = null;
+    });
+  }
+  return defaultTypesSeedPromise;
 };
 
 /** Give newly added standard types their default yearly quota once. */

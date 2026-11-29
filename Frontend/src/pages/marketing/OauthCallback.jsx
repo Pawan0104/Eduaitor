@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { marketingApi } from "./marketingApi";
@@ -11,8 +11,14 @@ import { marketingApi } from "./marketingApi";
 export default function OauthCallback() {
   const location = useLocation();
   const navigate = useNavigate();
+  const handledRef = useRef(false);
 
   useEffect(() => {
+    // StrictMode runs effects twice in development; a one-shot OAuth landing
+    // page must not show the same error/navigate twice.
+    if (handledRef.current) return;
+    handledRef.current = true;
+
     const params = new URLSearchParams(location.search);
     const code = params.get("code");
     const state = params.get("state");

@@ -1,5 +1,5 @@
 import { sortClassesByName } from "../utils/sortClasses";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
@@ -56,6 +56,24 @@ const emptyForm = {
 
   // A teacher may additionally act as a hostel warden.
   isHostelWarden: false,
+};
+
+/** Compare snapshots so system defaults and restored drafts are not edits. */
+const formsEqual = (a, b) => {
+  if (a === b) return true;
+  if (a instanceof File || b instanceof File) {
+    return Boolean(
+      a && b && a.name === b.name && a.size === b.size && a.lastModified === b.lastModified,
+    );
+  }
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every(
+    (key) => Object.prototype.hasOwnProperty.call(b, key) && formsEqual(a[key], b[key]),
+  );
 };
 
 const TEACHER_DRAFT_PREFIX = "eduaitor:teacher-create-draft:";
@@ -133,6 +151,9 @@ const TeacherManagement = () => {
 
   const [step, setStep] = useState(1);
   const [form, setForm] = useState(emptyForm);
+  // Defaults, a restored draft, or a loaded teacher are the clean baseline;
+  // only changes made after that should trigger the unsaved-changes guard.
+  const baselineFormRef = useRef(emptyForm);
   const [draftReady, setDraftReady] = useState(false);
   const [errors, setErrors] = useState({});
 
@@ -270,6 +291,7 @@ const [classes, setClasses] = useState([]);
     if (authLoading || !schoolId) return;
     const draft = loadTeacherDraft(schoolId);
     if (draft) {
+      baselineFormRef.current = draft.form;
       setForm(draft.form);
       setStep(draft.step);
     }
@@ -320,19 +342,19 @@ const [classes, setClasses] = useState([]);
 
         const t = res.data.data;
 
-        setForm({
+        const nextForm = {
           ...emptyForm,
           ...t,
-dob: t.dob ? t.dob.split("T")[0] : "",
-            joiningDate: t.joiningDate ? t.joiningDate.split("T")[0] : "",
-            // Module access now lives on the teacher record itself.
-            permissions: Array.isArray(t.permissions) ? t.permissions : [],
-            submodulePermissions: Array.isArray(t.submodulePermissions)
-              ? t.submodulePermissions
-              : [],
-              isHostelWarden: Boolean(t.isHostelWarden),
-customRoleId: "",
-            // Normalize to plain IDs in case they come back as populated objects
+          dob: t.dob ? t.dob.split("T")[0] : "",
+          joiningDate: t.joiningDate ? t.joiningDate.split("T")[0] : "",
+          // Module access now lives on the teacher record itself.
+          permissions: Array.isArray(t.permissions) ? t.permissions : [],
+          submodulePermissions: Array.isArray(t.submodulePermissions)
+            ? t.submodulePermissions
+            : [],
+          isHostelWarden: Boolean(t.isHostelWarden),
+          customRoleId: "",
+          // Normalize to plain IDs in case they come back as populated objects
           assignedClasses: (t.assignedClasses || []).map((c) =>
             typeof c === "object" ? c._id : c,
           ),
@@ -342,7 +364,9 @@ customRoleId: "",
           // Never prefill the stored (hashed) password on edit — an empty
           // field means "keep the current password".
           password: "",
-        });
+        };
+        baselineFormRef.current = nextForm;
+        setForm(nextForm);
       } catch {
         toast.error("Failed to load teacher");
       }
@@ -410,7 +434,7 @@ customRoleId: "",
 
   /* DIRTY CHECK */
 
-  const isDirty = () => Object.values(form).some((v) => v !== "" && v !== null);
+  const isDirty = () => !formsEqual(form, baselineFormRef.current);
 
   /* A photo counts as provided if a NEW file was just picked (Blob)
      or an existing one is already stored on the teacher record. */
@@ -624,6 +648,7 @@ if (lowerErr.includes("job title")) errorMap.role = err;
 
   const resetForm = () => {
     if (!isDirty()) {
+      baselineFormRef.current = emptyForm;
       setForm(emptyForm);
       setStep(1);
       if (!isEdit) clearTeacherDraft(schoolId);
@@ -633,6 +658,7 @@ if (lowerErr.includes("job title")) errorMap.role = err;
     setConfirmMessage("Are you sure you want to reset the form?");
 
     setConfirmAction(() => () => {
+      baselineFormRef.current = emptyForm;
       setForm(emptyForm);
       setStep(1);
       setErrors({});

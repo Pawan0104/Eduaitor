@@ -267,6 +267,7 @@ const connectDB = async () => {
         await ensureNotificationSystemKeyIndex();
         await ensureAdmissionFormIndexes();
         await ensureStudentAdmissionIndexes();
+        await ensureStaffLeaveTypeIndexes();
         startNotificationCron();
         return conn;
       } catch (primaryError) {
@@ -285,6 +286,7 @@ const connectDB = async () => {
           await ensureNotificationSystemKeyIndex();
           await ensureAdmissionFormIndexes();
           await ensureStudentAdmissionIndexes();
+          await ensureStaffLeaveTypeIndexes();
           startNotificationCron();
           return retryConn;
         } catch (retryError) {
@@ -313,6 +315,7 @@ const connectDB = async () => {
           await ensureNotificationSystemKeyIndex();
           await ensureAdmissionFormIndexes();
           await ensureStudentAdmissionIndexes();
+          await ensureStaffLeaveTypeIndexes();
           startNotificationCron();
           return conn;
         }
@@ -339,6 +342,7 @@ const connectDB = async () => {
     await ensureNotificationSystemKeyIndex();
     await ensureAdmissionFormIndexes();
     await ensureStudentAdmissionIndexes();
+    await ensureStaffLeaveTypeIndexes();
     startNotificationCron();
     return mongoose.connection;
   } catch (error) {
@@ -471,6 +475,45 @@ export async function ensureAdmissionFormIndexes() {
     }
   } catch (err) {
     console.warn("Admission form index migrate skipped:", err.message);
+  }
+}
+
+/**
+ * Older DBs had a global unique(code) on leave types. That blocks school B
+ * from seeding its own CL/SL/EL rows when school A already has them. Codes
+ * must be unique per school, matching the model's compound unique index.
+ */
+export async function ensureStaffLeaveTypeIndexes() {
+  try {
+    const col = mongoose.connection.collection("leavetypes");
+    const indexes = await col.indexes();
+
+    const legacyGlobalCode = indexes.find((idx) => {
+      if (!idx?.key || idx.key.code !== 1 || !idx.unique) return false;
+      const keys = Object.keys(idx.key);
+      return keys.length === 1 && keys[0] === "code";
+    });
+
+    if (legacyGlobalCode?.name) {
+      await col.dropIndex(legacyGlobalCode.name);
+      console.log(
+        `Dropped legacy unique leavetypes.${legacyGlobalCode.name} (blocks per-school leave types)`,
+      );
+    }
+
+    const compound = (await col.indexes()).find(
+      (idx) =>
+        idx.key?.schoolId === 1 && idx.key?.code === 1 && idx.unique === true,
+    );
+    if (!compound) {
+      await col.createIndex(
+        { schoolId: 1, code: 1 },
+        { unique: true, name: "schoolId_1_code_1" },
+      );
+      console.log("Ensured leavetypes.schoolId_1_code_1 unique index");
+    }
+  } catch (err) {
+    console.warn("Staff leave type index migrate skipped:", err.message);
   }
 }
 

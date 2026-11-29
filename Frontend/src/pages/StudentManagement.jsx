@@ -1,5 +1,5 @@
 import { sortClassesByName } from "../utils/sortClasses";
-import { useState, useEffect, useCallback, createContext, useContext, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback, createContext, useContext, useMemo } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
@@ -338,6 +338,24 @@ const emptyForm = {
   custom: {},
 };
 
+/** Compare form snapshots without treating system defaults as user edits. */
+const formsEqual = (a, b) => {
+  if (a === b) return true;
+  if (a instanceof File || b instanceof File) {
+    return Boolean(
+      a && b && a.name === b.name && a.size === b.size && a.lastModified === b.lastModified,
+    );
+  }
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every(
+    (key) => Object.prototype.hasOwnProperty.call(b, key) && formsEqual(a[key], b[key]),
+  );
+};
+
 const normFieldLabel = (value) =>
   String(value || "")
     .toLowerCase()
@@ -381,9 +399,6 @@ const ADMISSION_LABEL_ALIASES = {
   dob: "dob",
   gender: "gender",
   bloodgroup: "bloodGroup",
-  aadhaarnumber: "aadhaarNumber",
-  aadhaar: "aadhaarNumber",
-  aadhaarid: "aadhaarNumber",
   pennumber: "penNumber",
   nationality: "nationality",
   placeofbirth: "placeOfBirth",
@@ -742,6 +757,13 @@ const StudentManagement = () => {
 
   const [step, setStep] = useState(1);
   const [form, setForm] = useState(emptyForm);
+  // System-generated values (admission number, roll number, prefilled lead
+  // data, loaded record) are not user edits. Keep a baseline so the
+  // unsaved-changes guard only fires after a real change.
+  const baselineFormRef = useRef(emptyForm);
+  const markBaseline = useCallback((patch) => {
+    baselineFormRef.current = { ...baselineFormRef.current, ...patch };
+  }, []);
   const [errors, setErrors] = useState({});
   const [sourceLead, setSourceLead] = useState(null);
   const [sourceRegistration, setSourceRegistration] = useState(null);
@@ -1022,7 +1044,9 @@ const StudentManagement = () => {
       setForm((prev) => {
         // Respect a roll number the user already typed for this class.
         if (prev.rollNo && String(prev.rollNo).trim()) return prev;
-        return { ...prev, rollNo: String(next) };
+        const rollNo = String(next);
+        markBaseline({ rollNo });
+        return { ...prev, rollNo };
       });
     });
 
@@ -1241,9 +1265,12 @@ const StudentManagement = () => {
         });
         const nextId = res.data?.data;
         if (cancelled || !nextId) return;
-        setForm((prev) =>
-          prev.studentId ? prev : { ...prev, studentId: String(nextId) },
-        );
+        setForm((prev) => {
+          if (prev.studentId) return prev;
+          const studentId = String(nextId);
+          markBaseline({ studentId });
+          return { ...prev, studentId };
+        });
       } catch {
         /* server still auto-generates on save if this fails */
       }
@@ -1309,7 +1336,8 @@ const StudentManagement = () => {
       .find((entry) => String(entry?.comment || "").trim())?.comment;
 
     setCarriedFields(mapped.carried);
-    setForm((prev) => ({
+    setForm((prev) => {
+      const next = {
       ...prev,
       ...mapped.formPatch,
       firstName: firstName || prev.firstName,
@@ -1407,7 +1435,10 @@ const StudentManagement = () => {
         registration?.parentMobile || lead?.parentMobile || prev.username,
       confirmationStatus: prev.confirmationStatus || "Non-Confirmed",
       custom: { ...prev.custom, ...mapped.customPatch },
-    }));
+      };
+      baselineFormRef.current = next;
+      return next;
+    });
   }, [isEdit, funnelSource, formStepDefs]);
 
   /* FETCH STUDENT */
@@ -1476,7 +1507,7 @@ const StudentManagement = () => {
 
         // Merge onto emptyForm so every controlled input keeps a defined value.
         // Spreading the raw student object drops defaults and can blank the page.
-        setForm({
+        const nextForm = {
           ...emptyForm,
           firstName: student.firstName || "",
           lastName: student.lastName || "",
@@ -1566,7 +1597,9 @@ const StudentManagement = () => {
               field.value || "",
             ])
           ),
-        });
+        };
+        setForm(nextForm);
+        baselineFormRef.current = nextForm;
         setFreqFilter(normalizeFeeFrequency(student.feeFrequency));
       } catch {
         toast.error("Failed to load student");
@@ -2030,11 +2063,12 @@ const StudentManagement = () => {
       final = annual - discount;
     }
 
-    setForm((prev) => ({
-      ...prev,
-      totalFee: Number(annual.toFixed(2)),
-      finalFee: Number(Math.max(0, final).toFixed(2)),
-    }));
+    const totalFee = Number(annual.toFixed(2));
+    const finalFee = Number(Math.max(0, final).toFixed(2));
+    setForm((prev) => {
+      markBaseline({ totalFee, finalFee });
+      return { ...prev, totalFee, finalFee };
+    });
   }, [
     feeStructure,
     form.discountType,
@@ -2045,21 +2079,7 @@ const StudentManagement = () => {
     form.busFeeQuarter,
   ]);
 
-  const isDirty = () =>
-    Object.entries(form).some(([key, value]) => {
-      // `custom` is always an object (admin-defined fields); only count it
-      // once the admin has actually entered something.
-      if (key === "custom") {
-        return (
-          value && typeof value === "object" && Object.keys(value).length > 0
-        );
-      }
-      if (Array.isArray(value)) return value.length > 0;
-      if (value && typeof value === "object") {
-        return Object.keys(value).length > 0;
-      }
-      return value !== "" && value !== null && value !== undefined;
-    });
+  const isDirty = () => !formsEqual(form, baselineFormRef.current);
 
   const enforceRequiredFields =
     String(form.confirmationStatus || "").trim() === "Confirmed";
@@ -2392,6 +2412,7 @@ const StudentManagement = () => {
         confirmationStatus: "Non-Confirmed",
       });
       setForm(next);
+      baselineFormRef.current = next;
       setStep(1);
       setErrors({});
       if (!isEdit) {
@@ -2401,7 +2422,9 @@ const StudentManagement = () => {
           });
           const nextId = res.data?.data;
           if (nextId) {
-            setForm((prev) => ({ ...prev, studentId: String(nextId) }));
+            const studentId = String(nextId);
+            markBaseline({ studentId });
+            setForm((prev) => ({ ...prev, studentId }));
           }
         } catch {
           /* ignore */
