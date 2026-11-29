@@ -46,6 +46,7 @@ import {
   listRefunds,
   listStructures,
   publishFeeStructure,
+  reviseStructure,
   seedFeeNewDemoData,
   updateFeeNewAssignment,
   updateFeeNewConcession,
@@ -55,6 +56,7 @@ import {
   updateGroup,
   updateHead,
   updatePlan,
+  updateStructure,
 } from "../controllers/feeNewController.js";
 import { authMiddleware, requireRoles } from "../auth/auth.js";
 import checkModuleAccess from "../middlewares/checkModuleAccess.js";
@@ -92,10 +94,12 @@ router.post("/heads", createHead);
 router.put("/heads/:id", updateHead);
 router.delete("/heads/:id", deleteHead);
 
-/** Structure versions: draft creation + immutable publish. */
+/** Structure versions: draft creation/edit + immutable publish/revise. */
 router.get("/structures", listStructures);
 router.post("/structures", createStructure);
 router.get("/structures/:id", getStructure);
+router.put("/structures/:id", updateStructure);
+router.post("/structures/:id/revise", reviseStructure);
 router.post("/structures/:id/publish", publishFeeStructure);
 
 /** Installment plans. */

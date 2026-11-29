@@ -21,6 +21,7 @@ import {
   idOf,
   isValidDateOrder,
   labelFor,
+  paiseToRupees,
   rupeesToPaise,
   statusTone,
   studentLabel,
@@ -756,20 +757,89 @@ function StructureScreen({ meta, session, refreshMeta }) {
   const [detail, setDetail] = useState(null);
   const [detailHeads, setDetailHeads] = useState([]);
 
-  const openForm = () => {
-    setForm({
-      academicYear: session || "",
-      target: {
-        mode: "class",
-        classIds: [],
-        groupId: "",
-        groupName: "",
-      },
-      name: "",
-      lines: [{ ...emptyStructureLine }],
-    });
-    crud.setEditing(null);
-    crud.setOpen(true);
+  const formFromStructure = (data) => {
+    const lines = (Array.isArray(data?.lines) ? data.lines : []).map((line) => ({
+      headId: idOf(line.headId),
+      amountRupees: String(paiseToRupees(line.amountPaise)),
+      frequency:
+        line.collectionType === "One Time" ? "" : line.frequency || "quarterly",
+      dueDay: String(line.dueDay ?? ""),
+      lateFee: line.lateFee?.enabled ? "yes" : "no",
+      lateFeeAmountRupees: line.lateFee?.enabled
+        ? String(paiseToRupees(line.lateFee.amountPaise))
+        : "",
+      lateFeeFrequency: line.lateFee?.frequency || "monthly",
+    }));
+
+    return {
+      academicYear: data?.academicYear || session || "",
+      target:
+        data?.targetType === "group"
+          ? {
+              mode: "group",
+              classIds: [],
+              groupId: idOf(data.groupId),
+              groupName: "",
+            }
+          : {
+              mode: "class",
+              classIds: [idOf(data.classId)].filter(Boolean),
+              groupId: "",
+              groupName: "",
+            },
+      name: data?.name || "",
+      lines: lines.length ? lines : [{ ...emptyStructureLine }],
+    };
+  };
+
+  const openForm = async (row = null) => {
+    try {
+      if (!row) {
+        setForm({
+          academicYear: session || "",
+          target: {
+            mode: "class",
+            classIds: [],
+            groupId: "",
+            groupName: "",
+          },
+          name: "",
+          lines: [{ ...emptyStructureLine }],
+        });
+        crud.setEditing(null);
+        crud.setOpen(true);
+        return;
+      }
+
+      const body = await feeNewApi.getStructure(idOf(row));
+      const data = body?.data ?? body;
+      setForm(formFromStructure(data));
+      crud.setEditing(data);
+      crud.setOpen(true);
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  const edit = async (row) => {
+    const isPublished = String(row.status || "").toLowerCase() === "published";
+    if (!isPublished) {
+      await openForm(row);
+      return;
+    }
+
+    // Published versions are immutable. Open a fresh draft revision instead.
+    try {
+      const body = await feeNewApi.reviseStructure(idOf(row));
+      const draft = body?.data ?? body;
+      toast.info("Draft revision created. Save your changes, then publish it.");
+      setForm(formFromStructure(draft));
+      crud.setEditing(draft);
+      crud.setOpen(true);
+      await reload();
+    } catch (error) {
+      toast.error(error.message);
+    }
   };
 
   const updateLine = (index, patch) =>
@@ -846,8 +916,13 @@ function StructureScreen({ meta, session, refreshMeta }) {
           };
         }),
       };
-      await feeNewApi.createStructure(payload);
-      toast.success("Fee structure created");
+      if (crud.editing) {
+        await feeNewApi.updateStructure(idOf(crud.editing), payload);
+        toast.success("Fee structure updated");
+      } else {
+        await feeNewApi.createStructure(payload);
+        toast.success("Fee structure created");
+      }
       crud.setOpen(false);
       await Promise.all([reload(), refreshMeta?.()]);
     } catch (error) {
@@ -898,7 +973,7 @@ function StructureScreen({ meta, session, refreshMeta }) {
       title="Fee Structure"
       description="Create a class or group structure with head-level totals, frequency, due dates and late fees, then publish it for assignment."
       actions={
-        <FeeNewButton variant="primary" onClick={openForm}>
+        <FeeNewButton variant="primary" onClick={() => openForm()}>
           <Plus size={14} /> New Structure
         </FeeNewButton>
       }
@@ -918,7 +993,22 @@ function StructureScreen({ meta, session, refreshMeta }) {
             <td className="px-3 py-2.5">
               <div className="flex items-center gap-1">
                 <FeeNewButton size="sm" title="View lines" onClick={() => view(row)}><Eye size={13} /></FeeNewButton>
-                <FeeNewButton size="sm" title="Publish" disabled={crud.busy} onClick={() => publish(row)}><Send size={13} /></FeeNewButton>
+                <FeeNewButton
+                  size="sm"
+                  title={String(row.status || "").toLowerCase() === "published" ? "Edit as new draft revision" : "Edit"}
+                  disabled={crud.busy}
+                  onClick={() => edit(row)}
+                >
+                  <Pencil size={13} />
+                </FeeNewButton>
+                <FeeNewButton
+                  size="sm"
+                  title="Publish"
+                  disabled={crud.busy || String(row.status || "").toLowerCase() === "published"}
+                  onClick={() => publish(row)}
+                >
+                  <Send size={13} />
+                </FeeNewButton>
               </div>
             </td>
           </tr>
@@ -928,14 +1018,15 @@ function StructureScreen({ meta, session, refreshMeta }) {
 
       <FeeNewModal
         open={crud.open}
-        title="Create Fee Structure"
+        title={crud.editing ? "Edit Fee Structure" : "Create Fee Structure"}
+        description={crud.editing ? "Editing a draft version. Save your changes, then publish when ready." : undefined}
         onClose={() => crud.setOpen(false)}
         width="max-w-6xl"
         footer={
           <>
             <FeeNewButton onClick={() => crud.setOpen(false)}>Cancel</FeeNewButton>
             <FeeNewButton type="submit" variant="primary" disabled={crud.busy} form="fee-new-structure-form">
-              {crud.busy ? "Saving…" : "Create Structure"}
+              {crud.busy ? "Saving…" : crud.editing ? "Save Changes" : "Create Structure"}
             </FeeNewButton>
           </>
         }

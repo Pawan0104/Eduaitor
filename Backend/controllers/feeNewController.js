@@ -43,6 +43,7 @@ import {
   academicYearFromReq,
   actorFromReq,
   badRequest,
+  conflict,
   dateRangeFilter,
   feeNewAsyncHandler,
   feeNewMessage,
@@ -675,6 +676,87 @@ export const createStructure = feeNewAsyncHandler(async (req, res) => {
   await doc.save();
   await audit(req, "structure_created", "FeeNewStructureVersion", doc._id, doc.name);
   feeNewMessage(res, "Draft fee structure created", doc, 201);
+});
+
+export const updateStructure = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const doc = await ownedOr404(
+    FeeNewStructureVersion,
+    req.params.id,
+    schoolId,
+    "Fee structure version",
+  );
+  if (String(doc.status).toLowerCase() !== "draft") {
+    throw conflict("Only draft fee structure versions can be edited");
+  }
+
+  const target = await parseStructureTarget(schoolId, req.body);
+  const lines = await parseStructureLines(schoolId, req.body?.lines, year);
+  doc.academicYear = year;
+  doc.targetType = target.targetType;
+  doc.classId = target.classId;
+  doc.groupId = target.groupId;
+  doc.name = requireString(req.body?.name, "name", { max: 120 });
+  if (req.body?.description !== undefined) {
+    doc.description = optionalString(req.body.description);
+  }
+  doc.lines = lines;
+  await doc.save();
+
+  await audit(req, "structure_updated", "FeeNewStructureVersion", doc._id, doc.name);
+  feeNewMessage(res, "Draft fee structure updated", doc);
+});
+
+/** Clone a published structure into an editable draft; published rows stay frozen. */
+export const reviseStructure = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const source = await ownedOr404(
+    FeeNewStructureVersion,
+    req.params.id,
+    schoolId,
+    "Fee structure version",
+  );
+
+  const draft = new FeeNewStructureVersion({
+    schoolId,
+    academicYear: year,
+    targetType: source.targetType,
+    classId: source.classId,
+    groupId: source.groupId,
+    name: source.name,
+    description: source.description,
+    status: "Draft",
+    version: 0,
+    lines: source.lines.map((line) => ({
+      headId: line.headId,
+      headName: line.headName,
+      serviceType: line.serviceType,
+      collectionType: line.collectionType,
+      amountPaise: line.amountPaise,
+      frequency: line.frequency,
+      installmentAmountPaise: line.installmentAmountPaise,
+      dueDay: line.dueDay,
+      dueDate: line.dueDate,
+      lateFee: {
+        enabled: Boolean(line.lateFee?.enabled),
+        amountPaise: Number(line.lateFee?.amountPaise || 0),
+        frequency: line.lateFee?.frequency || "monthly",
+      },
+      appliesTo: line.appliesTo || "All",
+    })),
+  });
+  await draft.save();
+
+  await audit(
+    req,
+    "structure_revised",
+    "FeeNewStructureVersion",
+    draft._id,
+    `Draft revision of ${source.name}`,
+  );
+  feeNewMessage(res, "Draft revision created", draft, 201);
 });
 
 export const publishFeeStructure = feeNewAsyncHandler(async (req, res) => {
