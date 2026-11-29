@@ -16,10 +16,12 @@ import FeeNewPaymentAllocation from "../models/feeNewPaymentAllocation.js";
 import FeeNewRefund from "../models/feeNewRefund.js";
 import FeeNewServiceEnrollment from "../models/feeNewServiceEnrollment.js";
 import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
+import Staff from "../models/staff.js";
 import Student from "../models/student.js";
 
 import {
   approveAssignment,
+  approveRefund,
   cancelConcession,
   cancelReceipt,
   collectFee,
@@ -28,6 +30,7 @@ import {
   createRefund,
   generateDues,
   publishStructure,
+  rejectRefund,
   updateAssignment,
   updateConcession,
   writeFeeNewAudit,
@@ -203,7 +206,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
   const schoolId = schoolIdFromReq(req);
   await ensureDefaultCategories(schoolId);
 
-  const [categories, groups, heads, structures, plans, discountRules, students, classes, enrollments] =
+  const [categories, groups, heads, structures, plans, discountRules, students, classes, enrollments, employees] =
     await Promise.all([
       FeeNewCategory.find({ schoolId, active: true })
         .sort({ name: 1 })
@@ -243,6 +246,10 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
         .sort({ startDate: -1 })
         .select("studentId type route pickupPoint roomType messPlan startDate endDate active")
         .lean(),
+      Staff.find({ schoolId, status: "Active" })
+        .sort({ fullName: 1 })
+        .select("fullName email staffRole staffRoleCustom isAdminGroup staffId")
+        .lean(),
     ]);
 
   feeNewSuccess(res, {
@@ -255,6 +262,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
     students,
     classes,
     enrollments,
+    employees,
   });
 });
 
@@ -1358,7 +1366,17 @@ export const cancelFeeNewReceipt = feeNewAsyncHandler(async (req, res) => {
 
 export const createFeeNewRefund = feeNewAsyncHandler(async (req, res) => {
   const doc = await createRefund(req, req.body || {});
-  feeNewMessage(res, "Refund processed", doc, 201);
+  feeNewMessage(res, "Approval request sent", doc, 201);
+});
+
+export const approveFeeNewRefund = feeNewAsyncHandler(async (req, res) => {
+  const doc = await approveRefund(req, req.params.id, req.body || {});
+  feeNewMessage(res, "Refund approved and processed", doc);
+});
+
+export const rejectFeeNewRefund = feeNewAsyncHandler(async (req, res) => {
+  const doc = await rejectRefund(req, req.params.id, req.body || {});
+  feeNewMessage(res, "Refund request rejected", doc);
 });
 
 export const listRefunds = feeNewAsyncHandler(async (req, res) => {

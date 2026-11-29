@@ -6,6 +6,7 @@ import express from "express";
 
 import {
   approveFeeNewAssignment,
+  approveFeeNewRefund,
   cancelFeeNewConcession,
   cancelFeeNewReceipt,
   createCategory,
@@ -46,6 +47,7 @@ import {
   listRefunds,
   listStructures,
   publishFeeStructure,
+  rejectFeeNewRefund,
   reviseStructure,
   seedFeeNewDemoData,
   updateFeeNewAssignment,
@@ -149,6 +151,8 @@ router.post("/receipts/:id/cancel", cancelFeeNewReceipt);
 /** Refunds / reversals. */
 router.post("/refunds", createFeeNewRefund);
 router.get("/refunds", listRefunds);
+router.post("/refunds/:id/approve", approveFeeNewRefund);
+router.post("/refunds/:id/reject", rejectFeeNewRefund);
 
 /** Reports / audit. */
 router.get("/reports", getReports);

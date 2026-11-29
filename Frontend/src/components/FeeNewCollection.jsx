@@ -98,13 +98,15 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     ({ page, limit }) => feeNewApi.listDues({ studentId, page, limit }),
     [studentId],
   );
-  const dues = useFeeNewPagedList(loader);
+  const hasStudent = Boolean(studentId);
+  const dues = useFeeNewPagedList(loader, { enabled: hasStudent });
 
   useEffect(() => {
     setSelection({});
     setDiscountId("");
     setCustomDiscount("");
-  }, [studentId]);
+    dues.goToPage(1);
+  }, [studentId, dues.goToPage]);
 
   const toggleDue = (due) => {
     const key = idOf(due);
@@ -253,38 +255,44 @@ function CollectFeeScreen({ meta, session, onCollected }) {
               ))}
             </select>
           </FeeNewField>
-          <FeeNewButton size="sm" onClick={dues.reload}><Search size={13} /> Refresh dues</FeeNewButton>
+          <FeeNewButton size="sm" onClick={dues.reload} disabled={!hasStudent}><Search size={13} /> Refresh dues</FeeNewButton>
         </div>
 
         <form id="fee-new-collection-form" onSubmit={submit} className="space-y-4">
           <div className="border border-slate-200 rounded-lg overflow-hidden">
             <div className="px-3 py-2 bg-slate-50 text-[11px] font-bold text-slate-700">
-              Outstanding dues {studentId ? `· ${dues.rows.length} loaded` : "· select a student"}
+              Outstanding dues {hasStudent ? `· ${dues.rows.length} loaded` : "· no student selected"}
             </div>
-            <FeeNewTable headers={["Select", "Head / Label", "Due date", "Outstanding", "Status", "Selected amount"]}>
-              {dues.rows.map((due) => {
-                const effective = effectiveDueStatus(due);
-                const isSelected = Boolean(selection[idOf(due)]?.checked);
-                return (
-                  <tr key={idOf(due)} className={isSelected ? "bg-indigo-50/40" : "hover:bg-slate-50/60"}>
-                    <td className="px-3 py-2.5">
-                      <input type="checkbox" className="accent-[#4834b8] cursor-pointer" checked={isSelected} onChange={() => toggleDue(due)} />
-                    </td>
-                    <td className="px-3 py-2.5">
-                      {headLabel(meta.heads, due, due.label || due.name || "Fee due")}
-                    </td>
-                    <td className="px-3 py-2.5">{due.dueDate || "—"}</td>
-                    <td className="px-3 py-2.5 font-semibold">{formatPaise(outstandingOf(due))}</td>
-                    <td className="px-3 py-2.5"><FeeNewPill tone={statusTone(effective)}>{effective}</FeeNewPill></td>
-                    <td className="px-3 py-2.5">
-                      {isSelected ? formatPaise(outstandingOf(due)) : "—"}
-                    </td>
-                  </tr>
-                );
-              })}
-            </FeeNewTable>
-            <FeeNewState loading={dues.loading} empty={!dues.loading && dues.rows.length === 0} emptyText={studentId ? "No dues found for this student." : "Select a student to see dues."} />
-            <FeeNewPager page={dues.page} limit={dues.limit} total={dues.total} totalPages={dues.totalPages} onPage={dues.goToPage} onLimit={dues.changeLimit} />
+            {hasStudent ? (
+              <>
+                <FeeNewTable headers={["Select", "Head / Label", "Due date", "Outstanding", "Status", "Selected amount"]}>
+                  {dues.rows.map((due) => {
+                    const effective = effectiveDueStatus(due);
+                    const isSelected = Boolean(selection[idOf(due)]?.checked);
+                    return (
+                      <tr key={idOf(due)} className={isSelected ? "bg-indigo-50/40" : "hover:bg-slate-50/60"}>
+                        <td className="px-3 py-2.5">
+                          <input type="checkbox" className="accent-[#4834b8] cursor-pointer" checked={isSelected} onChange={() => toggleDue(due)} />
+                        </td>
+                        <td className="px-3 py-2.5">
+                          {headLabel(meta.heads, due, due.label || due.name || "Fee due")}
+                        </td>
+                        <td className="px-3 py-2.5">{due.dueDate || "—"}</td>
+                        <td className="px-3 py-2.5 font-semibold">{formatPaise(outstandingOf(due))}</td>
+                        <td className="px-3 py-2.5"><FeeNewPill tone={statusTone(effective)}>{effective}</FeeNewPill></td>
+                        <td className="px-3 py-2.5">
+                          {isSelected ? formatPaise(outstandingOf(due)) : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </FeeNewTable>
+                <FeeNewState loading={dues.loading} empty={!dues.loading && dues.rows.length === 0} emptyText="No dues found for this student." />
+                <FeeNewPager page={dues.page} limit={dues.limit} total={dues.total} totalPages={dues.totalPages} onPage={dues.goToPage} onLimit={dues.changeLimit} />
+              </>
+            ) : (
+              <FeeNewState empty emptyText="Select a student to see their dues." />
+            )}
           </div>
 
           <div className="grid sm:grid-cols-3 gap-3">
@@ -740,7 +748,7 @@ function RefundsScreen({ meta }) {
   const [type, setType] = useState("refund");
   const [allocationAmounts, setAllocationAmounts] = useState({});
   const [reason, setReason] = useState("");
-  const [approvedBy, setApprovedBy] = useState("");
+  const [approverId, setApproverId] = useState("");
   const [busy, setBusy] = useState(false);
   const [receiptDetail, setReceiptDetail] = useState(null);
 
@@ -752,6 +760,7 @@ function RefundsScreen({ meta }) {
     [],
   );
   const refunds = useFeeNewPagedList(refundLoader);
+  const employees = Array.isArray(meta.employees) ? meta.employees : [];
 
   const loadPayment = async (value) => {
     setPaymentId(value);
@@ -776,6 +785,10 @@ function RefundsScreen({ meta }) {
       toast.error("Select a payment to refund or reverse");
       return;
     }
+    if (!approverId) {
+      toast.error("Select an employee to request approval from");
+      return;
+    }
     if (!reason.trim()) {
       toast.error("Reason is required");
       return;
@@ -797,15 +810,40 @@ function RefundsScreen({ meta }) {
         type,
         allocations: payloadAllocations,
         reason: reason.trim(),
-        approvedBy: approvedBy.trim() || null,
+        approverId,
         idempotencyKey: newIdempotencyKey(),
       });
-      toast.success(type === "refund" ? "Refund recorded" : "Reversal recorded");
+      toast.success(
+        type === "refund"
+          ? "Refund approval request sent"
+          : "Reversal approval request sent",
+      );
       setPaymentId("");
       setReceiptDetail(null);
       setAllocationAmounts({});
       setReason("");
-      setApprovedBy("");
+      setApproverId("");
+      await refunds.reload();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reviewRefund = async (row, action) => {
+    setBusy(true);
+    try {
+      if (action === "approve") {
+        await feeNewApi.approveRefund(idOf(row));
+        toast.success("Approved — refund processed");
+      } else {
+        await feeNewApi.rejectRefund(idOf(row), {
+          reason: "Rejected by approver",
+        });
+        toast.success("Approval request rejected");
+      }
+      if (paymentId) await loadPayment(paymentId);
       await refunds.reload();
     } catch (error) {
       toast.error(error.message);
@@ -816,7 +854,7 @@ function RefundsScreen({ meta }) {
 
   return (
     <div className="space-y-4">
-      <FeeNewCard title="Refunds & Reversals" description="Refund a collected payment or reverse a posting, allocation by allocation.">
+      <FeeNewCard title="Refunds & Reversals" description="Send a refund or reversal for employee approval; money moves only after approval.">
         <form id="fee-new-refund-form" onSubmit={submit} className="grid sm:grid-cols-3 gap-3">
           <FeeNewField label="Payment" required>
             <select className={feeNewFieldClass} value={paymentId} onChange={(event) => loadPayment(event.target.value)}>
@@ -834,8 +872,16 @@ function RefundsScreen({ meta }) {
               <option value="reversal">Reversal</option>
             </select>
           </FeeNewField>
-          <FeeNewField label="Approved by">
-            <input className={feeNewFieldClass} value={approvedBy} onChange={(event) => setApprovedBy(event.target.value)} />
+          <FeeNewField label="Approval requested from" required>
+            <select className={feeNewFieldClass} value={approverId} onChange={(event) => setApproverId(event.target.value)}>
+              <option value="">Select employee</option>
+              {employees.map((employee) => (
+                <option key={idOf(employee)} value={idOf(employee)}>
+                  {employee.fullName || employee.name || employee.email}
+                  {employee.staffRole ? ` · ${employee.staffRole}` : ""}
+                </option>
+              ))}
+            </select>
           </FeeNewField>
           <FeeNewField label="Reason" required className="sm:col-span-3">
             <textarea rows={2} className={feeNewFieldClass} value={reason} onChange={(event) => setReason(event.target.value)} />
@@ -877,25 +923,49 @@ function RefundsScreen({ meta }) {
 
         <div className="mt-4 flex justify-end">
           <FeeNewButton type="submit" variant="primary" disabled={busy} form="fee-new-refund-form">
-            <RotateCcw size={13} /> {busy ? "Saving…" : "Record Refund / Reversal"}
+            <RotateCcw size={13} /> {busy ? "Sending…" : "Send for Approval"}
           </FeeNewButton>
         </div>
       </FeeNewCard>
 
       <FeeNewCard title="Refund Register" description="Server-paginated refund and reversal history.">
-        <FeeNewTable headers={["Date", "Payment", "Type", "Amount", "Reason", "Approved by"]}>
-          {refunds.rows.map((row, index) => (
-            <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
-              <td className="px-3 py-2.5">{String(row.createdAt || row.date || "").slice(0, 10) || "—"}</td>
-              <td className="px-3 py-2.5">{idOf(row.paymentId) || "—"}</td>
-              <td className="px-3 py-2.5 capitalize">{row.type || "refund"}</td>
-              <td className="px-3 py-2.5">
-                {row.amountPaise !== undefined ? formatPaise(row.amountPaise) : `₹${Number(row.amount || 0).toLocaleString("en-IN")}`}
-              </td>
-              <td className="px-3 py-2.5">{row.reason || "—"}</td>
-              <td className="px-3 py-2.5">{row.approvedBy || "—"}</td>
-            </tr>
-          ))}
+        <FeeNewTable headers={["Date", "Payment", "Type", "Amount", "Reason", "Approver", "Status", "Action"]} minWidth="min-w-[900px]">
+          {refunds.rows.map((row, index) => {
+            const employee = findById(employees, row.approverId);
+            return (
+              <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
+                <td className="px-3 py-2.5">{String(row.createdAt || row.date || "").slice(0, 10) || "—"}</td>
+                <td className="px-3 py-2.5">{idOf(row.paymentId) || "—"}</td>
+                <td className="px-3 py-2.5 capitalize">{row.type || "refund"}</td>
+                <td className="px-3 py-2.5">
+                  {row.amountPaise !== undefined ? formatPaise(row.amountPaise) : `₹${Number(row.amount || 0).toLocaleString("en-IN")}`}
+                </td>
+                <td className="px-3 py-2.5">{row.reason || "—"}</td>
+                <td className="px-3 py-2.5">
+                  {row.approverName || employee?.fullName || employee?.name || "—"}
+                </td>
+                <td className="px-3 py-2.5">
+                  <FeeNewPill tone={statusTone(row.status || "pending")}>
+                    {row.status || "pending"}
+                  </FeeNewPill>
+                </td>
+                <td className="px-3 py-2.5">
+                  {row.status === "pending" ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      <FeeNewButton size="sm" variant="primary" disabled={busy} onClick={() => reviewRefund(row, "approve")}>
+                        Approve
+                      </FeeNewButton>
+                      <FeeNewButton size="sm" variant="danger" disabled={busy} onClick={() => reviewRefund(row, "reject")}>
+                        Reject
+                      </FeeNewButton>
+                    </div>
+                  ) : (
+                    row.approvedBy || "—"
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </FeeNewTable>
         <FeeNewState loading={refunds.loading} empty={!refunds.loading && refunds.rows.length === 0} emptyText="No refunds or reversals recorded." />
         <FeeNewPager page={refunds.page} limit={refunds.limit} total={refunds.total} totalPages={refunds.totalPages} onPage={refunds.goToPage} onLimit={refunds.changeLimit} />

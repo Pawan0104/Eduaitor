@@ -46,7 +46,7 @@ The workspace is organized into tabs:
 | **Fee Due**                | Persisted due record with original, discount, net, concession, due date, paid, outstanding, status.                            |
 | **Student Concession**     | One-off discount for one student, applied oldest-due-first; can be edited or cancelled with a reason.                          |
 | **Collection**             | Payment against one or more dues, with allocation rows. Uses idempotency key.                                                  |
-| **Refund/Reversal**        | Server-recorded financial reversal/refund against allocations, with reason and audit.                                          |
+| **Refund/Reversal**        | Financial reversal/refund sent for employee approval; allocation/due balances change only after approval, with reason and audit. |
 | **Audit Log**              | Immutable action record: who did what, when, and on which entity.                                                              |
 
 
@@ -631,20 +631,33 @@ Input:
 - allocation(s)
 - amount (partial/full as allowed)
 - type: refund or reversal
+- approver (dropdown of active school employees)
 - reason
 - idempotency key
+
+Submitting **Send for Approval** creates a `pending` request only. No payment,
+allocation or due balance is changed at this stage.
+
+The selected employee signs in and uses **Approve** in the Refund Register.
+Only then does the backend post the refund atomically. **Reject** removes the
+pending request and records an audit entry so a corrected request can be sent.
+A `school_admin` may review any request for that school.
 
 **Example:** Aarav’s Sports Fee was charged by mistake and later collected.
 
 - Refund amount: ₹2,000
 - Reason: “Optional sports fee removed by approved adjustment”
-- Result: refund record created, allocation/due outstanding updated, audit logged.
+- Approver: “Accounts Staff”
+- Result: pending request appears in the Refund Register; after approval the
+  allocation/due outstanding values update and the audit is logged.
 
 **Controls:**
 
 - cannot refund more than allocation paid minus already refunded
 - duplicate idempotency prevented
 - reversal constraints enforced by backend rules
+- only the selected approver (or the school admin) can approve/reject
+- balances are re-validated at approval time, so stale requests cannot overspend
 
 ---
 

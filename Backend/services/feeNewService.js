@@ -21,6 +21,7 @@ import FeeNewRefund from "../models/feeNewRefund.js";
 import FeeNewServiceEnrollment from "../models/feeNewServiceEnrollment.js";
 import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
 import Class from "../models/class.js";
+import Staff from "../models/staff.js";
 import Student from "../models/student.js";
 
 import {
@@ -34,6 +35,7 @@ import {
   actorFromReq,
   badRequest,
   conflict,
+  forbidden,
   notFound,
   optionalDate,
   optionalObjectId,
@@ -1174,8 +1176,8 @@ function resolveStructureRows({ assignment, headLines, enrollments }) {
         ),
         head: line,
         label: oneTime
-          ? `${line.headName} · One Time`
-          : `${line.headName} · Installment ${index + 1}`,
+          ? `${line.headName} Â· One Time`
+          : `${line.headName} Â· Installment ${index + 1}`,
         dueDate,
         lateFee: line.lateFee || {
           enabled: false,
@@ -1637,7 +1639,105 @@ export async function collectFee(req, body = {}) {
   });
 }
 
-/** Full reversal or partial refund, transactionally applied to allocations. */
+/** Validate a refund/reversal request without posting any money movement. */
+async function validateRefundRequest({
+  schoolId,
+  paymentId,
+  type,
+  allocationsInput,
+  session = null,
+  excludeRefundId = null,
+}) {
+  const payment = await findOwned(
+    FeeNewPayment,
+    paymentId,
+    schoolId,
+    "Payment",
+    session,
+  );
+  if (payment.status !== "settled") {
+    throw conflict("Only settled payments can be refunded");
+  }
+
+  const allocations = await FeeNewPaymentAllocation.find(
+    { schoolId, paymentId },
+    null,
+    opts(session),
+  );
+  if (!allocations.length) throw badRequest("Payment has no allocations");
+
+  if (!Array.isArray(allocationsInput) || !allocationsInput.length) {
+    throw badRequest("allocations must be a non-empty array");
+  }
+  const requestedIds = allocationsInput.map((item) =>
+    requireObjectId(item?.allocationId, "allocationId"),
+  );
+  if (new Set(requestedIds.map(String)).size !== requestedIds.length) {
+    throw badRequest("Duplicate allocationId in refund");
+  }
+  const requestedAmounts = allocationsInput.map((item) => {
+    if (hasMoneyValue(item?.amountPaise)) {
+      return parsePaiseValue(item.amountPaise, "refund amountPaise");
+    }
+    return parseRupeeValue(item?.amount, "refund amount");
+  });
+  if (requestedAmounts.some((amount) => amount <= 0)) {
+    throw badRequest("Refund amounts must be positive");
+  }
+  const amountPaise = sumPaise(requestedAmounts);
+  const allocationMap = new Map(
+    allocations.map((allocation) => [String(allocation._id), allocation]),
+  );
+
+  for (let index = 0; index < requestedIds.length; index += 1) {
+    const allocation = allocationMap.get(String(requestedIds[index]));
+    if (!allocation) throw badRequest("Refund allocation not found for this payment");
+    const available = Number(allocation.amountPaise) - Number(allocation.refundedPaise);
+    if (requestedAmounts[index] > available) {
+      throw badRequest("Refund amount exceeds allocation net paid");
+    }
+  }
+
+  if (type === "reversal") {
+    const reversalFilter = { schoolId, paymentId, type: "reversal" };
+    if (excludeRefundId) reversalFilter._id = { $ne: excludeRefundId };
+    const previousRefund = await FeeNewRefund.findOne(
+      reversalFilter,
+      null,
+      opts(session),
+    );
+    if (previousRefund) throw conflict("Payment already reversed");
+    if (Number(payment.refundedPaise) !== 0) {
+      throw conflict("Reversal requires a fully unrefunded payment");
+    }
+    if (
+      requestedIds.length !== allocations.length ||
+      amountPaise !== Number(payment.amountPaise)
+    ) {
+      throw badRequest("Reversal must cover the full unrefunded payment");
+    }
+    for (const allocation of allocations) {
+      const index = requestedIds.findIndex(
+        (id) => String(id) === String(allocation._id),
+      );
+      if (index < 0 || requestedAmounts[index] !== Number(allocation.netPaise)) {
+        throw badRequest("Reversal must cover every allocation in full");
+      }
+    }
+  }
+
+  return { payment, allocations, requestedIds, requestedAmounts, amountPaise, allocationMap };
+}
+
+function assertRefundReviewer(req, refund) {
+  const actorId = String(req?.user?.staff_id || req?.user?._id || "");
+  if (req?.user?.role === "school_admin") return;
+  if (!actorId || actorId !== String(refund.approverId)) {
+    throw forbidden("Only the selected approver can review this request");
+  }
+}
+
+/** Create a pending refund/reversal request; no money is moved until approval. */
 export async function createRefund(req, body = {}) {
   const schoolId = schoolIdFromReq(req);
   const year = academicYearFromReq(req);
@@ -1650,115 +1750,97 @@ export async function createRefund(req, body = {}) {
   const idempotencyKey = requireString(body.idempotencyKey, "idempotencyKey", {
     max: 180,
   });
-  const approvedBy = String(body.approvedBy || "").trim();
-  if (!approvedBy) throw badRequest("approvedBy is required");
+  const approverId = requireObjectId(body.approverId, "approverId");
+
+  const approver = await Staff.findOne(
+    { _id: approverId, schoolId, status: "Active" },
+    "fullName email staffRole",
+  ).lean();
+  if (!approver) {
+    throw badRequest("Approver is not an active employee of this school");
+  }
 
   const existing = await FeeNewRefund.findOne({ schoolId, idempotencyKey });
   if (existing) throw conflict("idempotencyKey already used");
 
-  return withFeeNewTransaction(async (session) => {
-    const payment = await findOwned(
-      FeeNewPayment,
-      paymentId,
-      schoolId,
-      "Payment",
-      session,
-    );
-    if (payment.status !== "settled") {
-      throw conflict("Only settled payments can be refunded");
-    }
+  const validated = await validateRefundRequest({
+    schoolId,
+    paymentId,
+    type,
+    allocationsInput: body.allocations,
+  });
 
-    const allocations = await FeeNewPaymentAllocation.find(
-      { schoolId, paymentId },
+  const refund = new FeeNewRefund({
+    schoolId,
+    academicYear: year,
+    paymentId,
+    studentId: validated.payment.studentId,
+    type,
+    amountPaise: validated.amountPaise,
+    allocations: validated.requestedIds.map((allocationId, index) => ({
+      allocationId,
+      amountPaise: validated.requestedAmounts[index],
+    })),
+    reason,
+    idempotencyKey,
+    approverId,
+    approverName: String(approver.fullName || ""),
+    requestedBy: actorFromReq(req),
+    status: "pending",
+  });
+  await refund.save();
+
+  await writeFeeNewAudit(req, {
+    action: type === "reversal" ? "reversal_requested" : "refund_requested",
+    entityType: "FeeNewRefund",
+    entityId: refund._id,
+    summary: `Approval requested from ${approver.fullName} for ${type} of ${validated.amountPaise} paise on receipt ${validated.payment.receiptNo}`,
+  });
+
+  return refund;
+}
+
+/** Approve a pending request and post the money movement atomically. */
+export async function approveRefund(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const refundId = requireObjectId(id, "refundId");
+  const actor = actorFromReq(req);
+
+  const requested = await FeeNewRefund.findOne({ _id: refundId, schoolId });
+  if (!requested) throw notFound("Refund request not found");
+  if (requested.status !== "pending") {
+    throw conflict("This request has already been reviewed");
+  }
+  assertRefundReviewer(req, requested);
+
+  return withFeeNewTransaction(async (session) => {
+    const refund = await FeeNewRefund.findOne(
+      { _id: refundId, schoolId, status: "pending" },
       null,
       opts(session),
     );
-    if (!allocations.length) throw badRequest("Payment has no allocations");
+    if (!refund) throw conflict("This request has already been reviewed");
 
-    if (!Array.isArray(body.allocations) || !body.allocations.length) {
-      throw badRequest("allocations must be a non-empty array");
-    }
-    const requestedIds = body.allocations.map((item) =>
-      requireObjectId(item?.allocationId, "allocationId"),
-    );
-    if (new Set(requestedIds.map(String)).size !== requestedIds.length) {
-      throw badRequest("Duplicate allocationId in refund");
-    }
-    const requestedAmounts = body.allocations.map((item) => {
-      if (hasMoneyValue(item?.amountPaise)) {
-        return parsePaiseValue(item.amountPaise, "refund amountPaise");
-      }
-      return parseRupeeValue(item?.amount, "refund amount");
-    });
-    if (requestedAmounts.some((amount) => amount <= 0)) {
-      throw badRequest("Refund amounts must be positive");
-    }
-    const amountPaise = sumPaise(requestedAmounts);
-    const allocationMap = new Map(
-      allocations.map((allocation) => [String(allocation._id), allocation]),
-    );
-
-    for (let index = 0; index < requestedIds.length; index += 1) {
-      const allocation = allocationMap.get(String(requestedIds[index]));
-      if (!allocation) throw badRequest("Refund allocation not found for this payment");
-      const available = Number(allocation.amountPaise) - Number(allocation.refundedPaise);
-      if (requestedAmounts[index] > available) {
-        throw badRequest("Refund amount exceeds allocation net paid");
-      }
-    }
-
-    if (type === "reversal") {
-      const previousRefund = await FeeNewRefund.findOne(
-        { schoolId, paymentId, type: "reversal" },
-        null,
-        opts(session),
-      );
-      if (previousRefund) throw conflict("Payment already reversed");
-      if (Number(payment.refundedPaise) !== 0) {
-        throw conflict("Reversal requires a fully unrefunded payment");
-      }
-      if (
-        requestedIds.length !== allocations.length ||
-        requestedAmounts.reduce((a, b) => a + b, 0) !== Number(payment.amountPaise)
-      ) {
-        throw badRequest("Reversal must cover the full unrefunded payment");
-      }
-      for (const allocation of allocations) {
-        const index = requestedIds.findIndex(
-          (id) => String(id) === String(allocation._id),
-        );
-        if (index < 0 || requestedAmounts[index] !== Number(allocation.netPaise)) {
-          throw badRequest("Reversal must cover every allocation in full");
-        }
-      }
-    }
-
-    const refund = new FeeNewRefund({
+    const validated = await validateRefundRequest({
       schoolId,
-      academicYear: year,
-      paymentId,
-      studentId: payment.studentId,
-      type,
-      amountPaise,
-      allocations: requestedIds.map((allocationId, index) => ({
-        allocationId,
-        amountPaise: requestedAmounts[index],
+      paymentId: refund.paymentId,
+      type: refund.type,
+      allocationsInput: refund.allocations.map((item) => ({
+        allocationId: item.allocationId,
+        amountPaise: item.amountPaise,
       })),
-      reason,
-      idempotencyKey,
-      approvedBy,
-      status: "processed",
+      session,
+      excludeRefundId: refund._id,
     });
-    await refund.save(opts(session));
 
-    for (let index = 0; index < requestedIds.length; index += 1) {
-      const allocation = allocationMap.get(String(requestedIds[index]));
-      const amount = requestedAmounts[index];
+    for (let index = 0; index < validated.requestedIds.length; index += 1) {
+      const allocation = validated.allocationMap.get(String(validated.requestedIds[index]));
+      const amount = validated.requestedAmounts[index];
       const updatedAllocation = await FeeNewPaymentAllocation.findOneAndUpdate(
         {
-          _id: requestedIds[index],
+          _id: validated.requestedIds[index],
           schoolId,
-          paymentId,
+          paymentId: refund.paymentId,
           refundedPaise: { $lte: Number(allocation.amountPaise) - amount },
         },
         { $inc: { refundedPaise: amount } },
@@ -1766,9 +1848,11 @@ export async function createRefund(req, body = {}) {
       );
       if (!updatedAllocation) throw conflict("Allocation refund state changed");
 
-      const netPaise = Number(updatedAllocation.amountPaise) - Number(updatedAllocation.refundedPaise);
+      const netPaise =
+        Number(updatedAllocation.amountPaise) -
+        Number(updatedAllocation.refundedPaise);
       const allocationStatus =
-        type === "reversal"
+        refund.type === "reversal"
           ? "reversed"
           : netPaise === 0
             ? "refunded"
@@ -1802,19 +1886,66 @@ export async function createRefund(req, body = {}) {
     }
 
     await FeeNewPayment.updateOne(
-      { _id: paymentId, schoolId },
-      { $inc: { refundedPaise: amountPaise } },
+      { _id: refund.paymentId, schoolId },
+      { $inc: { refundedPaise: validated.amountPaise } },
       opts(session),
     );
 
+    refund.status = "processed";
+    refund.approvedBy = String(actor.name || actor.email || actor.id || "");
+    refund.approvedByActor = actor;
+    refund.approvedAt = new Date();
+    await refund.save(opts(session));
+
     await writeFeeNewAudit(req, {
-      action: type === "reversal" ? "payment_reversed" : "refund_created",
+      action: refund.type === "reversal" ? "reversal_approved" : "refund_approved",
       entityType: "FeeNewRefund",
       entityId: refund._id,
-      summary: `${type} of ${amountPaise} paise for receipt ${payment.receiptNo}`,
+      summary: `Approved and posted ${refund.type} of ${validated.amountPaise} paise for receipt ${validated.payment.receiptNo}`,
     }, session);
 
     return refund;
+  });
+}
+
+/** Reject a pending request. The row is removed so a corrected request can be sent. */
+export async function rejectRefund(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const refundId = requireObjectId(id, "refundId");
+  const rejectionReason = requireString(
+    body.reason || body.rejectionReason,
+    "reason",
+    { max: 300 },
+  );
+
+  const requested = await FeeNewRefund.findOne({ _id: refundId, schoolId });
+  if (!requested) throw notFound("Refund request not found");
+  if (requested.status !== "pending") {
+    throw conflict("This request has already been reviewed");
+  }
+  assertRefundReviewer(req, requested);
+
+  return withFeeNewTransaction(async (session) => {
+    const refund = await FeeNewRefund.findOne(
+      { _id: refundId, schoolId, status: "pending" },
+      null,
+      opts(session),
+    );
+    if (!refund) throw conflict("This request has already been reviewed");
+
+    const rejected = {
+      ...refund.toObject(),
+      status: "rejected",
+      rejectionReason,
+    };
+    await FeeNewRefund.deleteOne({ _id: refundId, schoolId }, opts(session));
+    await writeFeeNewAudit(req, {
+      action: refund.type === "reversal" ? "reversal_rejected" : "refund_rejected",
+      entityType: "FeeNewRefund",
+      entityId: refund._id,
+      summary: `Rejected ${refund.type} request: ${rejectionReason}`,
+    }, session);
+    return rejected;
   });
 }
 
@@ -1852,7 +1983,7 @@ export async function cancelReceipt(req, id, body = {}) {
   });
 }
 
-/* ─── Student concessions ─────────────────────────────────────── */
+/* â”€â”€â”€ Student concessions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 async function concessionEligibleDues({
   schoolId,

@@ -80,6 +80,7 @@ export const STATUS_TONES = {
   active: "green",
   approved: "green",
   completed: "green",
+  processed: "green",
   pending: "amber",
   partial: "amber",
   scheduled: "amber",

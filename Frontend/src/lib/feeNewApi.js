@@ -114,6 +114,8 @@ export const feeNewApi = {
 
   createRefund: (payload) => post("/refunds", payload),
   listRefunds: (params) => get("/refunds", params),
+  approveRefund: (id, payload = {}) => post(`/refunds/${id}/approve`, payload),
+  rejectRefund: (id, payload = {}) => post(`/refunds/${id}/reject`, payload),
 
   listReports: (params) => get("/reports", params),
   listAudit: (params) => get("/audit", params),

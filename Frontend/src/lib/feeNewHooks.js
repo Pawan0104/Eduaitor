@@ -34,16 +34,24 @@ export function useFeeNewList(loader) {
  * Load a paginated endpoint. The caller's loader receives `{page, limit}` and
  * any of its own filters; the hook owns the pagination state.
  */
-export function useFeeNewPagedList(loader) {
+export function useFeeNewPagedList(loader, { enabled = true } = {}) {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState("");
 
   const reload = useCallback(async () => {
+    if (!enabled) {
+      setRows([]);
+      setTotal(0);
+      setTotalPages(1);
+      setLoading(false);
+      setError("");
+      return;
+    }
     setLoading(true);
     setError("");
     try {
@@ -60,7 +68,7 @@ export function useFeeNewPagedList(loader) {
     } finally {
       setLoading(false);
     }
-  }, [loader, page, limit]);
+  }, [loader, page, limit, enabled]);
 
   useEffect(() => {
     reload();

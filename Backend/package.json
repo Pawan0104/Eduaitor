@@ -12,7 +12,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
-    "verify:fee-collect": "node scripts/verify-fee-collect-payloads.mjs"
+    "verify:fee-collect": "node scripts/verify-fee-collect-payloads.mjs",
+    "verify:fee-refund": "node scripts/verify-fee-refund-approval.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
