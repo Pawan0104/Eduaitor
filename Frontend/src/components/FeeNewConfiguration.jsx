@@ -754,6 +754,7 @@ function StructureScreen({ meta, session, refreshMeta }) {
   const crud = useCrudState();
   const [form, setForm] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [detailHeads, setDetailHeads] = useState([]);
 
   const openForm = () => {
     setForm({
@@ -872,11 +873,19 @@ function StructureScreen({ meta, session, refreshMeta }) {
   const view = async (row) => {
     try {
       const body = await feeNewApi.getStructure(idOf(row));
-      // Demo rows may have been seeded after this screen first loaded its
-      // master lists, so refresh them before resolving head names.
-      await refreshMeta?.();
       const data = body?.data ?? body;
       setDetail(data || row);
+
+      // Refresh heads locally for the modal. Calling the parent refreshMeta
+      // would toggle metaLoading and unmount this screen, closing the modal.
+      setDetailHeads(Array.isArray(meta.heads) ? meta.heads : []);
+      feeNewApi
+        .getMeta()
+        .then((metaBody) => {
+          const heads = metaBody?.data?.heads ?? metaBody?.heads;
+          if (Array.isArray(heads)) setDetailHeads(heads);
+        })
+        .catch(() => {});
     } catch (error) {
       toast.error(error.message);
     }
@@ -1056,7 +1065,9 @@ function StructureScreen({ meta, session, refreshMeta }) {
         <FeeNewTable headers={["Head", "Total", "Frequency", "Installment", "Due Day", "First Due", "Late Fee"]} minWidth="min-w-[800px]">
           {detailLines.map((line, index) => (
             <tr key={index} className="hover:bg-slate-50/60">
-              <td className="px-3 py-2.5">{headLabel(meta.heads, line, "Unknown head")}</td>
+              <td className="px-3 py-2.5">
+                {headLabel(detailHeads.length ? detailHeads : meta.heads, line, "Unknown head")}
+              </td>
               <td className="px-3 py-2.5">{formatPaise(line.amountPaise)}</td>
               <td className="px-3 py-2.5 capitalize">{line.collectionType === "One Time" ? "One Time" : line.frequency || "—"}</td>
               <td className="px-3 py-2.5">{formatPaise(line.installmentAmountPaise)}</td>
