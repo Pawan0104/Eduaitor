@@ -46,8 +46,33 @@ export const feeNewAsyncHandler = (fn) => (req, res, next) =>
       });
     }
 
+    // The strict money helpers deliberately throw plain Errors. Those messages
+    // are validation-safe; surface them as 400 instead of an opaque 500.
+    if (
+      error instanceof Error &&
+      /\b(required|valid|decimal|negative|too large|at most|integer|non-negative|positive|amount|paise|count|total)\b/i.test(
+        error.message,
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
+    if (error instanceof TypeError) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid fee data. Please refresh and retry.",
+      });
+    }
+
     // Never expose internal errors / connection details to the client.
-    console.error("[fee-new] unhandled error:", error?.message || error);
+    console.error("[fee-new] unhandled error:", {
+      name: error?.name || "Error",
+      code: error?.code,
+      message: error?.message,
+    });
     return res.status(500).json({
       success: false,
       message: "Fee Management (New) request failed.",

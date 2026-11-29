@@ -38,6 +38,34 @@ import {
 import { buildFeeNewReport } from "../services/feeNewReportService.js";
 import { seedMergedDemoData } from "../services/feeNewDemoSeedService.js";
 import { requirePaise, splitPaise, toPaise } from "../utils/feeNewMoney.js";
+
+/**
+ * Money helpers throw plain Errors by design. At the HTTP boundary those must
+ * become 400 domain errors, never opaque 500s.
+ */
+const parsePaiseInput = (value, field, options = {}) => {
+  try {
+    return requirePaise(value, { ...options, field });
+  } catch (error) {
+    throw badRequest(error?.message || `Invalid ${field}`);
+  }
+};
+
+const parseRupeeInput = (value, field) => {
+  try {
+    return toPaise(value, { field });
+  } catch (error) {
+    throw badRequest(error?.message || `Invalid ${field}`);
+  }
+};
+
+const parseSplit = (totalPaise, count) => {
+  try {
+    return splitPaise(totalPaise, count);
+  } catch (error) {
+    throw badRequest(error?.message || "Invalid amount split");
+  }
+};
 import {
   FEE_FREQUENCIES,
   feeDueDateForPeriod,
@@ -170,7 +198,7 @@ const parsePlanLines = async (schoolId, mode, lines) => {
         line?.amountPaise === null ||
         line?.amountPaise === ""
           ? null
-          : requirePaise(line.amountPaise, { field: "plan line amountPaise" });
+          : parsePaiseInput(line.amountPaise, "plan line amountPaise");
       const serviceStart = optionalDate(line?.serviceStart, "serviceStart");
       const serviceEnd = optionalDate(line?.serviceEnd, "serviceEnd");
       if (
@@ -603,8 +631,8 @@ async function parseStructureLines(schoolId, lines, academicYear = "") {
           : line.amount;
     const amountPaise =
       line.amountPaise !== undefined && line.amountPaise !== null
-        ? requirePaise(rawAmount, { field: "line amountPaise" })
-        : toPaise(rawAmount, { field: "line amount" });
+        ? parsePaiseInput(rawAmount, "line amountPaise")
+        : parseRupeeInput(rawAmount, "line amount");
     if (amountPaise <= 0) throw badRequest("Each structure line needs a positive total amount");
 
     const oneTime = head.collectionType === "One Time";
@@ -612,7 +640,7 @@ async function parseStructureLines(schoolId, lines, academicYear = "") {
       ? null
       : validateEnum(line.frequency, FEE_FREQUENCIES, "frequency", "annually");
     const count = oneTime ? 1 : feeFrequencyMeta(frequency).count;
-    const installmentAmountPaise = splitPaise(amountPaise, count)[0];
+    const installmentAmountPaise = parseSplit(amountPaise, count)[0];
 
     const rawDueDay = Number(line.dueDay);
     const dueDay =
@@ -634,7 +662,7 @@ async function parseStructureLines(schoolId, lines, academicYear = "") {
 
     const lateEnabled = Boolean(line.lateFee?.enabled);
     const lateAmountPaise = lateEnabled
-      ? requirePaise(line.lateFee?.amountPaise, { field: "late fee amountPaise" })
+      ? parsePaiseInput(line.lateFee?.amountPaise, "late fee amountPaise")
       : 0;
     if (lateEnabled && lateAmountPaise <= 0) {
       throw badRequest("Late fee amount must be greater than zero when enabled");
@@ -919,11 +947,11 @@ const parseDiscountRule = async (schoolId, body, existing = null) => {
   const type = reqEnumType(body?.type ?? existing?.type);
   const valuePaise =
     type === "flat"
-      ? requirePaise(
+      ? parsePaiseInput(
           body?.valuePaise !== undefined
             ? body.valuePaise
             : existing?.valuePaise ?? 0,
-          { field: "discount valuePaise" },
+          "discount valuePaise",
         )
       : null;
   const rateBasisPoints =

@@ -74,7 +74,7 @@ function ruleDiscountPaise(rule, dues, student, session, paymentDate) {
 
   const raw =
     rule.type === "flat"
-      ? Number(rule.valuePaise || 0)
+      ? Math.round(Number(rule.valuePaise || 0))
       : Math.round(
           (eligiblePaise * Number(rule.rateBasisPoints || 0)) / 10000,
         );
@@ -150,10 +150,15 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   );
   const isCustomDiscount = discountId === "custom";
   const requestedCustomPaise = rupeesToPaise(customDiscount);
-  const discountPaise = isCustomDiscount
-    ? Math.min(requestedCustomPaise, grossPaise)
-    : matchedRule?.amountPaise || 0;
-  const netPaise = Math.max(0, grossPaise - discountPaise);
+  const discountPaise = Math.max(
+    0,
+    Math.round(
+      isCustomDiscount
+        ? Math.min(requestedCustomPaise, grossPaise)
+        : matchedRule?.amountPaise || 0,
+    ),
+  );
+  const netPaise = Math.max(0, Math.round(grossPaise - discountPaise));
   const maxCustomDiscountRupees = Number(paiseToRupees(grossPaise).toFixed(2));
 
   // Keep the entered amount inside the selected dues total even when the
@@ -382,11 +387,27 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   );
 }
 
+const paiseAmount = (value) => {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+  return Math.round(amount);
+};
+
 const outstandingOf = (due) => {
-  for (const key of ["outstandingPaise", "balancePaise", "remainingPaise", "dueAmountPaise", "netAmountPaise", "amountPaise"]) {
-    if (due?.[key] !== undefined && due?.[key] !== null) return Number(due[key]);
+  for (const key of [
+    "outstandingPaise",
+    "balancePaise",
+    "remainingPaise",
+    "dueAmountPaise",
+    "netAmountPaise",
+    "amountPaise",
+  ]) {
+    if (due?.[key] !== undefined && due?.[key] !== null) {
+      return paiseAmount(due[key]);
+    }
   }
-  return Number(due?.amount || 0);
+  // Legacy dues stored `amount` in rupees, not paise.
+  return rupeesToPaise(due?.amount);
 };
 
 function PaymentFilters({ studentFilter, setStudentFilter, from, setFrom, to, setTo, children }) {

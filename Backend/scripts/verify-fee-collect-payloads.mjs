@@ -15,6 +15,7 @@ import Student from "../models/student.js";
 import FeeNewAssignment from "../models/feeNewAssignment.js";
 import FeeNewDue from "../models/feeNewDue.js";
 import { collectFee } from "../services/feeNewService.js";
+import { feeNewAsyncHandler } from "../utils/feeNewUtils.js";
 
 const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
 await replSet.waitUntilRunning();
@@ -79,6 +80,17 @@ try {
       expectedPaise: 5000,
     },
     {
+      name: "bank transfer paise payload",
+      netPaise: 7000,
+      body: {
+        mode: "Bank Transfer",
+        referenceNo: "BNK-VERIFY-1",
+        amountPaise: 7000,
+        allocation: [{ amountPaise: 7000 }],
+      },
+      expectedPaise: 7000,
+    },
+    {
       name: "legacy float artefact payload",
       netPaise: 30,
       body: {
@@ -93,6 +105,15 @@ try {
       body: {
         amount: "100.005",
         allocation: [{ amount: "100.005" }],
+      },
+      expectStatus: 400,
+    },
+    {
+      name: "float paise rejected with HTTP 400",
+      netPaise: 10000,
+      body: {
+        amountPaise: 10000.5,
+        allocation: [{ amountPaise: 10000.5 }],
       },
       expectStatus: 400,
     },
@@ -145,6 +166,42 @@ try {
       failed = true;
       console.error(`FAIL ${scenario.name}:`, error?.stack || error);
     }
+  }
+
+  const invoke = async (thrown) => {
+    const res = {
+      statusCode: null,
+      body: null,
+      status(code) {
+        this.statusCode = code;
+        return this;
+      },
+      json(body) {
+        this.body = body;
+        return this;
+      },
+    };
+    await feeNewAsyncHandler(async () => {
+      throw thrown;
+    })({}, res);
+    return res;
+  };
+
+  try {
+    const validation = await invoke(
+      new Error("amountPaise must be an integer paise value"),
+    );
+    assert.equal(validation.statusCode, 400);
+    assert.match(validation.body.message, /integer paise/);
+    console.log("PASS money validation error returns HTTP 400");
+
+    const internal = await invoke(new Error("socket hang up"));
+    assert.equal(internal.statusCode, 500);
+    assert.equal(internal.body.message, "Fee Management (New) request failed.");
+    console.log("PASS internal error remains an opaque HTTP 500");
+  } catch (error) {
+    failed = true;
+    console.error("FAIL error envelope checks:", error?.stack || error);
   }
 } finally {
   await mongoose.disconnect();
