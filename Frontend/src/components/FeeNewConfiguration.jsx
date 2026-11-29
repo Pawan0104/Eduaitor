@@ -1143,7 +1143,7 @@ function StructureScreen({ meta, session, refreshMeta }) {
                           readOnly
                         />
                       </FeeNewField>
-                      <FeeNewField label="Due Day of Month" required>
+                      <FeeNewField label={oneTime ? "Due Date" : "Due Day of Month"} required>
                         <input
                           type="number"
                           min="1"
