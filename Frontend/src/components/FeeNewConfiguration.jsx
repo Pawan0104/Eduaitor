@@ -872,6 +872,9 @@ function StructureScreen({ meta, session, refreshMeta }) {
   const view = async (row) => {
     try {
       const body = await feeNewApi.getStructure(idOf(row));
+      // Demo rows may have been seeded after this screen first loaded its
+      // master lists, so refresh them before resolving head names.
+      await refreshMeta?.();
       const data = body?.data ?? body;
       setDetail(data || row);
     } catch (error) {
