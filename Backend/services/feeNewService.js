@@ -126,20 +126,52 @@ async function syncDueAmounts(due, session = null) {
   return outstandingPaise;
 }
 
-/** Accept either a strict rupee amount or an explicit paise integer. */
-function parseMoneyAmount(body, field = "amount") {
+const hasMoneyValue = (value) =>
+  value !== undefined && value !== null && value !== "";
+
+/**
+ * Money parsers used at API boundaries. The money helpers throw plain Errors
+ * by design, so every client-supplied amount is normalised to a FeeNewError
+ * (HTTP 400) here instead of leaking through as an opaque HTTP 500.
+ */
+function parsePaiseValue(value, field, { allowNegative = false } = {}) {
   try {
-    if (
-      body?.amountPaise !== undefined &&
-      body?.amountPaise !== null &&
-      body?.amountPaise !== ""
-    ) {
-      return requirePaise(body.amountPaise, { field: "amountPaise" });
-    }
-    return toPaise(body?.[field], { field });
+    return requirePaise(value, { allowNegative, field });
   } catch (error) {
-    throw badRequest(error?.message || "Invalid concession amount");
+    throw badRequest(error?.message || `Invalid ${field}`);
   }
+}
+
+function parseRupeeValue(value, field, { allowNegative = false } = {}) {
+  // Older clients send numeric rupee amounts. Floating-point arithmetic can
+  // produce values such as 0.30000000000000004; round them to whole paise.
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw badRequest(`${field} must be a valid amount`);
+    }
+    const paise = Math.round(value * 100);
+    if (!Number.isSafeInteger(paise)) {
+      throw badRequest(`${field} is too large`);
+    }
+    if (paise < 0 && !allowNegative) {
+      throw badRequest(`${field} cannot be negative`);
+    }
+    return paise;
+  }
+
+  try {
+    return toPaise(value, { allowNegative, field });
+  } catch (error) {
+    throw badRequest(error?.message || `Invalid ${field}`);
+  }
+}
+
+/** Accept either an explicit paise integer or a rupee amount. */
+function parseMoneyAmount(body, field = "amount", options = {}) {
+  if (hasMoneyValue(body?.amountPaise)) {
+    return parsePaiseValue(body.amountPaise, "amountPaise", options);
+  }
+  return parseRupeeValue(body?.[field], field, options);
 }
 
 /** Largest-remainder split weighted by integer paise values. */
@@ -388,7 +420,7 @@ async function buildAssignmentSnapshot({
         amountPaise = Math.round((base * basis) / 10000);
       }
     } else if (entry.amountPaise !== undefined && entry.amountPaise !== null) {
-      amountPaise = requirePaise(entry.amountPaise, { field: "discount amountPaise" });
+      amountPaise = parsePaiseValue(entry.amountPaise, "discount amountPaise");
     } else {
       throw badRequest("Provide a discount rule or a discount amount");
     }
@@ -416,9 +448,8 @@ async function buildAssignmentSnapshot({
     const headId = optionalObjectId(entry.headId, "adjustment headId");
     const label = requireString(entry.label, "Adjustment label", { max: 120 });
     const reason = requireString(entry.reason, "Adjustment reason", { max: 300 });
-    const amountPaise = requirePaise(entry.amountPaise, {
+    const amountPaise = parsePaiseValue(entry.amountPaise, "adjustment amountPaise", {
       allowNegative: true,
-      field: "adjustment amountPaise",
     });
     const target = headId ? lineByHead.get(String(headId)) : lines[0];
     if (!target) throw badRequest("Adjustment head is not part of this assignment");
@@ -1354,10 +1385,10 @@ export async function collectFee(req, body = {}) {
   ).lean();
   if (!student) throw badRequest("Student not found for this school");
   const allocationAmounts = body.allocation.map((item) => {
-    if (item?.amountPaise !== undefined && item?.amountPaise !== null && item?.amountPaise !== "") {
-      return requirePaise(item.amountPaise, { field: "allocation amountPaise" });
+    if (hasMoneyValue(item?.amountPaise)) {
+      return parsePaiseValue(item.amountPaise, "allocation amountPaise");
     }
-    return toPaise(item?.amount, { field: "allocation amount" });
+    return parseRupeeValue(item?.amount, "allocation amount");
   });
   if (allocationAmounts.some((amount) => amount <= 0)) {
     throw badRequest("Allocation amounts must be positive");
@@ -1367,18 +1398,10 @@ export async function collectFee(req, body = {}) {
   const discountInput =
     body.discount && typeof body.discount === "object" ? body.discount : {};
   let discountPaise = 0;
-  if (
-    discountInput.amountPaise !== undefined &&
-    discountInput.amountPaise !== null &&
-    discountInput.amountPaise !== ""
-  ) {
-    discountPaise = requirePaise(discountInput.amountPaise, {
-      field: "discount amountPaise",
-    });
-  } else if (body.discountPaise !== undefined && body.discountPaise !== null) {
-    discountPaise = requirePaise(body.discountPaise, {
-      field: "discountPaise",
-    });
+  if (hasMoneyValue(discountInput.amountPaise)) {
+    discountPaise = parsePaiseValue(discountInput.amountPaise, "discount amountPaise");
+  } else if (hasMoneyValue(body.discountPaise)) {
+    discountPaise = parsePaiseValue(body.discountPaise, "discountPaise");
   }
   if (!Number.isSafeInteger(discountPaise) || discountPaise < 0) {
     throw badRequest("Invalid discount amount");
@@ -1498,17 +1521,14 @@ export async function collectFee(req, body = {}) {
       throw badRequest("Collection amount must be greater than zero after discount");
     }
     if (
-      body.amountPaise !== undefined &&
-      body.amountPaise !== null &&
-      requirePaise(body.amountPaise, { field: "amountPaise" }) !== amountPaise
+      hasMoneyValue(body.amountPaise) &&
+      parsePaiseValue(body.amountPaise, "amountPaise") !== amountPaise
     ) {
       throw badRequest("amountPaise must equal the selected dues total less discount");
     }
     if (
-      body.amount !== undefined &&
-      body.amount !== null &&
-      body.amount !== "" &&
-      toPaise(body.amount, { field: "amount" }) !== amountPaise
+      hasMoneyValue(body.amount) &&
+      parseRupeeValue(body.amount, "amount") !== amountPaise
     ) {
       throw badRequest("amount must equal the selected dues total less discount");
     }
@@ -1665,10 +1685,10 @@ export async function createRefund(req, body = {}) {
       throw badRequest("Duplicate allocationId in refund");
     }
     const requestedAmounts = body.allocations.map((item) => {
-      if (item?.amountPaise !== undefined && item?.amountPaise !== null && item?.amountPaise !== "") {
-        return requirePaise(item.amountPaise, { field: "refund amountPaise" });
+      if (hasMoneyValue(item?.amountPaise)) {
+        return parsePaiseValue(item.amountPaise, "refund amountPaise");
       }
-      return toPaise(item?.amount, { field: "refund amount" });
+      return parseRupeeValue(item?.amount, "refund amount");
     });
     if (requestedAmounts.some((amount) => amount <= 0)) {
       throw badRequest("Refund amounts must be positive");
