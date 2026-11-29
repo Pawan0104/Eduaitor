@@ -657,6 +657,37 @@ async function parseStructureLines(schoolId, lines, academicYear = "") {
   });
 }
 
+const escapeRegex = (value) =>
+  String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+async function structureNameExists(schoolId, name, excludeId = null) {
+  return FeeNewStructureVersion.exists({
+    schoolId,
+    name: { $regex: `^${escapeRegex(name)}$`, $options: "i" },
+    ...(excludeId
+      ? { _id: { $ne: requireObjectId(excludeId, "structure id") } }
+      : {}),
+  });
+}
+
+async function assertStructureNameAvailable(schoolId, name, excludeId = null) {
+  const trimmed = requireString(name, "name", { max: 120 }).trim();
+  if (await structureNameExists(schoolId, trimmed, excludeId)) {
+    throw conflict("A fee structure with this name already exists");
+  }
+  return trimmed;
+}
+
+async function nextRevisionName(schoolId, name) {
+  const base = String(name || "Fee Structure").trim() || "Fee Structure";
+  for (let revision = 2; revision < 1000; revision += 1) {
+    const suffix = ` (Rev ${revision})`;
+    const candidate = `${base.slice(0, 120 - suffix.length)}${suffix}`;
+    if (!(await structureNameExists(schoolId, candidate))) return candidate;
+  }
+  throw conflict("Could not generate a unique revision name");
+}
+
 export const createStructure = feeNewAsyncHandler(async (req, res) => {
   const schoolId = schoolIdFromReq(req);
   const year = academicYearFromReq(req);
@@ -667,7 +698,7 @@ export const createStructure = feeNewAsyncHandler(async (req, res) => {
     schoolId,
     academicYear: year,
     ...target,
-    name: requireString(req.body?.name, "name", { max: 120 }),
+    name: await assertStructureNameAvailable(schoolId, req.body?.name),
     description: optionalString(req.body?.description),
     status: "Draft",
     version: 0,
@@ -697,7 +728,11 @@ export const updateStructure = feeNewAsyncHandler(async (req, res) => {
   doc.targetType = target.targetType;
   doc.classId = target.classId;
   doc.groupId = target.groupId;
-  doc.name = requireString(req.body?.name, "name", { max: 120 });
+  doc.name = await assertStructureNameAvailable(
+    schoolId,
+    req.body?.name,
+    req.params.id,
+  );
   if (req.body?.description !== undefined) {
     doc.description = optionalString(req.body.description);
   }
@@ -725,7 +760,7 @@ export const reviseStructure = feeNewAsyncHandler(async (req, res) => {
     targetType: source.targetType,
     classId: source.classId,
     groupId: source.groupId,
-    name: source.name,
+    name: await nextRevisionName(schoolId, source.name),
     description: source.description,
     status: "Draft",
     version: 0,

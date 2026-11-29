@@ -207,7 +207,7 @@ One Time heads do not show a frequency; the full amount is collected once in ins
 | Hostel Fee | ₹30,000 | Half-yearly | ₹15,000 | 10 | 2026-04-10 | No |
 | Mess Fee | ₹18,000 | Monthly | ₹1,500 | 10 | 2026-04-10 | Yes · ₹50 / monthly |
 
-Save as **Draft**. Draft rows have an **Edit** action that reopens the same form with all saved lines and target settings.
+Save as **Draft**. Fee structure names must be unique within the school (case-insensitive); the form and API both reject duplicates. Draft rows have an **Edit** action that reopens the same form with all saved lines and target settings.
 
 ---
 

@@ -749,6 +749,19 @@ const emptyStructureLine = {
   lateFeeFrequency: "monthly",
 };
 
+function nextDraftName(baseName, rows = []) {
+  const base = String(baseName || "Fee Structure").trim() || "Fee Structure";
+  const taken = new Set(
+    rows.map((row) => String(row?.name || "").trim().toLowerCase()),
+  );
+  if (!taken.has(base.toLowerCase())) return base;
+  for (let revision = 2; revision < 1000; revision += 1) {
+    const candidate = `${base} (Rev ${revision})`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+  return `${base} (Rev ${Date.now()})`;
+}
+
 function StructureScreen({ meta, session, refreshMeta }) {
   const loader = useCallback(() => feeNewApi.listStructures(), []);
   const { rows, loading, reload } = useFeeNewList(loader);
@@ -828,10 +841,27 @@ function StructureScreen({ meta, session, refreshMeta }) {
       return;
     }
 
-    // Published versions are immutable. Open a fresh draft revision instead.
+    // Published versions are immutable. Clone into a new draft using the same
+    // create endpoint, then let the user edit that draft before publishing.
     try {
-      const body = await feeNewApi.reviseStructure(idOf(row));
-      const draft = body?.data ?? body;
+      const structureBody = await feeNewApi.getStructure(idOf(row));
+      const source = structureBody?.data ?? structureBody;
+      const createdBody = await feeNewApi.createStructure({
+        academicYear: source.academicYear || session || "",
+        targetType: source.targetType,
+        classId: idOf(source.classId),
+        groupId: idOf(source.groupId),
+        name: nextDraftName(source.name, rows),
+        description: source.description || "",
+        lines: (Array.isArray(source.lines) ? source.lines : []).map((line) => ({
+          headId: idOf(line.headId),
+          amountPaise: line.amountPaise,
+          frequency: line.frequency,
+          dueDay: line.dueDay,
+          lateFee: line.lateFee,
+        })),
+      });
+      const draft = createdBody?.data ?? createdBody;
       toast.info("Draft revision created. Save your changes, then publish it.");
       setForm(formFromStructure(draft));
       crud.setEditing(draft);
@@ -872,6 +902,16 @@ function StructureScreen({ meta, session, refreshMeta }) {
       target.mode === "group" ? Boolean(target.groupId) : selectedClassIds.length > 0;
     if (!form.name.trim() || !form.academicYear || !hasTarget) {
       toast.error("Fee Structure Name, Academic Year and Class/Group are required");
+      return;
+    }
+    const duplicateName = rows.some(
+      (row) =>
+        idOf(row) !== idOf(crud.editing || {}) &&
+        String(row.name || "").trim().toLowerCase() ===
+          form.name.trim().toLowerCase(),
+    );
+    if (duplicateName) {
+      toast.error("A fee structure with this name already exists");
       return;
     }
     const badLine = form.lines.find(
