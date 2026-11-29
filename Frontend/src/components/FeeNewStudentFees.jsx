@@ -19,6 +19,7 @@ import {
   findById,
   formatPaise,
   formatRupees,
+  headLabel,
   idOf,
   labelFor,
   outstandingPaise,
@@ -504,7 +505,7 @@ function DuesScreen({ meta, session }) {
                   {studentLabel(findById(meta.students, row.studentId) || row.studentId)}
                 </td>
                 <td className="px-3 py-2.5">
-                  {row.headId ? labelFor(meta.heads, row.headId) : row.label || row.name || "Fee due"}
+                  {headLabel(meta.heads, row, row.label || row.name || "Fee due")}
                 </td>
                 <td className="px-3 py-2.5">{row.dueDate || "—"}</td>
                 <td className="px-3 py-2.5">
@@ -667,7 +668,7 @@ function ConcessionsScreen({ meta }) {
               {studentLabel(findById(meta.students, row.studentId) || row.studentId)}
             </td>
             <td className="px-3 py-2.5">
-              {row.headId ? labelFor(meta.heads, row.headId) : "All heads"}
+              {row.headId ? headLabel(meta.heads, row, "Unknown head") : "All heads"}
             </td>
             <td className="px-3 py-2.5">{formatPaise(row.amountPaise)}</td>
             <td className="px-3 py-2.5">{formatPaise(row.appliedPaise)}</td>

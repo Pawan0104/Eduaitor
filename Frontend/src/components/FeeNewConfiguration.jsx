@@ -17,6 +17,7 @@ import {
 import {
   findById,
   formatPaise,
+  headLabel,
   idOf,
   isValidDateOrder,
   labelFor,
@@ -1052,7 +1053,7 @@ function StructureScreen({ meta, session, refreshMeta }) {
         <FeeNewTable headers={["Head", "Total", "Frequency", "Installment", "Due Day", "First Due", "Late Fee"]} minWidth="min-w-[800px]">
           {detailLines.map((line, index) => (
             <tr key={index} className="hover:bg-slate-50/60">
-              <td className="px-3 py-2.5">{labelFor(meta.heads, line.headId)}</td>
+              <td className="px-3 py-2.5">{headLabel(meta.heads, line, "Unknown head")}</td>
               <td className="px-3 py-2.5">{formatPaise(line.amountPaise)}</td>
               <td className="px-3 py-2.5 capitalize">{line.collectionType === "One Time" ? "One Time" : line.frequency || "—"}</td>
               <td className="px-3 py-2.5">{formatPaise(line.installmentAmountPaise)}</td>
@@ -1402,7 +1403,7 @@ function DiscountsScreen({ meta, refreshMeta }) {
             <td className="px-3 py-2.5 font-semibold text-slate-800">{row.name}</td>
             <td className="px-3 py-2.5 capitalize">{row.type}</td>
             <td className="px-3 py-2.5">{row.type === "flat" ? formatRupeeValue(row.value) : `${row.value}%`}</td>
-            <td className="px-3 py-2.5">{row.headId ? labelFor(meta.heads, row.headId) : "All heads"}</td>
+            <td className="px-3 py-2.5">{row.headId ? headLabel(meta.heads, row, "Unknown head") : "All heads"}</td>
             <td className="px-3 py-2.5">{row.categoryId ? labelFor(meta.categories, row.categoryId) : "All categories"}</td>
             <td className="px-3 py-2.5">{row.requiresApproval ? "Required" : "No"}</td>
             <td className="px-3 py-2.5">

@@ -57,6 +57,23 @@ export const labelFor = (rows = [], id, field = "name") => {
   return row ? String(row?.[field] ?? row?.name ?? row?.label ?? idOf(row)) : idOf(id) || "—";
 };
 
+/**
+ * Prefer the head name frozen on a structure/due line, then the live master.
+ * Never fall back to the raw Mongo id — demo/legacy rows can be viewed before
+ * the current school's master list has refreshed.
+ */
+export const headLabel = (heads = [], rowOrId, fallback = "—") => {
+  const row = rowOrId && typeof rowOrId === "object" ? rowOrId : null;
+  const headId = row ? row.headId : rowOrId;
+  const master = findById(heads, headId);
+  const snapshot = String(row?.headName || row?.head || "").trim();
+  return (
+    snapshot ||
+    String(master?.name || master?.label || "").trim() ||
+    fallback
+  );
+};
+
 export const STATUS_TONES = {
   paid: "green",
   success: "green",

@@ -19,6 +19,7 @@ import {
   effectiveDueStatus,
   findById,
   formatPaise,
+  headLabel,
   idOf,
   newIdempotencyKey,
   paiseToRupees,
@@ -195,7 +196,7 @@ function CollectFeeScreen({ meta, onCollected }) {
                       <input type="checkbox" className="accent-[#4834b8] cursor-pointer" checked={isSelected} onChange={() => toggleDue(due)} />
                     </td>
                     <td className="px-3 py-2.5">
-                      {due.headId ? labelForHead(meta.heads, due.headId) : due.label || due.name || "Fee due"}
+                      {headLabel(meta.heads, due, due.label || due.name || "Fee due")}
                     </td>
                     <td className="px-3 py-2.5">{due.dueDate || "—"}</td>
                     <td className="px-3 py-2.5 font-semibold">{formatPaise(outstandingOf(due))}</td>
@@ -273,11 +274,6 @@ const outstandingOf = (due) => {
     if (due?.[key] !== undefined && due?.[key] !== null) return Number(due[key]);
   }
   return Number(due?.amount || 0);
-};
-
-const labelForHead = (heads, id) => {
-  const head = findById(heads, id);
-  return head?.name || id || "Fee head";
 };
 
 function PaymentFilters({ studentFilter, setStudentFilter, from, setFrom, to, setTo, children }) {
