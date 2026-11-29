@@ -32,12 +32,12 @@ const PREFERRED_KEYS = {
   daily: ["date", "receiptNo", "studentName", "mode", "amountPaise", "count"],
   class: ["className", "studentName", "amountPaise", "outstandingPaise", "count"],
   head: ["headName", "headId", "amountPaise", "count", "className"],
-  outstanding: ["studentName", "className", "dueDate", "amountPaise", "outstandingPaise", "status"],
+  outstanding: ["studentName", "className", "dueDate", "netPaise", "concessionPaise", "outstandingPaise", "status"],
   defaulters: ["studentName", "admissionNumber", "className", "outstandingPaise", "dueDate", "status"],
-  discount: ["ruleName", "studentName", "headName", "discountPaise", "amountPaise"],
+  discount: ["kind", "studentName", "headName", "discountPaise", "amountPaise", "reason", "status"],
   mode: ["mode", "count", "amountPaise", "date"],
   refund: ["date", "paymentId", "type", "amountPaise", "reason", "approvedBy"],
-  ledger: ["date", "particulars", "debitPaise", "creditPaise", "balancePaise", "referenceNo"],
+  ledger: ["date", "description", "kind", "amountPaise", "creditPaise", "signedPaise", "referenceId"],
 };
 
 const SKIP_KEYS = new Set(["_id", "id", "__v", "studentId", "classId", "headId"]);

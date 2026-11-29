@@ -200,7 +200,7 @@ const MENU_ICONS = {
   "Teacher Substitution": UserCheck,
   Teachers: UsersRound,
   Timetable: Clock,
-  "Timetable & Proxy": Clock,
+  "Timetable & Substitution": Clock,
   Transport: Truck,
   "Transport & GPS": MapPin,
   "Transport & GPS Fleet": BusFront,
@@ -261,7 +261,7 @@ const REFERENCE_MENU_ORDER = {
     "Hostel Outing",
   ],
   dailyClassroom: [
-    "Timetable & Proxy",
+    "Timetable & Substitution",
     "Syllabus & Lesson Plan",
     "Student Work",
     "School Diary",
@@ -337,7 +337,7 @@ const ITEM_GROUP_KEYS = {
   "Leave Request": "attendance",
 
   // Daily Classroom
-  "Timetable & Proxy": "dailyClassroom",
+  "Timetable & Substitution": "dailyClassroom",
   Timetable: "dailyClassroom",
   "Syllabus & Lesson Plan": "dailyClassroom",
   Syllabus: "dailyClassroom",
@@ -815,7 +815,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
 
     // Daily Classroom
     {
-      name: "Timetable & Proxy",
+      name: "Timetable & Substitution",
       path: "/school/timetable",
       module: "timetable",
       group: "dailyClassroom",
@@ -883,7 +883,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     // Finance & Office
     {
       name: "Fee Management",
-      path: "/school/fee-management?view=reference&group=mis&screen=feemis",
+      path: "/school/fee-management?view=reference&group=payment&screen=installmentpayment",
       module: "fees",
       group: "finance",
       testId: "sidebar-nav-module_fee_management",

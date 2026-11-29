@@ -32,7 +32,8 @@ const SCHOOL_PATHS = {
   module_assignments: "/school/class-test",
   module_diary: "/school/diary",
   module_certificates: "/school/certificates",
-  module_fee_management: "/school/fee-management",
+  module_fee_management:
+    "/school/fee-management?view=reference&group=payment&screen=installmentpayment",
   module_payroll_accounts: "/school/staff-attendance",
   module_school_commerce: "/school/commerce-suite",
   module_transport_management: "/school/transport",

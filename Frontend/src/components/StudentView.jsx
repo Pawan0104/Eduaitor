@@ -4,8 +4,45 @@ import { useParams, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { FaArrowLeft, FaIdCard, FaPrint } from "react-icons/fa";
 import { useAuth } from "../context/AuthContext";
+import { feeNewApi, feeNewList } from "../lib/feeNewApi";
+import {
+  effectiveDueStatus,
+  findById,
+  formatPaise,
+  idOf,
+  labelFor,
+} from "../lib/feeNewUtils";
 
 const API = import.meta.env.VITE_API_URL;
+
+const FEE_VIEW_ROLES = ["school_admin", "staff_admin"];
+const EMPTY_FEE_STATE = {
+  loading: false,
+  assignments: [],
+  dues: [],
+  meta: null,
+};
+
+const feeNumber = (value) => Number(value || 0);
+const sumFeePaise = (rows, key) =>
+  rows.reduce((total, row) => total + feeNumber(row?.[key]), 0);
+const feeDate = (value) => {
+  if (!value) return "—";
+  const text = String(value);
+  return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : text;
+};
+const feeTitle = (value) => {
+  const text = String(value || "");
+  return text ? text[0].toUpperCase() + text.slice(1) : "—";
+};
+const feeStatusClass = (status) => {
+  const key = String(status || "").toLowerCase();
+  if (["paid", "completed", "active"].includes(key))
+    return "bg-emerald-50 text-emerald-700";
+  if (["overdue", "cancelled", "rejected", "failed"].includes(key))
+    return "bg-red-50 text-red-700";
+  return "bg-amber-50 text-amber-700";
+};
 
 const DOCUMENT_ENTRIES = [
   { key: "studentPhoto", label: "Student Photo" },
@@ -28,6 +65,35 @@ const StudentView = () => {
   const [loading, setLoading] = useState(true);
   const [photoBroken, setPhotoBroken] = useState(false);
   const [statusSaving, setStatusSaving] = useState(false);
+  const [feeData, setFeeData] = useState(EMPTY_FEE_STATE);
+
+  const canViewFees = FEE_VIEW_ROLES.includes(user?.role);
+
+  const fetchFeeData = useCallback(async () => {
+    if (!canViewFees || !id) {
+      setFeeData(EMPTY_FEE_STATE);
+      return;
+    }
+    setFeeData((current) => ({ ...current, loading: true }));
+    try {
+      const [assignmentsRes, duesRes, metaRes] = await Promise.allSettled([
+        feeNewApi.listAssignments({ studentId: id, limit: 500 }),
+        feeNewApi.listDues({ studentId: id, limit: 500 }),
+        feeNewApi.getMeta(),
+      ]);
+      const assignments = feeNewList(
+        assignmentsRes.status === "fulfilled" ? assignmentsRes.value : null,
+      );
+      const dues = feeNewList(
+        duesRes.status === "fulfilled" ? duesRes.value : null,
+      );
+      const meta = metaRes.status === "fulfilled" ? metaRes.value : null;
+      setFeeData({ loading: false, assignments, dues, meta });
+    } catch {
+      // Fee history is supplementary; never block the student profile.
+      setFeeData(EMPTY_FEE_STATE);
+    }
+  }, [canViewFees, id]);
 
   const fetchStudent = useCallback(async () => {
     try {
@@ -47,14 +113,18 @@ const StudentView = () => {
   useEffect(() => {
     setLoading(true);
     fetchStudent();
-  }, [fetchStudent]);
+    fetchFeeData();
+  }, [fetchStudent, fetchFeeData]);
 
   // Refetch when returning from Edit so changes show immediately
   useEffect(() => {
-    const onFocus = () => fetchStudent();
+    const onFocus = () => {
+      fetchStudent();
+      fetchFeeData();
+    };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [fetchStudent]);
+  }, [fetchStudent, fetchFeeData]);
 
   const toggleActiveStatus = async () => {
     if (!student?._id || statusSaving) return;
@@ -102,6 +172,95 @@ const StudentView = () => {
     "staff_admin",
     "teacher_admin",
   ].includes(user?.role);
+
+  const feeAssignments = feeData.assignments.filter(
+    (row) => idOf(row?.studentId) === id,
+  );
+  const sortedFeeAssignments = [...feeAssignments].sort((left, right) =>
+    String(right?.createdAt || "").localeCompare(String(left?.createdAt || "")),
+  );
+  const feeAssignment =
+    sortedFeeAssignments.find(
+      (row) => row?.approval?.status === "approved",
+    ) || sortedFeeAssignments[0] || null;
+  const feeDues = feeData.dues
+    .filter(
+      (row) =>
+        idOf(row?.studentId) === id ||
+        (feeAssignment && idOf(row?.assignmentId) === idOf(feeAssignment)),
+    )
+    .sort((left, right) =>
+      String(left?.dueDate || "").localeCompare(String(right?.dueDate || "")),
+    );
+  const feeMetaRaw = feeData.meta?.data ?? feeData.meta ?? {};
+  const feeMetaList = (key) => feeNewList(feeMetaRaw[key], []);
+  const feeStructures = feeMetaList("structures");
+  const feeGroups = feeMetaList("groups");
+  const studentClassId = idOf(student.classId);
+  const currentStructure =
+    feeStructures.find(
+      (structure) =>
+        structure?.targetType === "class" &&
+        idOf(structure?.classId) === studentClassId,
+    ) ||
+    feeStructures.find((structure) => {
+      if (structure?.targetType !== "group") return false;
+      const group = feeGroups.find(
+        (item) => idOf(item) === idOf(structure?.groupId),
+      );
+      return (group?.classIds || []).some(
+        (classId) => idOf(classId) === studentClassId,
+      );
+    }) ||
+    null;
+  const currentStructureTarget =
+    currentStructure?.targetType === "group"
+      ? `Group: ${labelFor(feeGroups, currentStructure?.groupId)}`
+      : `Class: ${labelFor(feeMetaList("classes"), currentStructure?.classId)}`;
+  const currentStructureName = currentStructure
+    ? `${currentStructure.name || "Fee Structure"}${
+        currentStructure.academicYear ? ` · ${currentStructure.academicYear}` : ""
+      } · ${currentStructureTarget}`
+    : "";
+  const currentLines = currentStructure?.lines || [];
+  const feeStructure = findById(
+    feeStructures,
+    feeAssignment?.structureVersionId,
+  );
+  const feeStructureTarget =
+    feeStructure?.targetType === "group"
+      ? `Group: ${labelFor(feeMetaList("groups"), feeStructure?.groupId)}`
+      : `Class: ${labelFor(feeMetaList("classes"), feeStructure?.classId)}`;
+  const feeStructureName = feeStructure
+    ? `${feeStructure.name || "Fee Structure"}${
+        feeStructure.academicYear ? ` · ${feeStructure.academicYear}` : ""
+      } · ${feeStructureTarget}`
+    : feeAssignment
+      ? `Fee Structure v${feeAssignment.snapshot?.version ?? 0}`
+      : "";
+  const feeLines = feeAssignment?.snapshot?.lines || [];
+  const hasNewFee = Boolean(feeAssignment || feeDues.length || currentStructure);
+  const assignedFeePaise = feeAssignment
+    ? feeNumber(feeAssignment.netPaise)
+    : feeDues.length
+      ? sumFeePaise(feeDues, "netPaise")
+      : sumFeePaise(currentLines, "originalPaise");
+  const assignedFeeLabel =
+    feeAssignment || feeDues.length ? "Assigned Fee" : "Structure Total";
+  const discountFeePaise = feeAssignment
+    ? feeNumber(feeAssignment.discountPaise) +
+      feeNumber(feeAssignment.adjustmentPaise)
+    : feeDues.reduce(
+        (total, row) =>
+          total +
+          feeNumber(row?.discountPaise) +
+          feeNumber(row?.concessionPaise),
+        0,
+      );
+  const paidFeePaise = sumFeePaise(feeDues, "paidPaise");
+  const outstandingFeePaise = feeDues.length
+    ? sumFeePaise(feeDues, "outstandingPaise")
+    : Math.max(0, assignedFeePaise - paidFeePaise);
 
   const photoUrl = docs.studentPhoto?.url || "";
   const initials =
@@ -288,34 +447,77 @@ const StudentView = () => {
           </div>
         </div>
 
-        {user?.role === "school_admin" && (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-            <StatCard
-              label="Total Fee"
-              value={`₹${Number(student.totalFee || 0).toLocaleString("en-IN")}`}
-              color="bg-blue-100 text-blue-900"
-            />
-            <StatCard
-              label="Discount"
-              value={
-                student.discountValue
-                  ? student.discountType === "Percentage"
-                    ? `${student.discountValue}%`
-                    : `₹${student.discountValue}`
-                  : "—"
-              }
-              color="bg-amber-100 text-amber-900"
-            />
-            <StatCard
-              label="Final Fee"
-              value={`₹${Number(student.finalFee || 0).toLocaleString("en-IN")}`}
-              color="bg-green-100 text-green-900"
-            />
-            <StatCard
-              label="Total Paid"
-              value={`₹${Number(student.totalPaid || 0).toLocaleString("en-IN")}`}
-              color="bg-indigo-100 text-indigo-900"
-            />
+        {canViewFees && (
+          <div className="mb-6">
+            {feeData.loading ? (
+              <p className="text-xs text-[rgb(var(--text-muted))]">
+                Loading fee details…
+              </p>
+            ) : hasNewFee ? (
+              <>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <StatCard
+                    label={assignedFeeLabel}
+                    value={formatPaise(assignedFeePaise)}
+                    color="bg-blue-100 text-blue-900"
+                  />
+                  <StatCard
+                    label="Concession"
+                    value={formatPaise(discountFeePaise)}
+                    color="bg-amber-100 text-amber-900"
+                  />
+                  <StatCard
+                    label="Total Paid"
+                    value={formatPaise(paidFeePaise)}
+                    color="bg-indigo-100 text-indigo-900"
+                  />
+                  <StatCard
+                    label="Outstanding"
+                    value={formatPaise(outstandingFeePaise)}
+                    color="bg-green-100 text-green-900"
+                  />
+                </div>
+                <p className="mt-2 text-xs text-[rgb(var(--text-muted))]">
+                  Fee figures come from Fee Management (New)
+                  {feeStructureName ? ` · ${feeStructureName}` : ""}.
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <StatCard
+                    label="Total Fee"
+                    value={`₹${Number(student.totalFee || 0).toLocaleString("en-IN")}`}
+                    color="bg-blue-100 text-blue-900"
+                  />
+                  <StatCard
+                    label="Discount"
+                    value={
+                      student.discountValue
+                        ? student.discountType === "Percentage"
+                          ? `${student.discountValue}%`
+                          : `₹${student.discountValue}`
+                        : "—"
+                    }
+                    color="bg-amber-100 text-amber-900"
+                  />
+                  <StatCard
+                    label="Final Fee"
+                    value={`₹${Number(student.finalFee || 0).toLocaleString("en-IN")}`}
+                    color="bg-green-100 text-green-900"
+                  />
+                  <StatCard
+                    label="Total Paid"
+                    value={`₹${Number(student.totalPaid || 0).toLocaleString("en-IN")}`}
+                    color="bg-indigo-100 text-indigo-900"
+                  />
+                </div>
+                <p className="mt-2 text-xs text-[rgb(var(--text-muted))]">
+                  No new Fee Management assignment found yet; showing the
+                  legacy fee record.
+                </p>
+              </>
+            )}
           </div>
         )}
 
@@ -440,6 +642,132 @@ const StudentView = () => {
             />
           </div>
         )}
+
+        {canViewFees && (
+          <div className="mb-4">
+            <Section title="Fee Details (New Fee Management)" icon="💰">
+              {feeData.loading ? (
+                <p className="text-xs text-[rgb(var(--text-muted))]">
+                  Loading fee details…
+                </p>
+              ) : !hasNewFee ? (
+                <p className="text-xs text-[rgb(var(--text-muted))]">
+                  No published fee structure, assignment or dues are linked to
+                  this student in the new Fee Management workspace yet.
+                </p>
+              ) : (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
+                    <Row
+                      label="Current Structure"
+                      value={currentStructureName || "—"}
+                    />
+                    <Row
+                      label="Assigned Structure"
+                      value={feeStructureName || "—"}
+                    />
+                    <Row
+                      label="Status"
+                      value={
+                        feeAssignment
+                          ? feeTitle(
+                              feeAssignment.approval?.status ||
+                                (feeAssignment.approvedAt
+                                  ? "approved"
+                                  : "draft"),
+                            )
+                          : "Dues only"
+                      }
+                    />
+                    <Row
+                      label="Assigned"
+                      value={formatPaise(assignedFeePaise)}
+                    />
+                    <Row
+                      label="Concession"
+                      value={formatPaise(discountFeePaise)}
+                    />
+                    <Row label="Paid" value={formatPaise(paidFeePaise)} />
+                    <Row
+                      label="Outstanding"
+                      value={formatPaise(outstandingFeePaise)}
+                    />
+                  </div>
+
+                  <FeeLinesTable
+                    title="Current published structure"
+                    hint="Updates from the latest published structure for this class/group."
+                    lines={currentLines}
+                  />
+
+                  {feeLines.length > 0 && (
+                    <FeeLinesTable
+                      title="Assigned structure snapshot"
+                      hint="Frozen with this student's assignment; existing dues are not changed by later structure versions."
+                      lines={feeLines}
+                    />
+                  )}
+
+                  {feeDues.length > 0 && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs border-collapse">
+                        <thead>
+                          <tr className="text-left text-[rgb(var(--text-muted))] border-b border-[rgb(var(--border))]">
+                            <th className="py-2 pr-3">Due</th>
+                            <th className="py-2 pr-3">Date</th>
+                            <th className="py-2 pr-3 text-right">Amount</th>
+                            <th className="py-2 pr-3 text-right">Paid</th>
+                            <th className="py-2 pr-3 text-right">Balance</th>
+                            <th className="py-2 text-right">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {feeDues.map((due, index) => {
+                            const status = effectiveDueStatus(due);
+                            return (
+                              <tr
+                                key={due?._id || `${due?.planLineId}-${index}`}
+                                className="border-b border-[rgb(var(--border))]/60 last:border-0"
+                              >
+                                <td className="py-2 pr-3 font-medium">
+                                  {due?.label || due?.headName || "Fee"}
+                                  {due?.collectionType === "One Time" && (
+                                    <span className="ml-1 text-[10px] text-amber-700">
+                                      · One Time
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2 pr-3">
+                                  {feeDate(due?.dueDate)}
+                                </td>
+                                <td className="py-2 pr-3 text-right">
+                                  {formatPaise(due?.netPaise)}
+                                </td>
+                                <td className="py-2 pr-3 text-right">
+                                  {formatPaise(due?.paidPaise)}
+                                </td>
+                                <td className="py-2 pr-3 text-right">
+                                  {formatPaise(due?.outstandingPaise)}
+                                </td>
+                                <td className="py-2 text-right">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${feeStatusClass(status)}`}
+                                  >
+                                    {feeTitle(status)}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+            </Section>
+          </div>
+        )}
       </div>
 
       <style>{`
@@ -493,6 +821,73 @@ const Row = ({ label, value }) => (
     <span className="font-medium text-[rgb(var(--text))] text-right">
       {value || "—"}
     </span>
+  </div>
+);
+
+const FeeLinesTable = ({ title, hint, lines = [] }) => (
+  <div>
+    {title && (
+      <p className="mb-1 text-xs font-semibold text-[rgb(var(--text))]">
+        {title}
+      </p>
+    )}
+    {hint && (
+      <p className="mb-2 text-[11px] text-[rgb(var(--text-muted))]">{hint}</p>
+    )}
+    {lines.length === 0 ? (
+      <p className="text-xs text-[rgb(var(--text-muted))]">
+        No fee heads in this structure.
+      </p>
+    ) : (
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs border-collapse">
+          <thead>
+            <tr className="text-left text-[rgb(var(--text-muted))] border-b border-[rgb(var(--border))]">
+              <th className="py-2 pr-3">Fee Head</th>
+              <th className="py-2 pr-3">Type</th>
+              <th className="py-2 pr-3">Frequency</th>
+              <th className="py-2 pr-3 text-right">Total</th>
+              <th className="py-2 pr-3 text-right">Per Installment</th>
+              <th className="py-2 text-right">First Due</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((line, index) => {
+              const oneTime = line?.collectionType === "One Time";
+              return (
+                <tr
+                  key={line?._id || `${line?.headId}-${index}`}
+                  className="border-b border-[rgb(var(--border))]/60 last:border-0"
+                >
+                  <td className="py-2 pr-3 font-medium">
+                    {line?.headName || "Fee Head"}
+                  </td>
+                  <td className="py-2 pr-3">
+                    {oneTime ? "One Time" : "Recurring"}
+                  </td>
+                  <td className="py-2 pr-3">
+                    {oneTime ? "—" : feeTitle(line?.frequency)}
+                  </td>
+                  <td className="py-2 pr-3 text-right">
+                    {formatPaise(line?.originalPaise)}
+                  </td>
+                  <td className="py-2 pr-3 text-right">
+                    {formatPaise(
+                      oneTime
+                        ? feeNumber(line?.originalPaise ?? line?.netPaise)
+                        : feeNumber(
+                            line?.installmentAmountPaise || line?.netPaise,
+                          ),
+                    )}
+                  </td>
+                  <td className="py-2 text-right">{feeDate(line?.dueDate)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    )}
   </div>
 );
 

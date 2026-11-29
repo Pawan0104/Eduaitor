@@ -15,12 +15,14 @@ import {
   createEnrollment,
   createFeeNewAssignment,
   createFeeNewRefund,
+  createGroup,
   createHead,
   createPlan,
   createStructure,
   deleteCategory,
   deleteDiscountRule,
   deleteEnrollment,
+  deleteGroup,
   deleteHead,
   deletePlan,
   generateFeeNewDues,
@@ -38,6 +40,7 @@ import {
   listDiscountRules,
   listDues,
   listEnrollments,
+  listGroups,
   listHeads,
   listPlans,
   listRefunds,
@@ -49,6 +52,7 @@ import {
   updateCategory,
   updateDiscountRule,
   updateEnrollment,
+  updateGroup,
   updateHead,
   updatePlan,
 } from "../controllers/feeNewController.js";
@@ -75,6 +79,12 @@ router.get("/categories", listCategories);
 router.post("/categories", createCategory);
 router.put("/categories/:id", updateCategory);
 router.delete("/categories/:id", deleteCategory);
+
+/** Masters: school-wide fee groups used as structure targets. */
+router.get("/groups", listGroups);
+router.post("/groups", createGroup);
+router.put("/groups/:id", updateGroup);
+router.delete("/groups/:id", deleteGroup);
 
 /** Masters: heads. */
 router.get("/heads", listHeads);

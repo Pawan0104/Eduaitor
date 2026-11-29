@@ -7,6 +7,12 @@ import {
 
 const PRIVILEGED_ROLES = ["super_admin", "school_admin"];
 
+// Legacy "Merged" grants still authorize the single Fee Management (New)
+// screen, which now owns the isolated fee-new API.
+const FEE_NEW_ALIASES = {
+  "finance.feeManagementNew": "finance.feeManagementMerged",
+};
+
 /** Normalize the permission field so both array and malformed values are safe. */
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -58,7 +64,13 @@ export const canAccessSubmodule = (user, submoduleId) => {
   const explicit = user?.submodulePermissions;
   if (!Array.isArray(explicit) || explicit.length === 0) return true;
   if (explicit.includes("*") || explicit.includes("all")) return true;
-  return explicit.includes(submoduleId) || explicit.includes(submodule.module);
+  const acceptedIds = [submoduleId];
+  const aliasId = FEE_NEW_ALIASES[submoduleId];
+  if (aliasId) acceptedIds.push(aliasId);
+  return (
+    acceptedIds.some((id) => explicit.includes(id)) ||
+    explicit.includes(submodule.module)
+  );
 };
 
 export const canAccessRoute = (user, pathname) => {

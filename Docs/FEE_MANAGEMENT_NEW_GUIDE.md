@@ -20,7 +20,7 @@ The workspace is organized into tabs:
 | ----------------- | -------------------------------------------------------------------------------------------------------------- |
 | **Overview**      | Summary cards, quick links, current academic session                                                           |
 | **Configuration** | Categories, Heads, Structures, Installment Plans, Discount Rules, Transport/Hostel Enrollments                 |
-| **Student Fees**  | Student Assignment, Approval, Due Generation, Dues, Student Ledger                                             |
+| **Student Fees**  | Student Assignment, Approval, Due Generation, Dues, Student Concession, Student Ledger                         |
 | **Collection**    | Collect Fee, Payment History, Receipts, Refunds/Reversals                                                      |
 | **Reports**       | Daily, Class-wise, Head-wise, Outstanding, Defaulters, Discount, Payment Mode, Refund/Reversal, Student Ledger |
 | **Audit Trail**   | Server-persisted audit records for financial/config actions                                                    |
@@ -37,12 +37,14 @@ The workspace is organized into tabs:
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | **Fee Category**           | Grouping master, e.g. Academic, Transport, Hostel, Activities.                                                                 |
 | **Fee Head**               | Actual charge item, e.g. Tuition Fee, Transport Fee, Hostel Fee.                                                               |
-| **Fee Structure Version**  | Class/section/year fee template. Created as Draft, then Published. Published versions are immutable.                           |
+| **Fee Group**              | School-wide fee grouping (name + classes), created inline from the Fee Structure screen. Not a messaging group.                |
+| **Fee Structure Version**  | Class/group/year fee template with head totals, frequency, due dates and late fees. Created as Draft, then Published. Published versions are immutable. |
 | **Installment Plan**       | Due schedule. Supports `overall` and `head-wise` modes.                                                                        |
 | **Discount Rule**          | Percentage or flat discount rule; can require approval.                                                                        |
 | **Service Enrollment**     | Dated Transport/Hostel enrollment. Service heads are charged only when an active enrollment overlaps the relevant dates.       |
 | **Student Fee Assignment** | Snapshot of structure + plan + optional heads + discounts + adjustments for a student. Must be approved before due generation. |
-| **Fee Due**                | Persisted due record with original, discount, net, due date, paid, outstanding, status.                                        |
+| **Fee Due**                | Persisted due record with original, discount, net, concession, due date, paid, outstanding, status.                            |
+| **Student Concession**     | One-off discount for one student, applied oldest-due-first; can be edited or cancelled with a reason.                          |
 | **Collection**             | Payment against one or more dues, with allocation rows. Uses idempotency key.                                                  |
 | **Refund/Reversal**        | Server-recorded financial reversal/refund against allocations, with reason and audit.                                          |
 | **Audit Log**              | Immutable action record: who did what, when, and on which entity.                                                              |
@@ -116,14 +118,13 @@ For service heads, configure the head as applicable in structure, but actual cha
 
 Go to **Configuration → Fee Categories**.
 
-Create categories first because heads belong to categories.
+Create categories first because heads belong to categories. Every school starts with `Tution`, `Transport` and `Hostel`. The **Fee Category** dropdown also has a final **+ Add new category** option; type a name there and it is created for the whole school.
 
-**Example:**
+**Example of an added category:**
 
-1. Add `Academic` / `ACADEMIC`
-2. Add `Transport` / `TRANSPORT`
-3. Add `Hostel` / `HOSTEL`
-4. Add `Activities` / `ACTIVITIES`
+1. `Activities`
+2. `Sports`
+3. `Exam`
 
 **Why:** Reports and fee organization become clearer; categories and heads are not mixed.
 
@@ -137,18 +138,19 @@ Go to **Configuration → Fee Heads**.
 
 For each head, set:
 
-- Name, code
-- Category
-- Default amount (rupees in UI; stored as paise in backend)
-- Optional/non-optional
+- Name
+- Fee Category
 - Applies To: `All`, `New`, or `Old`
-- Service Type: `None`, `transport`, or `hostel`
+- Collection Type: `Recurring` or `One Time`
+- Is Refundable
 - Active
 
 **Day Scholar relevant heads:** Tuition, Admission, Exam, Sports (optional), Transport.  
 **Hosteler relevant heads:** Tuition, Admission, Exam, Sports (optional), Hostel, Mess.
 
-**Best practice:** Do not use “bus/hostel” name heuristics as business logic. Use `serviceType`.
+Set **Collection Type** to `One Time` for heads such as a registration fee. That head is collected in the first installment only and is excluded from later dues; it is not prorated. Leave it `Recurring` for normal heads such as tuition.
+
+**Service linkage:** Select the `Transport` or `Hostel` fee category to make a head service-linked. The backend derives the internal service type from that category; no separate Service Type field is shown. Do not rely on head-name heuristics.
 
 ---
 
@@ -158,34 +160,52 @@ For each head, set:
 
 Go to **Configuration → Fee Structure**.
 
-Create a structure per class/section/academic year.
+The form keeps only these fields:
+
+- **Fee Structure Name**
+- **Academic Year** (from the active school session)
+- **Class / Group** — choose one of:
+  - **Select classes** — tick one or more classes. One class targets that class directly; multiple classes create a backend Fee Group for those classes when the structure is saved. An optional group-name field appears when more than one class is selected.
+  - **Existing group** — pick a school-wide Fee Group created earlier.
+  - **Create new group** — type a name and tick the classes it covers; the group is created in the backend and selected immediately without resetting the form.
+
+Each line keeps only:
+
+- **Fee Head** (dropdown)
+- **Total Amount**
+- **Frequency** (only for Recurring heads: annually, half-yearly, quarterly or monthly)
+- **Installment Amount** (auto-calculated from Total Amount ÷ frequency count)
+- **Due Day of Month** (`1–31`) — the date used to build all installment due dates.
+- **Late Fee** (Yes/No); when Yes, also **Late Fee Amount** and **Late Fee Frequency** (`daily`, `weekly`, `monthly`)
+
+The academic session starts in **April**. For an entered due day `D`:
+
+| Frequency | Due dates in 2026-27 when `D = 10` |
+| --------- | ----------------------------------- |
+| Monthly | 2026-04-10, 2026-05-10, … , 2027-03-10 |
+| Quarterly | 2026-04-10, 2026-07-10, 2026-10-10, 2027-01-10 |
+| Half-yearly | 2026-04-10, 2026-10-10 |
+| Annually / One Time | 2026-04-10 |
+
+If the entered day does not exist in a month (for example, 31 in June), the due date is clamped to the last day of that month. Legacy structures that still store a full `dueDate` keep working unchanged.
+
+One Time heads do not show a frequency; the full amount is collected once in installment 1. When recurring heads are present, the One Time charge follows the earliest recurring due date; otherwise its April due date is used.
 
 ### Structure A — Class 5, 2026-27
 
+| Fee Head | Total Amount | Frequency | Installment Amount | Due Day | First Due | Late Fee |
+| -------- | ------------ | --------- | ------------------ | ------- | --------- | -------- |
+| Registration Fee | ₹1,000 | One Time | ₹1,000 | 10 | 2026-04-10 | No |
+| Tuition Fee | ₹40,000 | Quarterly | ₹10,000 | 10 | 2026-04-10 | Yes · ₹100 / daily |
+| Transport Fee | ₹12,000 | Quarterly | ₹3,000 | 10 | 2026-04-10 | No |
 
-| Head          | Amount  | Optional | Service Type |
-| ------------- | ------- | -------- | ------------ |
-| Tuition Fee   | ₹40,000 | No       | None         |
-| Admission Fee | ₹5,000  | No       | None         |
-| Exam Fee      | ₹4,000  | No       | None         |
-| Sports Fee    | ₹2,000  | Yes      | None         |
-| Transport Fee | ₹12,000 | No       | transport    |
+### Structure B — Group "9-12 Boarding", 2026-27
 
-
-
-
-### Structure B — Class 6, 2026-27
-
-
-| Head          | Amount  | Optional | Service Type |
-| ------------- | ------- | -------- | ------------ |
-| Tuition Fee   | ₹44,000 | No       | None         |
-| Admission Fee | ₹5,000  | No       | None         |
-| Exam Fee      | ₹4,000  | No       | None         |
-| Sports Fee    | ₹2,000  | Yes      | None         |
-| Hostel Fee    | ₹30,000 | No       | hostel       |
-| Mess Fee      | ₹18,000 | No       | hostel       |
-
+| Fee Head | Total Amount | Frequency | Installment Amount | Due Day | First Due | Late Fee |
+| -------- | ------------ | --------- | ------------------ | ------- | --------- | -------- |
+| Tuition Fee | ₹44,000 | Half-yearly | ₹22,000 | 10 | 2026-04-10 | No |
+| Hostel Fee | ₹30,000 | Half-yearly | ₹15,000 | 10 | 2026-04-10 | No |
+| Mess Fee | ₹18,000 | Monthly | ₹1,500 | 10 | 2026-04-10 | Yes · ₹50 / monthly |
 
 Save as **Draft**.
 
@@ -199,7 +219,8 @@ From the structure screen, click **Publish**.
 
 Publishing:
 
-- validates lines (valid active heads, positive amounts, duplicate head handling)
+- validates lines (valid active heads, positive amounts, due dates, late fees and duplicate head handling)
+- freezes frequency, installment amount and late-fee settings
 - assigns a version number
 - makes the version immutable
 
@@ -213,10 +234,14 @@ Publishing:
 
 Go to **Configuration → Installment Plans**.
 
+Plans remain available for custom schedules. If an assignment has no plan, dues are generated directly from the structure's frequency, installment amount and due dates; late-fee settings are copied onto each due.
+
 The module supports both:
 
 - **Overall plan:** amounts split across all applicable heads.
 - **Head-wise plan:** each line targets a specific head.
+
+Set **Installment no.** on each line to define the order explicitly. If it is blank, the earliest due date is treated as the first installment. One-time heads are always assigned to installment 1.
 
 
 
@@ -449,7 +474,35 @@ Illustrative after tuition discount split across tuition lines.
 
 
 
-## Step 11 — Collect Fees
+## Step 11 — Grant a Student Concession
+
+Go to **Student Fees → Student Concession**.
+
+Use this for a **student-specific, one-off discount** that is not part of a reusable discount rule. The accountant enters:
+
+| Field               | Notes                                                                 |
+| ------------------- | --------------------------------------------------------------------- |
+| Student             | Required. Data is saved against this student and session only.        |
+| Fee head            | Optional. Leave as **All heads** to adjust across every pending due.  |
+| Discount amount (₹) | Required, positive amount stored internally as integer paise.         |
+| Reason              | Required and shown in reports/audit.                                  |
+
+Behaviour:
+
+- The amount is applied to the student's **oldest outstanding dues first**.
+- It cannot exceed the student's current outstanding dues for the selected scope.
+- The due table now shows **Net**, **Concession**, and **Outstanding**.
+- Outstanding is calculated as `net − concession − paid + refunded`.
+- Editing an active concession reverses the old allocation and reapplies the new amount.
+- Cancelling requires a reason, restores the applied amount to the dues, and is audited.
+
+Example: if Aarav has a ₹15,250 April due and the accountant grants a ₹500 concession, his outstanding becomes ₹14,750. If he has already paid ₹4,000, the collection screen will offer the remaining ₹10,750 to collect.
+
+---
+
+
+
+## Step 12 — Collect Fees
 
 Go to **Collection → Collect Fee**.
 
@@ -527,7 +580,7 @@ Mira pays only ₹10,000 against Hostel Term 1 (₹15,000).
 
 
 
-## Step 12 — Receipts, History, and Cancellation
+## Step 13 — Receipts, History, and Cancellation
 
 Go to **Collection → Receipts / Payment History**.
 
@@ -560,7 +613,7 @@ Cancellation:
 
 
 
-## Step 13 — Refunds / Reversals
+## Step 14 — Refunds / Reversals
 
 Go to **Collection → Refunds & Reversals**.
 
@@ -591,7 +644,7 @@ Input:
 
 
 
-## Step 14 — Student Ledger
+## Step 15 — Student Ledger
 
 Go to **Student Fees → Student Ledger** or **Reports → Student Ledger**.
 
@@ -634,7 +687,7 @@ Ledger should show, per student:
 
 
 
-## Step 15 — Reports
+## Step 16 — Reports
 
 Go to **Reports**.
 
@@ -655,13 +708,14 @@ Available report types:
 - Collection reports exclude refunds/reversals/cancellations and count settled payments only.
 - Outstanding/defaulters are based on due outstanding and due date, not only “no payment this month”.
 - Head-wise comes from allocation records.
-- Discount report comes from assignment snapshot/discount application data.
+- Discount report includes both assignment snapshot discounts and active student concessions.
+- Outstanding report includes the `Concession` column; cancelled concessions are excluded because their amounts are restored to dues.
 
 ---
 
 
 
-## Step 16 — Audit Trail
+## Step 17 — Audit Trail
 
 Go to **Audit Trail**.
 
@@ -670,6 +724,7 @@ Use it to review:
 - structure publish
 - assignment create/approve/update
 - due generation
+- student concession create/update/cancel
 - collections
 - receipt cancellation
 - refunds/reversals
@@ -709,9 +764,10 @@ Every financial action should have actor, action, entity, timestamp, and relevan
 6. Create student assignment and review snapshot.
 7. Approve assignment.
 8. Generate dues.
-9. Collect payments against dues.
-10. Use refund/reversal only with reason and approval.
-11. Review ledger, reports, and audit trail.
+9. Grant a student concession if an individual discount is approved.
+10. Collect payments against dues.
+11. Use refund/reversal only with reason and approval.
+12. Review ledger, reports, and audit trail.
 
 ---
 

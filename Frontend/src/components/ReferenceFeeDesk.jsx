@@ -79,13 +79,21 @@ const DEFAULT_SCREEN = {
 
 const optionalLabel = (value, fallback = "—") => textValue(value, fallback);
 
-export default function ReferenceFeeDesk() {
+export default function ReferenceFeeDesk({
+  embedded = false,
+  group: groupProp,
+  screen: screenProp,
+  onNavigate,
+  onExit,
+} = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const group =
-    searchParams.get("group") ||
-    (searchParams.get("screen") ? "masters" : "masters");
-  const screen =
-    searchParams.get("screen") || DEFAULT_SCREEN[group] || "installments";
+  const group = embedded
+    ? groupProp || "masters"
+    : searchParams.get("group") ||
+      (searchParams.get("screen") ? "masters" : "masters");
+  const screen = embedded
+    ? screenProp || DEFAULT_SCREEN[group] || "installments"
+    : searchParams.get("screen") || DEFAULT_SCREEN[group] || "installments";
 
   const [students, setStudents] = useState([]);
   const [classes, setClasses] = useState([]);
@@ -202,14 +210,25 @@ export default function ReferenceFeeDesk() {
     ]);
   };
 
-  const goToScreen = (nextGroup, nextScreen) =>
+  const goToScreen = (nextGroup, nextScreen) => {
+    if (embedded) {
+      onNavigate?.(nextGroup, nextScreen);
+      return;
+    }
     setSearchParams({
       view: "reference",
       group: nextGroup,
       screen: nextScreen,
     });
+  };
 
-  const goToClassic = () => setSearchParams({});
+  const goToClassic = () => {
+    if (embedded) {
+      onExit?.();
+      return;
+    }
+    setSearchParams({});
+  };
 
   const groupConfig =
     REF_FEE_GROUPS_CONFIG.find((item) => item.key === group) ||
@@ -305,11 +324,30 @@ export default function ReferenceFeeDesk() {
         idPrefix="ref-cat"
         fields={[
           { key: "title", label: "Category", required: true },
+          {
+            key: "collectionType",
+            label: "Collection Type",
+            type: "select",
+            options: ["One Time", "Recurring"],
+            default: "One Time",
+            required: true,
+          },
           { key: "isDefault", label: "Default Category", type: "checkbox" },
+          { key: "isRefundable", label: "Refundable", type: "checkbox" },
         ]}
         columns={[
           { key: "title", label: "Category" },
+          {
+            key: "collectionType",
+            label: "Collection Type",
+            render: (row) => row.collectionType || "One Time",
+          },
           { key: "isDefault", label: "Default", render: (row) => (row.isDefault ? "Yes" : "No") },
+          {
+            key: "isRefundable",
+            label: "Refundable",
+            render: (row) => (row.isRefundable ? "Yes" : "No"),
+          },
         ]}
       />
     );
@@ -3225,7 +3263,7 @@ export default function ReferenceFeeDesk() {
       headerActions={
         <>
           <FinanceButton variant="secondary" onClick={goToClassic}>
-            <ArrowLeft size={13} /> Classic Desk
+            <ArrowLeft size={13} /> {embedded ? "Back to merged overview" : "Classic Desk"}
           </FinanceButton>
           <FinanceButton variant="secondary" onClick={loadAll}>
             <RefreshCw size={13} /> Refresh Data

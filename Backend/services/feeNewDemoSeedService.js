@@ -34,32 +34,39 @@ import {
   publishStructure,
   writeFeeNewAudit,
 } from "./feeNewService.js";
-import { fromPaise } from "../utils/feeNewMoney.js";
+import { fromPaise, splitPaise } from "../utils/feeNewMoney.js";
+import { feeFrequencyMeta } from "../utils/feeInstallments.js";
 import {
   academicYearFromReq,
   badRequest,
   schoolIdFromReq,
 } from "../utils/feeNewUtils.js";
 
-const SEED_VERSION = "merged-workspace-v1";
+const SEED_VERSION = "merged-workspace-v3";
 const MARKER_ACTION = "demo_seed_completed";
 const MARKER_ENTITY_TYPE = "FeeNewSeed";
 
 const CATEGORY_NAMES = ["Demo Tuition", "Demo Services"];
 const CATEGORY_CODES = ["DEMO-TUITION", "DEMO-SERVICES"];
-const HEAD_NAMES = ["Demo Tuition Fee", "Demo Lab Fee", "Demo Transport Fee"];
+const HEAD_NAMES = [
+  "Demo Registration Fee",
+  "Demo Tuition Fee",
+  "Demo Lab Fee",
+  "Demo Transport Fee",
+];
 const HEAD_CODES = [
+  "DEMO-REGISTRATION-FEE",
   "DEMO-TUITION-FEE",
   "DEMO-LAB-FEE",
   "DEMO-TRANSPORT-FEE",
 ];
-const STRUCTURE_NAME = "Demo Merged Fee Structure";
-const PLAN_NAME = "Demo Merged Installment Plan";
+const STRUCTURE_NAME = "Demo Merged Fee Structure v3";
+const PLAN_NAME = "Demo Merged Installment Plan v3";
 const RULE_NAME = "Demo Merged Discount Rule";
 const CONCESSION_REASON = "Demo merged fee concession";
 
 /** Small, easy-to-explain amounts; all values are integer paise. */
-const HEAD_AMOUNTS_PAISE = [100000, 20000, 10000]; // ₹1,000 / ₹200 / ₹100
+const HEAD_AMOUNTS_PAISE = [5000, 100000, 20000, 10000]; // ₹50 / ₹1,000 / ₹200 / ₹100
 const DISCOUNT_PAISE = 5000; // ₹50 discount on the lab head
 const PAYMENT_PAISE = 5000; // ₹50 sample receipt
 const CONCESSION_PAISE = 2500; // ₹25 sample concession
@@ -265,14 +272,15 @@ async function seedOnce(req, schoolId, academicYear, students) {
           name,
           code: HEAD_CODES[index],
           description: "Sample fee head for the merged fee workspace",
-          categoryId: (index < 2 ? categories[0] : categories[1])._id,
-          serviceType: index === 2 ? "transport" : "none",
+          categoryId: (index === 3 ? categories[1] : categories[0])._id,
+          serviceType: index === 3 ? "transport" : "none",
+          collectionType: index === 0 ? "One Time" : "Recurring",
           active: true,
         },
       ),
     ),
   );
-  const [tuitionHead, labHead, transportHead] = heads;
+  const [registrationHead, tuitionHead, labHead, transportHead] = heads;
 
   const rule = await upsert(
     FeeNewDiscountRule,
@@ -307,13 +315,33 @@ async function seedOnce(req, schoolId, academicYear, students) {
       description: "Sample fee structure for the merged workspace",
       status: "Draft",
       version: 0,
-      lines: [tuitionHead, labHead, transportHead].map((head, index) => ({
-        headId: head._id,
-        headName: head.name,
-        serviceType: head.serviceType,
-        amountPaise: HEAD_AMOUNTS_PAISE[index],
-        appliesTo: "All",
-      })),
+      targetType: "class",
+      lines: [registrationHead, tuitionHead, labHead, transportHead].map(
+        (head, index) => {
+          const oneTime = head.collectionType === "One Time";
+          const frequency = oneTime ? null : "half-yearly";
+          const count = oneTime ? 1 : feeFrequencyMeta(frequency).count;
+          return {
+            headId: head._id,
+            headName: head.name,
+            serviceType: head.serviceType,
+            collectionType: head.collectionType || "Recurring",
+            amountPaise: HEAD_AMOUNTS_PAISE[index],
+            frequency,
+            installmentAmountPaise: splitPaise(
+              HEAD_AMOUNTS_PAISE[index],
+              count,
+            )[0],
+            dueDate: new Date(now + 14 * DAY_MS),
+            lateFee: {
+              enabled: index === 2,
+              amountPaise: index === 2 ? 1000 : 0,
+              frequency: "monthly",
+            },
+            appliesTo: "All",
+          };
+        },
+      ),
     });
     await structure.save();
   }
@@ -331,15 +359,16 @@ async function seedOnce(req, schoolId, academicYear, students) {
       schoolId,
       academicYear,
       name: PLAN_NAME,
-      description: "Two equal sample installments",
+      description: "Two sample installments; the registration head is one-time in installment 1",
       mode: "overall",
       lines: [
-        { label: "Installment 1", dueDate: new Date(now + 14 * DAY_MS) },
-        { label: "Installment 2", dueDate: new Date(now + 30 * DAY_MS) },
+        { label: "Installment 1", installmentNo: 1, dueDate: new Date(now + 14 * DAY_MS) },
+        { label: "Installment 2", installmentNo: 2, dueDate: new Date(now + 30 * DAY_MS) },
       ].map((line) => ({
         _id: new mongoose.Types.ObjectId(),
         headId: null,
         label: line.label,
+        installmentNo: line.installmentNo,
         dueDate: line.dueDate,
         amountPaise: null,
         serviceStart: null,
@@ -412,8 +441,14 @@ async function seedOnce(req, schoolId, academicYear, students) {
   }
   const assignmentIds = assignments.map((assignment) => assignment._id);
 
-  // Due generation is upserted by (school, year, assignment, head, plan line).
-  const expectedDues = plan.lines.length * structure.lines.length;
+  // One-time heads appear in the first installment only; recurring heads
+  // appear in every installment. Used only to skip redundant regeneration.
+  const oneTimeHeadCount = structure.lines.filter(
+    (line) => line.collectionType === "One Time",
+  ).length;
+  const expectedDues =
+    plan.lines.length * (structure.lines.length - oneTimeHeadCount) +
+    oneTimeHeadCount;
   for (const assignment of assignments) {
     const existing = await FeeNewDue.countDocuments({
       schoolId,

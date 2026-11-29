@@ -24,6 +24,17 @@ const feeNewHeadSchema = new mongoose.Schema(
       enum: ["none", "transport", "hostel"],
       default: "none",
     },
+    /**
+     * "One Time" heads (for example a registration fee) are collected once,
+     * in the first installment only. `serviceType` stays the only signal for
+     * service-linked dues; this field only controls installment placement.
+     */
+    collectionType: {
+      type: String,
+      enum: ["Recurring", "One Time"],
+      default: "Recurring",
+    },
+    isRefundable: { type: Boolean, default: false },
     active: { type: Boolean, default: true },
   },
   { timestamps: true },

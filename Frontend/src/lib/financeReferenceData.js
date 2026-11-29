@@ -105,8 +105,20 @@ export function buildReferenceInstallments(session = ACADEMIC_SESSION) {
 export const REF_INSTALLMENTS_SEED = buildReferenceInstallments();
 
 export const REF_FEE_CATEGORIES_SEED = [
-  { id: "ref-cat-hostel", title: "Hostel Fee", isDefault: false },
-  { id: "ref-cat-transport", title: "Transport Fee", isDefault: false },
+  {
+    id: "ref-cat-hostel",
+    title: "Hostel Fee",
+    isDefault: false,
+    collectionType: "Recurring",
+    isRefundable: false,
+  },
+  {
+    id: "ref-cat-transport",
+    title: "Transport Fee",
+    isDefault: false,
+    collectionType: "Recurring",
+    isRefundable: false,
+  },
 ];
 
 export const REF_FEE_TYPE_GROUPS_SEED = [];

@@ -61,6 +61,65 @@ export function feeFrequencyMeta(frequency) {
   return { frequency: freq, ...CONFIG[freq] };
 }
 
+/** Session start year from labels such as "2026-27" (April -> March). */
+export function sessionStartYearFromName(name = "") {
+  const match = /(\d{4})/.exec(String(name));
+  return match ? Number(match[1]) : null;
+}
+
+const PERIOD_MONTHS = {
+  annually: 12,
+  "half-yearly": 6,
+  quarterly: 3,
+  monthly: 1,
+};
+
+function daysInMonth(year, monthIndex) {
+  return new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+}
+
+/**
+ * Due date for one billing period from a day-of-month entry.
+ *
+ * The academic session starts in April. Monthly dues use that day every month;
+ * quarterly/half-yearly/annual dues use it in the first month of each period.
+ * Days like 31 are clamped to the last day of shorter months.
+ */
+export function feeDueDateForPeriod({
+  academicYear,
+  dueDay,
+  frequency,
+  index = 0,
+}) {
+  const startYear = sessionStartYearFromName(academicYear);
+  const day = Math.floor(Number(dueDay));
+  if (!startYear || !Number.isInteger(day) || day < 1 || day > 31) return null;
+
+  const monthsPerPeriod = PERIOD_MONTHS[normalizeFeeFrequency(frequency)] || 12;
+  const offset = monthsPerPeriod * Math.max(0, Math.floor(Number(index) || 0));
+  const absoluteMonth = 3 + offset; // April is month index 3.
+  const year = startYear + Math.floor(absoluteMonth / 12);
+  const month = absoluteMonth % 12;
+  const safeDay = Math.min(day, daysInMonth(year, month));
+  return new Date(Date.UTC(year, month, safeDay));
+}
+
+/** Add one billing period to a due date (used to derive later installments). */
+export function addFeeFrequency(date, frequency, times = 1) {
+  const source = new Date(date);
+  if (Number.isNaN(source.getTime())) return null;
+  const result = new Date(source.getTime());
+  const steps = Math.max(0, Math.floor(Number(times) || 0));
+  for (let index = 0; index < steps; index += 1) {
+    const freq = normalizeFeeFrequency(frequency);
+    if (freq === "monthly") result.setMonth(result.getMonth() + 1);
+    else if (freq === "quarterly") result.setMonth(result.getMonth() + 3);
+    else if (freq === "half-yearly") result.setMonth(result.getMonth() + 6);
+    else result.setFullYear(result.getFullYear() + 1);
+  }
+  return result;
+}
+
 /** Split total into N amounts (paise-safe); remainder cents go to earliest periods. */
 export function splitInstallmentAmounts(total, count) {
   const n = Math.max(1, Number(count) || 1);

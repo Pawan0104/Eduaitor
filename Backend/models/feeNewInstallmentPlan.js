@@ -9,6 +9,7 @@ const feeNewPlanLineSchema = new mongoose.Schema(
       default: null,
     },
     label: { type: String, required: true, trim: true },
+    installmentNo: { type: Number, default: null, min: 1 },
     dueDate: { type: Date, required: true },
     /** null means "derive from the assignment net total". */
     amountPaise: { type: Number, default: null, min: 0 },

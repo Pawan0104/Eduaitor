@@ -1,6 +1,21 @@
 import mongoose from "mongoose";
 import sessionScopedPlugin from "../utils/sessionPlugin.js";
 
+const LATE_FEE_FREQUENCIES = ["daily", "weekly", "monthly"];
+
+const feeNewLateFeeSchema = new mongoose.Schema(
+  {
+    enabled: { type: Boolean, default: false },
+    amountPaise: { type: Number, default: 0, min: 0 },
+    frequency: {
+      type: String,
+      enum: LATE_FEE_FREQUENCIES,
+      default: "monthly",
+    },
+  },
+  { _id: false },
+);
+
 const feeNewSnapshotLineSchema = new mongoose.Schema(
   {
     headId: {
@@ -14,12 +29,24 @@ const feeNewSnapshotLineSchema = new mongoose.Schema(
       enum: ["none", "transport", "hostel"],
       default: "none",
     },
+    /** Frozen one-time/recurring choice used by installment due generation. */
+    collectionType: {
+      type: String,
+      enum: ["Recurring", "One Time"],
+      default: "Recurring",
+    },
     appliesTo: {
       type: String,
       enum: ["All", "New", "Old"],
       default: "All",
     },
     originalPaise: { type: Number, required: true, min: 0 },
+    frequency: { type: String, default: null },
+    installmentAmountPaise: { type: Number, default: 0, min: 0 },
+    /** Day-of-month from the frozen structure line. */
+    dueDay: { type: Number, min: 1, max: 31, default: null },
+    dueDate: { type: Date, default: null },
+    lateFee: { type: feeNewLateFeeSchema, default: () => ({}) },
     discountPaise: { type: Number, default: 0, min: 0 },
     /** Signed: negative concessions, positive one-off charges. */
     adjustmentPaise: { type: Number, default: 0 },

@@ -2,6 +2,8 @@
  * Business logic for the isolated fee-new module.
  * The legacy fee controller/models/routes are never imported here.
  */
+import { createHash } from "node:crypto";
+
 import mongoose from "mongoose";
 
 import FeeNewAssignment from "../models/feeNewAssignment.js";
@@ -10,6 +12,7 @@ import FeeNewConcession from "../models/feeNewConcession.js";
 import FeeNewCounter from "../models/feeNewCounter.js";
 import FeeNewDiscountRule from "../models/feeNewDiscountRule.js";
 import FeeNewDue from "../models/feeNewDue.js";
+import FeeNewGroup from "../models/feeNewGroup.js";
 import FeeNewHead from "../models/feeNewHead.js";
 import FeeNewInstallmentPlan from "../models/feeNewInstallmentPlan.js";
 import FeeNewPayment from "../models/feeNewPayment.js";
@@ -41,10 +44,21 @@ import {
   windowsOverlap,
   prorateRatio,
 } from "../utils/feeNewUtils.js";
+import {
+  addFeeFrequency,
+  feeDueDateForPeriod,
+  feeFrequencyMeta,
+} from "../utils/feeInstallments.js";
 import { withFeeNewTransaction } from "./feeNewTransaction.js";
 
 // Local convenience: Mongo options always carry the active transaction.
 const opts = (session) => (session ? { session } : {});
+
+/** Stable ObjectId for generated dues that do not have a plan line. */
+const deterministicObjectId = (key) =>
+  new mongoose.Types.ObjectId(
+    createHash("md5").update(String(key)).digest("hex").slice(0, 24),
+  );
 
 /** Append an audit row. Only the sanitized actor summary is persisted. */
 export async function writeFeeNewAudit(req, details, session = null) {
@@ -191,27 +205,70 @@ export async function publishStructure(req, id) {
     if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
       throw badRequest("Every fee head amount must be a positive integer paise value");
     }
+    const oneTime = (head.collectionType || "Recurring") === "One Time";
+    const frequency = oneTime ? null : line.frequency || "annually";
+
+    const rawDueDay = Number(line.dueDay);
+    const dueDay =
+      Number.isInteger(rawDueDay) && rawDueDay >= 1 && rawDueDay <= 31
+        ? rawDueDay
+        : null;
+    const derivedDueDate =
+      dueDay &&
+      feeDueDateForPeriod({
+        academicYear: structure.academicYear || year,
+        dueDay,
+        frequency: oneTime ? "annually" : frequency,
+        index: 0,
+      });
+    const dueDate = derivedDueDate || optionalDate(line.dueDate, "line dueDate");
+    if (!dueDate) {
+      throw badRequest("Every structure line needs a due day between 1 and 31");
+    }
+    const count = oneTime ? 1 : feeFrequencyMeta(frequency).count;
+    const lateFee = {
+      enabled: Boolean(line.lateFee?.enabled),
+      amountPaise: Number(line.lateFee?.amountPaise || 0),
+      frequency: line.lateFee?.frequency || "monthly",
+    };
+    if (lateFee.enabled && (!Number.isSafeInteger(lateFee.amountPaise) || lateFee.amountPaise <= 0)) {
+      throw badRequest("Late fee amount must be greater than zero when enabled");
+    }
 
     const key = String(head._id);
     const existing = merged.get(key);
     if (existing) {
       existing.amountPaise += amountPaise;
+      existing.installmentAmountPaise = splitPaise(
+        existing.amountPaise,
+        oneTime ? 1 : feeFrequencyMeta(existing.frequency).count,
+      )[0];
     } else {
       merged.set(key, {
         headId: head._id,
         headName: head.name,
         serviceType: head.serviceType,
+        collectionType: head.collectionType || "Recurring",
         amountPaise,
+        frequency,
+        installmentAmountPaise: splitPaise(amountPaise, count)[0],
+        dueDay,
+        dueDate,
+        lateFee,
         appliesTo: line.appliesTo || "All",
       });
     }
   }
 
+  const targetFilter =
+    structure.targetType === "group"
+      ? { targetType: "group", groupId: structure.groupId }
+      : { targetType: "class", classId: structure.classId };
   const latestPublished = await FeeNewStructureVersion.findOne(
     {
       schoolId,
       academicYear: structure.academicYear || year,
-      classId: structure.classId,
+      ...targetFilter,
       status: "Published",
     },
     null,
@@ -237,6 +294,27 @@ export async function publishStructure(req, id) {
   return structure;
 }
 
+/** Ensure a published structure can be assigned to this student's class. */
+async function assertStructureTargetMatches(structure, schoolId, classId) {
+  if (structure.targetType === "group") {
+    const group = await FeeNewGroup.findOne(
+      { _id: structure.groupId, schoolId, active: true },
+      "classIds",
+    ).lean();
+    if (!group) throw badRequest("Fee group on this structure is invalid");
+    const included = (group.classIds || []).some(
+      (groupIdClass) => String(groupIdClass) === String(classId),
+    );
+    if (!included) {
+      throw badRequest("Student's class is not included in this fee group");
+    }
+    return;
+  }
+  if (String(structure.classId) !== String(classId)) {
+    throw badRequest("Fee structure version does not belong to this class");
+  }
+}
+
 /** Build an assignment snapshot from a published structure + user choices. */
 async function buildAssignmentSnapshot({
   schoolId,
@@ -253,9 +331,7 @@ async function buildAssignmentSnapshot({
     status: "Published",
   });
   if (!structure) throw badRequest("Published fee structure version not found");
-  if (String(structure.classId) !== String(classId)) {
-    throw badRequest("Fee structure version does not belong to this class");
-  }
+  await assertStructureTargetMatches(structure, schoolId, classId);
 
   const selectedIds = optionalHeadIds.length
     ? optionalHeadIds.map(String)
@@ -272,8 +348,18 @@ async function buildAssignmentSnapshot({
       headId: line.headId,
       headName: line.headName,
       serviceType: line.serviceType,
+      collectionType: line.collectionType || "Recurring",
       appliesTo: line.appliesTo,
       originalPaise: Number(line.amountPaise),
+      frequency: line.frequency || null,
+      installmentAmountPaise: Number(line.installmentAmountPaise || 0),
+      dueDay: line.dueDay || null,
+      dueDate: line.dueDate || null,
+      lateFee: line.lateFee || {
+        enabled: false,
+        amountPaise: 0,
+        frequency: "monthly",
+      },
       discountPaise: 0,
       adjustmentPaise: 0,
       netPaise: Number(line.amountPaise),
@@ -370,11 +456,15 @@ async function validateAssignmentReferences({
 }) {
   const student = await Student.findOne(
     { _id: studentId, schoolId },
-    "_id",
+    "_id classId",
   ).lean();
   if (!student) throw badRequest("Student not found for this school");
+  if (!student.classId) throw badRequest("Student has no class assigned");
+  if (classId && String(classId) !== String(student.classId)) {
+    throw badRequest("Class must match the student's current class");
+  }
 
-  const klass = await Class.findOne({ _id: classId, schoolId }, "_id").lean();
+  const klass = await Class.findOne({ _id: student.classId, schoolId }, "_id").lean();
   if (!klass) throw badRequest("Class not found for this school");
 
   if (planId) {
@@ -384,7 +474,7 @@ async function validateAssignmentReferences({
     ).lean();
     if (!plan) throw badRequest("Installment plan not found for this school");
   }
-  return studentId;
+  return student.classId;
 }
 
 /** Create an assignment (Draft). `basedOnAssignmentId` clones an older one. */
@@ -408,7 +498,7 @@ export async function createAssignment(req, body = {}) {
     pick("studentId", base?.studentId),
     "studentId",
   );
-  const classId = requireObjectId(pick("classId", base?.classId), "classId");
+  const requestedClassId = optionalObjectId(pick("classId", base?.classId), "classId");
   const structureVersionId = requireObjectId(
     pick("structureVersionId", base?.structureVersionId),
     "structureVersionId",
@@ -422,7 +512,12 @@ export async function createAssignment(req, body = {}) {
     pick("customAdjustments", base?.customAdjustments || []) || [];
   const startDate = optionalDate(pick("startDate", base?.startDate), "startDate");
 
-  await validateAssignmentReferences({ schoolId, studentId, classId, planId });
+  const classId = await validateAssignmentReferences({
+    schoolId,
+    studentId,
+    classId: requestedClassId,
+    planId,
+  });
 
   const snapshot = await buildAssignmentSnapshot({
     schoolId,
@@ -622,21 +717,135 @@ function matchingEnrollment(enrollments, serviceType, window) {
   );
 }
 
+const ONE_TIME_COLLECTION = "One Time";
+
+function isOneTimeHead(head) {
+  return head?.collectionType === ONE_TIME_COLLECTION;
+}
+
+/**
+ * Lines with an explicit installmentNo win; older plans fall back to dueDate.
+ * Every line sharing the smallest value forms the first installment.
+ */
+function firstInstallmentLineIds(plan) {
+  const numbered = plan.lines
+    .map((line) => ({
+      id: String(line._id),
+      order: Number(line.installmentNo),
+    }))
+    .filter(
+      (entry) => Number.isSafeInteger(entry.order) && entry.order > 0,
+    );
+  const candidates = numbered.length
+    ? numbered
+    : plan.lines.map((line) => ({
+        id: String(line._id),
+        order: new Date(line.dueDate).getTime(),
+      }));
+  if (!candidates.length) return new Set();
+  const firstOrder = Math.min(...candidates.map((entry) => entry.order));
+  return new Set(
+    candidates
+      .filter((entry) => entry.order === firstOrder)
+      .map((entry) => entry.id),
+  );
+}
+
+function eligiblePlanHeads({ line, assignment, headLines, enrollments }) {
+  const window = serviceWindow(line, assignment);
+  return headLines.filter((head) => {
+    if (!["transport", "hostel"].includes(head.serviceType)) return true;
+    return Boolean(matchingEnrollment(enrollments, head.serviceType, window));
+  });
+}
+
+function pushResolvedRow({
+  output,
+  line,
+  head,
+  netPaise,
+  originalPaise,
+  prorate,
+  assignment,
+  enrollments,
+}) {
+  const window = serviceWindow(line, assignment);
+  const enrollment = matchingEnrollment(enrollments, head.serviceType, window);
+  let effectiveStart = assignment.startDate || null;
+  if (
+    enrollment?.startDate &&
+    (!effectiveStart || enrollment.startDate > effectiveStart)
+  ) {
+    effectiveStart = enrollment.startDate;
+  }
+  const ratio = prorate
+    ? prorateRatio({
+        serviceStart: window.serviceStart,
+        serviceEnd: window.serviceEnd,
+        startDate: effectiveStart,
+      })
+    : 1;
+  const finalNet = ratio === 1 ? netPaise : Math.floor(netPaise * ratio);
+  const finalOriginal =
+    ratio === 1 ? originalPaise : Math.floor(originalPaise * ratio);
+  const discountPaise = Math.max(0, finalOriginal - finalNet);
+  output.push({
+    planLineId: line._id,
+    head,
+    label: line.label,
+    dueDate: line.dueDate,
+    lateFee: head.lateFee || {
+      enabled: false,
+      amountPaise: 0,
+      frequency: "monthly",
+    },
+    originalPaise: finalNet + discountPaise,
+    discountPaise,
+    netPaise: finalNet,
+  });
+}
+
 /** Resolve plan amounts into per-head, per-line dues. */
 function resolvePlanAmounts({ plan, assignment, headLines, enrollments }) {
   const expected = Number(assignment.netPaise || 0);
   const hasApprovedAdjustment =
     Number(assignment.adjustmentPaise || 0) !== 0 &&
     assignment.approval.status === "approved";
+  const firstLineIds = firstInstallmentLineIds(plan);
   const output = [];
 
   if (plan.mode === "overall") {
-    const defined = plan.lines.filter((line) => line.amountPaise !== null);
+    const eligibleByLine = plan.lines.map((line) => ({
+      line,
+      eligible: eligiblePlanHeads({ line, assignment, headLines, enrollments }),
+    }));
+    const oneTimeEntry = eligibleByLine.find(
+      (entry) =>
+        firstLineIds.has(String(entry.line._id)) && entry.eligible.length,
+    );
+    const oneTimeLineId = oneTimeEntry ? String(oneTimeEntry.line._id) : "";
+    const active = eligibleByLine
+      .map((entry) => {
+        const isOneTimeLine =
+          Boolean(oneTimeLineId) && String(entry.line._id) === oneTimeLineId;
+        return {
+          line: entry.line,
+          oneTimeHeads: isOneTimeLine
+            ? entry.eligible.filter(isOneTimeHead)
+            : [],
+          heads: isOneTimeLine
+            ? entry.eligible
+            : entry.eligible.filter((head) => !isOneTimeHead(head)),
+        };
+      })
+      .filter((entry) => entry.heads.length || entry.oneTimeHeads.length);
+
+    const defined = active.filter((entry) => entry.line.amountPaise !== null);
     const definedSum = defined.reduce(
-      (sum, line) => sum + Number(line.amountPaise),
+      (sum, entry) => sum + Number(entry.line.amountPaise),
       0,
     );
-    const allDefined = defined.length === plan.lines.length;
+    const allDefined = defined.length === active.length;
     if (allDefined && !hasApprovedAdjustment && definedSum !== expected) {
       throw badRequest("Overall installment totals must equal the assignment net total");
     }
@@ -644,137 +853,167 @@ function resolvePlanAmounts({ plan, assignment, headLines, enrollments }) {
       throw badRequest("Installment line amounts exceed the assignment net total");
     }
 
-    const missing = plan.lines.filter((line) => line.amountPaise === null);
+    const missing = active.filter((entry) => entry.line.amountPaise === null);
     const remaining = Math.max(0, expected - definedSum);
     const missingAmounts = missing.length ? splitPaise(remaining, missing.length) : [];
-    const missingMap = new Map(
-      missing.map((line, index) => [String(line._id), missingAmounts[index]]),
+    const amountByLine = new Map();
+    defined.forEach((entry) =>
+      amountByLine.set(String(entry.line._id), Number(entry.line.amountPaise)),
+    );
+    missing.forEach((entry, index) =>
+      amountByLine.set(String(entry.line._id), missingAmounts[index]),
     );
 
-    for (const line of plan.lines) {
-      const lineAmount =
-        line.amountPaise === null
-          ? missingMap.get(String(line._id))
-          : Number(line.amountPaise);
+    for (const entry of active) {
+      const lineAmount = amountByLine.get(String(entry.line._id));
       if (!Number.isSafeInteger(lineAmount) || lineAmount < 0) {
         throw badRequest("Invalid installment line amount");
       }
 
-      const window = serviceWindow(line, assignment);
-      const applicable = headLines.filter((head) => {
-        if (
-          !matchingEnrollment(
-            enrollments,
-            head.serviceType,
-            window,
-          ) &&
-          ["transport", "hostel"].includes(head.serviceType)
-        ) {
-          return false;
+      if (entry.oneTimeHeads.length) {
+        const oneTimeTotal = sumPaise(
+          entry.oneTimeHeads.map((head) => head.netPaise),
+        );
+        if (lineAmount < oneTimeTotal) {
+          throw badRequest(
+            "First installment amount must cover all one-time fee heads",
+          );
         }
-        return true;
-      });
-      if (!applicable.length) continue;
+        for (const head of entry.oneTimeHeads) {
+          pushResolvedRow({
+            output,
+            line: entry.line,
+            head,
+            netPaise: head.netPaise,
+            originalPaise: head.originalPaise,
+            prorate: false,
+            assignment,
+            enrollments,
+          });
+        }
+        const recurringAmount = lineAmount - oneTimeTotal;
+        const recurringHeads = entry.heads.filter((head) => !isOneTimeHead(head));
+        if (recurringAmount > 0) {
+          if (!recurringHeads.length) {
+            throw badRequest("First installment amount exceeds one-time fee heads");
+          }
+          const originalWeights = recurringHeads.map((head) => head.originalPaise);
+          const originalSplit = splitPaiseByWeight(
+            sumPaise(originalWeights),
+            originalWeights,
+          );
+          const netSplit = splitPaiseByWeight(
+            recurringAmount,
+            recurringHeads.map((head) => head.netPaise),
+          );
+          recurringHeads.forEach((head, index) =>
+            pushResolvedRow({
+              output,
+              line: entry.line,
+              head,
+              netPaise: netSplit[index],
+              originalPaise: originalSplit[index],
+              prorate: entry.line.prorate,
+              assignment,
+              enrollments,
+            }),
+          );
+        }
+        continue;
+      }
 
+      const originalWeights = entry.heads.map((head) => head.originalPaise);
       const originalSplit = splitPaiseByWeight(
-        sumPaise(applicable.map((head) => head.originalPaise)),
-        applicable.map((head) => head.originalPaise),
+        sumPaise(originalWeights),
+        originalWeights,
       );
       const netSplit = splitPaiseByWeight(
         lineAmount,
-        applicable.map((head) => head.netPaise),
+        entry.heads.map((head) => head.netPaise),
       );
-
-      applicable.forEach((head, index) => {
-        const enrollment = matchingEnrollment(
-          enrollments,
-          head.serviceType,
-          window,
-        );
-        let effectiveStart = assignment.startDate || null;
-        if (
-          enrollment?.startDate &&
-          (!effectiveStart || enrollment.startDate > effectiveStart)
-        ) {
-          effectiveStart = enrollment.startDate;
-        }
-        const ratio = line.prorate
-          ? prorateRatio({
-              serviceStart: window.serviceStart,
-              serviceEnd: window.serviceEnd,
-              startDate: effectiveStart,
-            })
-          : 1;
-        const baseNet = netSplit[index];
-        const baseOriginal = originalSplit[index];
-        const netPaise = ratio === 1 ? baseNet : Math.floor(baseNet * ratio);
-        const originalPaise =
-          ratio === 1 ? baseOriginal : Math.floor(baseOriginal * ratio);
-        const discountPaise = Math.max(0, originalPaise - netPaise);
-        output.push({
-          planLineId: line._id,
+      entry.heads.forEach((head, index) =>
+        pushResolvedRow({
+          output,
+          line: entry.line,
           head,
-          label: line.label,
-          dueDate: line.dueDate,
-          originalPaise: netPaise + discountPaise,
-          discountPaise,
-          netPaise,
-        });
-      });
+          netPaise: netSplit[index],
+          originalPaise: originalSplit[index],
+          prorate: entry.line.prorate,
+          assignment,
+          enrollments,
+        }),
+      );
     }
     return output;
   }
 
-  // head-wise mode
-  const allDefined = plan.lines.every((line) => line.amountPaise !== null);
-  if (allDefined) {
-    const total = sumPaise(plan.lines.map((line) => line.amountPaise));
-    if (!hasApprovedAdjustment && total !== expected) {
-      throw badRequest("Installment head-wise totals must equal the assignment net total");
-    }
-  }
-
-  const byHead = new Map();
-  for (const line of plan.lines) {
-    const headId = line.headId ? String(line.headId) : "";
-    if (!byHead.has(headId)) byHead.set(headId, []);
-    byHead.get(headId).push(line);
-  }
-
-  const derived = new Map();
-  for (const [headId, lines] of byHead.entries()) {
-    if (!headId) throw badRequest("Head-wise installment lines require headId");
-    const head = headLines.find((candidate) => String(candidate.headId) === headId);
-    if (!head) continue; // head filtered out by service enrollment rules
-
-    const defined = lines.filter((line) => line.amountPaise !== null);
-    const definedSum = sumPaise(defined.map((line) => line.amountPaise));
-    if (!hasApprovedAdjustment && definedSum > head.netPaise) {
-      throw badRequest("Installment line amount exceeds this head's net amount");
-    }
-    const missing = lines.filter((line) => line.amountPaise === null);
-    const missingAmounts = missing.length
-      ? splitPaise(Math.max(0, head.netPaise - definedSum), missing.length)
-      : [];
-    missing.forEach((line, index) =>
-      derived.set(String(line._id), missingAmounts[index]),
-    );
-    defined.forEach((line) =>
-      derived.set(String(line._id), Number(line.amountPaise)),
-    );
-  }
-
+  // head-wise mode: a one-time head is emitted once, in the first installment.
+  const active = [];
+  const seenOneTimeHeads = new Set();
   for (const line of plan.lines) {
     const head = headLines.find(
-      (candidate) => line.headId && String(candidate.headId) === String(line.headId),
+      (candidate) =>
+        line.headId && String(candidate.headId) === String(line.headId),
     );
-    if (!head) continue;
+    if (!head) continue; // head filtered out by service enrollment rules
     const window = serviceWindow(line, assignment);
     const enrollment = matchingEnrollment(enrollments, head.serviceType, window);
     if (["transport", "hostel"].includes(head.serviceType) && !enrollment) {
       continue;
     }
+    const oneTime = isOneTimeHead(head);
+    if (oneTime) {
+      if (!firstLineIds.has(String(line._id))) continue;
+      const key = String(head.headId);
+      if (seenOneTimeHeads.has(key)) continue;
+      seenOneTimeHeads.add(key);
+    }
+    active.push({ line, head, enrollment, oneTime });
+  }
 
+  const derived = new Map();
+  const byHead = new Map();
+  for (const entry of active.filter((item) => !item.oneTime)) {
+    const key = String(entry.head.headId);
+    if (!key) throw badRequest("Head-wise installment lines require headId");
+    if (!byHead.has(key)) byHead.set(key, []);
+    byHead.get(key).push(entry);
+  }
+
+  for (const entries of byHead.values()) {
+    const head = entries[0].head;
+    const defined = entries.filter((entry) => entry.line.amountPaise !== null);
+    const definedSum = sumPaise(
+      defined.map((entry) => Number(entry.line.amountPaise)),
+    );
+    if (!hasApprovedAdjustment && definedSum > head.netPaise) {
+      throw badRequest("Installment line amount exceeds this head's net amount");
+    }
+    const missing = entries.filter((entry) => entry.line.amountPaise === null);
+    const missingAmounts = missing.length
+      ? splitPaise(Math.max(0, head.netPaise - definedSum), missing.length)
+      : [];
+    missing.forEach((entry, index) =>
+      derived.set(String(entry.line._id), missingAmounts[index]),
+    );
+    defined.forEach((entry) =>
+      derived.set(String(entry.line._id), Number(entry.line.amountPaise)),
+    );
+  }
+
+  for (const entry of active.filter((item) => item.oneTime)) {
+    derived.set(String(entry.line._id), entry.head.netPaise);
+  }
+
+  const generatedTotal = sumPaise([...derived.values()]);
+  if (!hasApprovedAdjustment && generatedTotal !== expected) {
+    throw badRequest(
+      "Installment head-wise totals must equal the assignment net total",
+    );
+  }
+
+  for (const entry of active) {
+    const { line, head, enrollment, oneTime } = entry;
     const baseNet = derived.get(String(line._id));
     if (!Number.isSafeInteger(baseNet) || baseNet < 0) {
       throw badRequest("Invalid head-wise installment amount");
@@ -789,25 +1028,134 @@ function resolvePlanAmounts({ plan, assignment, headLines, enrollments }) {
     ) {
       effectiveStart = enrollment.startDate;
     }
-    const ratio = line.prorate
-      ? prorateRatio({
-          serviceStart: window.serviceStart,
-          serviceEnd: window.serviceEnd,
-          startDate: effectiveStart,
-        })
-      : 1;
+    const window = serviceWindow(line, assignment);
+    const ratio =
+      !oneTime && line.prorate
+        ? prorateRatio({
+            serviceStart: window.serviceStart,
+            serviceEnd: window.serviceEnd,
+            startDate: effectiveStart,
+          })
+        : 1;
     const netPaise = ratio === 1 ? baseNet : Math.floor(baseNet * ratio);
-    const originalPaise = ratio === 1 ? baseOriginal : Math.floor(baseOriginal * ratio);
+    const originalPaise =
+      ratio === 1 ? baseOriginal : Math.floor(baseOriginal * ratio);
     const discountPaise = Math.max(0, originalPaise - netPaise);
     output.push({
       planLineId: line._id,
       head,
       label: line.label,
       dueDate: line.dueDate,
+      lateFee: head.lateFee || {
+        enabled: false,
+        amountPaise: 0,
+        frequency: "monthly",
+      },
       originalPaise: netPaise + discountPaise,
       discountPaise,
       netPaise,
     });
+  }
+  return output;
+}
+
+/**
+ * Build dues directly from a structure snapshot when no separate installment
+ * plan is attached. Frequency and the line's day-of-month drive the schedule:
+ * monthly uses that date every month, quarterly/half-yearly/annual use it in
+ * the first month of each period. One Time heads are collected once with the
+ * first recurring installment; late-fee settings are copied onto every due.
+ */
+function resolveStructureRows({ assignment, headLines, enrollments }) {
+  const academicYear = assignment.academicYear || "";
+  const eligible = [];
+  for (const [lineIndex, line] of headLines.entries()) {
+    const window = serviceWindow(
+      {
+        dueDate: line.dueDate || assignment.startDate,
+        serviceStart: null,
+        serviceEnd: null,
+      },
+      assignment,
+    );
+    if (
+      ["transport", "hostel"].includes(line.serviceType) &&
+      !matchingEnrollment(enrollments, line.serviceType, window)
+    ) {
+      continue;
+    }
+    const oneTime = isOneTimeHead(line);
+    const derivedBaseDate = line.dueDay
+      ? feeDueDateForPeriod({
+          academicYear,
+          dueDay: line.dueDay,
+          frequency: oneTime ? "annually" : line.frequency || "annually",
+          index: 0,
+        })
+      : null;
+    const baseDate = derivedBaseDate || new Date(line.dueDate || assignment.startDate);
+    if (Number.isNaN(baseDate.getTime())) {
+      throw badRequest("A structure line is missing a valid due date");
+    }
+    eligible.push({ line, lineIndex, oneTime, baseDate });
+  }
+
+  // The first installment is the earliest eligible recurring due date. One
+  // Time heads join that installment instead of creating a later standalone
+  // charge. If there are no recurring heads, their own due date is used.
+  const firstRecurringDate = eligible
+    .filter((entry) => !entry.oneTime)
+    .map((entry) => entry.baseDate.getTime())
+    .sort((left, right) => left - right)[0];
+
+  const output = [];
+  for (const entry of eligible) {
+    const { line, lineIndex, oneTime, baseDate } = entry;
+    const frequency = oneTime ? null : line.frequency || "annually";
+    const count = oneTime ? 1 : feeFrequencyMeta(frequency).count;
+    const effectiveDate =
+      oneTime && Number.isFinite(firstRecurringDate)
+        ? new Date(firstRecurringDate)
+        : baseDate;
+
+    const netAmounts = splitPaise(Number(line.netPaise || 0), count);
+    const originalAmounts = splitPaise(Number(line.originalPaise || 0), count);
+    for (let index = 0; index < count; index += 1) {
+      const netPaise = netAmounts[index];
+      const originalBase = originalAmounts[index];
+      const discountPaise = Math.max(0, originalBase - netPaise);
+      const derivedDueDate =
+        line.dueDay && !oneTime
+          ? feeDueDateForPeriod({
+              academicYear,
+              dueDay: line.dueDay,
+              frequency,
+              index,
+            })
+          : null;
+      const dueDate =
+        index === 0
+          ? effectiveDate
+          : derivedDueDate || addFeeFrequency(baseDate, frequency, index);
+      output.push({
+        planLineId: deterministicObjectId(
+          `${assignment._id}:${line._id || lineIndex}:${index}`,
+        ),
+        head: line,
+        label: oneTime
+          ? `${line.headName} · One Time`
+          : `${line.headName} · Installment ${index + 1}`,
+        dueDate,
+        lateFee: line.lateFee || {
+          enabled: false,
+          amountPaise: 0,
+          frequency: "monthly",
+        },
+        originalPaise: netPaise + discountPaise,
+        discountPaise,
+        netPaise,
+      });
+    }
   }
   return output;
 }
@@ -858,17 +1206,17 @@ export async function generateDues(req, body = {}) {
         session,
       );
       const planId = overridePlanId || assignment.planId;
-      if (!planId) {
-        throw badRequest("Assignment has no installment plan; provide planId");
+      let plan = null;
+      if (planId) {
+        plan = await findOwned(
+          FeeNewInstallmentPlan,
+          planId,
+          schoolId,
+          "Installment plan",
+          session,
+        );
+        if (!plan.lines.length) throw badRequest("Installment plan has no lines");
       }
-      const plan = await findOwned(
-        FeeNewInstallmentPlan,
-        planId,
-        schoolId,
-        "Installment plan",
-        session,
-      );
-      if (!plan.lines.length) throw badRequest("Installment plan has no lines");
 
       const enrollments = await eligibleEnrollments(
         schoolId,
@@ -881,7 +1229,9 @@ export async function generateDues(req, body = {}) {
       const headLines = assignment.snapshot.lines.filter(
         (line) => !selectedIds || selectedIds.has(String(line.headId)),
       );
-      const rows = resolvePlanAmounts({ plan, assignment, headLines, enrollments });
+      const rows = plan
+        ? resolvePlanAmounts({ plan, assignment, headLines, enrollments })
+        : resolveStructureRows({ assignment, headLines, enrollments });
 
       for (const row of rows) {
         if (row.netPaise <= 0) {
@@ -902,18 +1252,25 @@ export async function generateDues(req, body = {}) {
               schoolId,
               academicYear: year,
               assignmentId: assignment._id,
-              planId: plan._id,
+              planId: plan?._id || null,
               planLineId: row.planLineId,
               studentId: assignment.studentId,
               classId: assignment.classId,
               headId: row.head.headId,
               headName: row.head.headName,
+              collectionType: row.head.collectionType || "Recurring",
               label: row.label,
               originalPaise: row.originalPaise,
               discountPaise: row.discountPaise,
               netPaise: row.netPaise,
               concessionPaise: 0,
+              dueDay: row.head?.dueDay || null,
               dueDate: row.dueDate,
+              lateFee: row.lateFee || {
+                enabled: false,
+                amountPaise: 0,
+                frequency: "monthly",
+              },
               paidPaise: 0,
               refundedPaise: 0,
               outstandingPaise: outstanding,

@@ -16,6 +16,13 @@ import {
 import MessageButton from "../components/MessageButton";
 import UserAvatar from "../components/UserAvatar";
 import Pagination from "../components/Pagination";
+import { feeNewApi, feeNewList } from "../lib/feeNewApi";
+import {
+  findById,
+  formatPaise,
+  idOf as feeIdOf,
+  labelFor,
+} from "../lib/feeNewUtils";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -36,6 +43,15 @@ const EMPTY_STATS = {
   feeDue: 0,
   confirmed: 0,
   notConfirmed: 0,
+};
+
+const EMPTY_QUICK_FEE = {
+  studentId: "",
+  loading: false,
+  assignments: [],
+  dues: [],
+  meta: null,
+  error: "",
 };
 
 const REPORT_ITEMS = ["Custom Report"];
@@ -419,6 +435,7 @@ const Students = () => {
   const [openNav, setOpenNav] = useState(null);
   const [rowMenu, setRowMenu] = useState(null);
   const [drawerStudent, setDrawerStudent] = useState(null);
+  const [quickFee, setQuickFee] = useState(EMPTY_QUICK_FEE);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null);
@@ -581,6 +598,148 @@ const Students = () => {
       total: groups.reduce((sum, group) => sum + group.subjects.length, 0),
     };
   }, [drawerStudent, classes, streams, subjectCatalog]);
+
+  /* Fee figures in Quick View follow Fee Management (New), not legacy fields. */
+  useEffect(() => {
+    const studentId = drawerStudent?._id;
+    if (!studentId) {
+      setQuickFee(EMPTY_QUICK_FEE);
+      return undefined;
+    }
+
+    let active = true;
+    setQuickFee({
+      ...EMPTY_QUICK_FEE,
+      studentId: String(studentId),
+      loading: true,
+    });
+
+    Promise.allSettled([
+      feeNewApi.listAssignments({ studentId, limit: 100 }),
+      feeNewApi.listDues({ studentId, limit: 100 }),
+      feeNewApi.getMeta(),
+    ]).then(([assignmentsRes, duesRes, metaRes]) => {
+      if (!active) return;
+      const errors = [assignmentsRes, duesRes, metaRes]
+        .filter((result) => result.status === "rejected")
+        .map((result) => result.reason?.message || String(result.reason));
+      setQuickFee({
+        studentId: String(studentId),
+        loading: false,
+        assignments:
+          assignmentsRes.status === "fulfilled"
+            ? feeNewList(assignmentsRes.value, [])
+            : [],
+        dues: duesRes.status === "fulfilled" ? feeNewList(duesRes.value, []) : [],
+        meta: metaRes.status === "fulfilled" ? metaRes.value : null,
+        error: errors.join(" "),
+      });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [drawerStudent?._id]);
+
+  const quickFeeSummary = useMemo(() => {
+    const studentId = quickFee.studentId;
+    const assignments = feeNewList(quickFee.assignments, []).filter(
+      (row) => feeIdOf(row?.studentId) === studentId,
+    );
+    const assignment =
+      [...assignments].sort((left, right) =>
+        String(right?.createdAt || "").localeCompare(String(left?.createdAt || "")),
+      ).find((row) => row?.approval?.status === "approved") ||
+      assignments[0] ||
+      null;
+    const dues = feeNewList(quickFee.dues, [])
+      .filter(
+        (row) =>
+          feeIdOf(row?.studentId) === studentId ||
+          (assignment && feeIdOf(row?.assignmentId) === feeIdOf(assignment)),
+      )
+      .sort((left, right) =>
+        String(left?.dueDate || "").localeCompare(String(right?.dueDate || "")),
+      );
+
+    const metaRaw = quickFee.meta?.data ?? quickFee.meta ?? {};
+    const structures = feeNewList(metaRaw.structures, []);
+    const groups = feeNewList(metaRaw.groups, []);
+    const classes = feeNewList(metaRaw.classes, []);
+    const studentClassId = feeIdOf(drawerStudent?.classId);
+
+    const structureLabel = (structure) => {
+      if (!structure) return "";
+      const target =
+        structure?.targetType === "group"
+          ? `Group: ${labelFor(groups, structure?.groupId)}`
+          : `Class: ${labelFor(classes, structure?.classId)}`;
+      return `${structure.name || "Fee Structure"}${
+        structure.academicYear ? ` · ${structure.academicYear}` : ""
+      } · ${target}`;
+    };
+
+    const currentStructure =
+      structures.find(
+        (structure) =>
+          structure?.targetType === "class" &&
+          feeIdOf(structure?.classId) === studentClassId,
+      ) ||
+      structures.find((structure) => {
+        if (structure?.targetType !== "group") return false;
+        const group = groups.find(
+          (item) => feeIdOf(item) === feeIdOf(structure?.groupId),
+        );
+        return (group?.classIds || []).some(
+          (classId) => feeIdOf(classId) === studentClassId,
+        );
+      }) ||
+      null;
+
+    const assignedStructure = findById(
+      structures,
+      assignment?.structureVersionId,
+    );
+    const assignedStructureName = assignedStructure
+      ? structureLabel(assignedStructure)
+      : assignment
+        ? `Fee Structure v${assignment.snapshot?.version ?? 0}`
+        : "";
+
+    const sum = (rows, key) =>
+      rows.reduce((total, row) => total + Number(row?.[key] || 0), 0);
+    const assignedPaise = assignment
+      ? Number(assignment.netPaise || 0)
+      : sum(dues, "netPaise");
+    const discountPaise = assignment
+      ? Number(assignment.discountPaise || 0) +
+        Number(assignment.adjustmentPaise || 0)
+      : dues.reduce(
+          (total, row) =>
+            total +
+            Number(row?.discountPaise || 0) +
+            Number(row?.concessionPaise || 0),
+          0,
+        );
+    const paidPaise = sum(dues, "paidPaise");
+    const outstandingPaise = dues.length
+      ? sum(dues, "outstandingPaise")
+      : Math.max(0, assignedPaise - paidPaise);
+
+    return {
+      assignment,
+      dues,
+      hasData: Boolean(assignment || dues.length || currentStructure),
+      assignedPaise,
+      discountPaise,
+      paidPaise,
+      outstandingPaise,
+      dueCount: dues.length,
+      status: assignment?.approval?.status || "",
+      currentStructureName: structureLabel(currentStructure),
+      assignedStructureName,
+    };
+  }, [quickFee, drawerStudent?._id]);
 
   /* ---------------- data loading ---------------- */
 
@@ -2223,8 +2382,20 @@ const Students = () => {
                   <SummaryCell label="Category" value={drawerStudent.category || "General"} />
                   <SummaryCell
                     label="Fee Status"
-                    value={feeStatusOf(drawerStudent)}
-                    tone={Number(drawerStudent.totalDue || 0) > 0 ? "rose" : "emerald"}
+                    value={
+                      quickFee.loading
+                        ? "Loading fee…"
+                        : quickFeeSummary.hasData
+                          ? quickFeeSummary.outstandingPaise > 0
+                            ? "Fee Due"
+                            : "Paid"
+                          : feeStatusOf(drawerStudent)
+                    }
+                    tone={
+                      quickFeeSummary.hasData && quickFeeSummary.outstandingPaise > 0
+                        ? "rose"
+                        : "emerald"
+                    }
                   />
                 </div>
 
@@ -2295,16 +2466,76 @@ const Students = () => {
               </DrawerSection>
 
               <DrawerSection title="03. Fee & Facility Details">
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3">
-                  <Detail label="Total Fee" value={money(drawerStudent.totalFee)} mono />
-                  <Detail label="Final Fee" value={money(drawerStudent.finalFee)} mono />
-                  <Detail label="Total Paid" value={money(drawerStudent.totalPaid)} mono />
-                  <Detail
-                    label="Total Due"
-                    value={money(drawerStudent.totalDue)}
-                    mono
-                    tone={Number(drawerStudent.totalDue || 0) > 0 ? "rose" : "emerald"}
-                  />
+                {quickFee.loading ? (
+                  <p className="text-slate-500">Loading fee details…</p>
+                ) : quickFee.error ? (
+                  <p className="text-amber-700">
+                    Fee Management data could not be loaded: {quickFee.error}
+                  </p>
+                ) : quickFeeSummary.hasData ? (
+                  <>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3">
+                      <Detail
+                        label="Assigned Fee"
+                        value={formatPaise(quickFeeSummary.assignedPaise)}
+                        mono
+                      />
+                      <Detail
+                        label="Concession"
+                        value={formatPaise(quickFeeSummary.discountPaise)}
+                        mono
+                      />
+                      <Detail
+                        label="Total Paid"
+                        value={formatPaise(quickFeeSummary.paidPaise)}
+                        mono
+                      />
+                      <Detail
+                        label="Outstanding"
+                        value={formatPaise(quickFeeSummary.outstandingPaise)}
+                        mono
+                        tone={
+                          quickFeeSummary.outstandingPaise > 0 ? "rose" : "emerald"
+                        }
+                      />
+                      <Detail
+                        label="Due Installments"
+                        value={quickFeeSummary.dueCount}
+                        mono
+                      />
+                      <Detail
+                        label="Approval"
+                        value={
+                          quickFeeSummary.status
+                            ? quickFeeSummary.status[0].toUpperCase() +
+                              quickFeeSummary.status.slice(1)
+                            : "Dues only"
+                        }
+                        tone={quickFeeSummary.status === "approved" ? "emerald" : "amber"}
+                      />
+                      <Detail
+                        label="Current Structure"
+                        value={quickFeeSummary.currentStructureName || "—"}
+                      />
+                      <Detail
+                        label="Assigned Structure"
+                        value={quickFeeSummary.assignedStructureName || "—"}
+                      />
+                    </div>
+                    <p className="text-[10px] text-slate-400">
+                      Fee figures come from Fee Management (New). Existing
+                      assignment/dues snapshots stay frozen after a structure
+                      republish.
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-slate-500">
+                    No Fee Management assignment, dues, or published structure
+                    is linked to this student.
+                  </p>
+                )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3 pt-3 border-t border-slate-100">
                   <Detail label="Fee Frequency" value={drawerStudent.feeFrequency || "—"} />
                   <Detail label="Facility" value={facilityOf(drawerStudent)} />
                   <Detail label="Transport Route" value={drawerStudent.transport?.name || "—"} />

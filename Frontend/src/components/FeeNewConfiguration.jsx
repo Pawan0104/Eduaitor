@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import { Eye, Pencil, Plus, Send, Trash2 } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
@@ -53,6 +53,104 @@ function RowActions({ onView, onEdit, onDelete }) {
         </FeeNewButton>
       )}
     </div>
+  );
+}
+
+const ADD_NEW_CATEGORY = "__add_new_category__";
+
+function FeeCategorySelect({ value, onChange, categories = [], blankLabel = "Select category" }) {
+  const [options, setOptions] = useState(categories);
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  // Keep locally added categories visible without reloading the page/meta.
+  useEffect(() => {
+    setOptions((current) => {
+      const byId = new Map(current.map((item) => [idOf(item), item]));
+      categories.forEach((item) => byId.set(idOf(item), item));
+      return [...byId.values()];
+    });
+  }, [categories]);
+
+  const cancel = () => {
+    setName("");
+    setAdding(false);
+  };
+
+  const create = async () => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    try {
+      const body = await feeNewApi.createCategory({
+        name: trimmed,
+        description: "Added from fee configuration",
+        active: true,
+      });
+      const created = body?.data;
+      if (created) {
+        setOptions((current) =>
+          current.some((item) => idOf(item) === idOf(created))
+            ? current
+            : [...current, created],
+        );
+        onChange(idOf(created));
+      }
+      toast.success(`Category “${trimmed}” added for this school`);
+      setName("");
+      setAdding(false);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (adding) {
+    return (
+      <div className="flex items-center gap-2">
+        <input
+          autoFocus
+          className={feeNewFieldClass}
+          value={name}
+          placeholder="New category name"
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              create();
+            }
+            if (event.key === "Escape") cancel();
+          }}
+        />
+        <FeeNewButton size="sm" variant="primary" disabled={busy || !name.trim()} onClick={create}>
+          {busy ? "Adding…" : "Add"}
+        </FeeNewButton>
+        <FeeNewButton size="sm" onClick={cancel}>
+          Cancel
+        </FeeNewButton>
+      </div>
+    );
+  }
+
+  return (
+    <select
+      className={feeNewFieldClass}
+      value={value}
+      onChange={(event) => {
+        if (event.target.value === ADD_NEW_CATEGORY) setAdding(true);
+        else onChange(event.target.value);
+      }}
+    >
+      <option value="">{blankLabel}</option>
+      {options.map((category) => (
+        <option key={idOf(category)} value={idOf(category)}>
+          {category.name}
+        </option>
+      ))}
+      <option value={ADD_NEW_CATEGORY}>+ Add new category</option>
+    </select>
   );
 }
 
@@ -122,7 +220,7 @@ function CategoriesScreen({ meta, refreshMeta }) {
   return (
     <FeeNewCard
       title="Fee Categories"
-      description="Group-level classification, kept separate from individual fee heads."
+      description="School-wide classification. Tution, Transport and Hostel are available by default; new categories apply to the whole school."
       actions={
         <FeeNewButton variant="primary" onClick={() => openForm(null)}>
           <Plus size={14} /> Add Category
@@ -212,12 +310,10 @@ function HeadsScreen({ meta, refreshMeta }) {
   const crud = useCrudState();
   const empty = {
     name: "",
-    code: "",
     categoryId: "",
-    defaultAmountRupees: "",
-    isOptional: false,
-    serviceType: "",
     appliesTo: "All",
+    collectionType: "Recurring",
+    isRefundable: false,
     active: true,
   };
   const [form, setForm] = useState(empty);
@@ -227,14 +323,10 @@ function HeadsScreen({ meta, refreshMeta }) {
       row
         ? {
             name: row.name || "",
-            code: row.code || "",
             categoryId: idOf(row.categoryId),
-            defaultAmountRupees: String(
-              Number(row.defaultAmountPaise || 0) / 100 || "",
-            ),
-            isOptional: Boolean(row.isOptional),
-            serviceType: row.serviceType || "",
             appliesTo: row.appliesTo || "All",
+            collectionType: row.collectionType || "Recurring",
+            isRefundable: Boolean(row.isRefundable),
             active: row.active !== false,
           }
         : empty,
@@ -245,20 +337,18 @@ function HeadsScreen({ meta, refreshMeta }) {
 
   const submit = async (event) => {
     event.preventDefault();
-    if (!form.name.trim() || !form.code.trim() || !form.categoryId) {
-      toast.error("Name, code and category are required");
+    if (!form.name.trim() || !form.categoryId) {
+      toast.error("Name and fee category are required");
       return;
     }
     crud.setBusy(true);
     try {
       const payload = {
         name: form.name.trim(),
-        code: form.code.trim(),
         categoryId: form.categoryId,
-        defaultAmountPaise: rupeesToPaise(form.defaultAmountRupees),
-        isOptional: Boolean(form.isOptional),
-        serviceType: form.serviceType || null,
         appliesTo: form.appliesTo,
+        collectionType: form.collectionType,
+        isRefundable: Boolean(form.isRefundable),
         active: Boolean(form.active),
       };
       if (crud.editing) await feeNewApi.updateHead(idOf(crud.editing), payload);
@@ -290,25 +380,27 @@ function HeadsScreen({ meta, refreshMeta }) {
   return (
     <FeeNewCard
       title="Fee Heads"
-      description="Individual charge heads (tuition, transport, hostel…) linked to a fee category."
+      description="Charge heads linked to a school-wide fee category. Transport/Hostel categories enable service-linked dues."
       actions={
         <FeeNewButton variant="primary" onClick={() => openForm(null)}>
           <Plus size={14} /> Add Head
         </FeeNewButton>
       }
     >
-      <FeeNewTable headers={["Head", "Code", "Category", "Default", "Optional", "Applies To", "Service", "Status", "Actions"]}>
+      <FeeNewTable headers={["Head", "Fee Category", "Applies To", "Collection Type", "Refundable", "Active", "Actions"]}>
         {rows.map((row) => (
           <tr key={idOf(row)} className="hover:bg-slate-50/60">
             <td className="px-3 py-2.5 font-semibold text-slate-800">{row.name}</td>
-            <td className="px-3 py-2.5 text-slate-500">{row.code}</td>
             <td className="px-3 py-2.5 text-slate-600">
               {labelFor(meta.categories, row.categoryId)}
             </td>
-            <td className="px-3 py-2.5">{formatPaise(row.defaultAmountPaise)}</td>
-            <td className="px-3 py-2.5">{row.isOptional ? "Yes" : "No"}</td>
             <td className="px-3 py-2.5">{row.appliesTo || "All"}</td>
-            <td className="px-3 py-2.5 capitalize">{row.serviceType || "—"}</td>
+            <td className="px-3 py-2.5">
+              <FeeNewPill tone={row.collectionType === "One Time" ? "amber" : "indigo"}>
+                {row.collectionType || "Recurring"}
+              </FeeNewPill>
+            </td>
+            <td className="px-3 py-2.5">{row.isRefundable ? "Yes" : "No"}</td>
             <td className="px-3 py-2.5">
               <FeeNewPill tone={statusTone(row.active === false ? "inactive" : "active")}>
                 {row.active === false ? "Inactive" : "Active"}
@@ -343,35 +435,27 @@ function HeadsScreen({ meta, refreshMeta }) {
           <FeeNewField label="Name" required>
             <input className={feeNewFieldClass} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
           </FeeNewField>
-          <FeeNewField label="Code" required>
-            <input className={feeNewFieldClass} value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} />
-          </FeeNewField>
-          <FeeNewField label="Fee Category" required>
-            <select className={feeNewFieldClass} value={form.categoryId} onChange={(event) => setForm({ ...form, categoryId: event.target.value })}>
-              <option value="">Select category</option>
-              {meta.categories.map((category) => (
-                <option key={idOf(category)} value={idOf(category)}>{category.name}</option>
-              ))}
-            </select>
-          </FeeNewField>
-          <FeeNewField label="Default amount (₹)" hint="Stored as paise.">
-            <input type="number" min="0" step="0.01" className={feeNewFieldClass} value={form.defaultAmountRupees} onChange={(event) => setForm({ ...form, defaultAmountRupees: event.target.value })} />
+          <FeeNewField label="Fee Category" required hint="New categories are available across this school.">
+            <FeeCategorySelect
+              value={form.categoryId}
+              onChange={(categoryId) => setForm({ ...form, categoryId })}
+              categories={meta.categories}
+            />
           </FeeNewField>
           <FeeNewField label="Applies To">
             <select className={feeNewFieldClass} value={form.appliesTo} onChange={(event) => setForm({ ...form, appliesTo: event.target.value })}>
               {["All", "New", "Old"].map((value) => <option key={value}>{value}</option>)}
             </select>
           </FeeNewField>
-          <FeeNewField label="Service Type" hint="Use for transport/hostel fee heads.">
-            <select className={feeNewFieldClass} value={form.serviceType} onChange={(event) => setForm({ ...form, serviceType: event.target.value })}>
-              <option value="">None</option>
-              <option value="transport">Transport</option>
-              <option value="hostel">Hostel</option>
+          <FeeNewField label="Collection Type" hint="One Time heads (e.g. registration fee) are collected in installment 1 only.">
+            <select className={feeNewFieldClass} value={form.collectionType} onChange={(event) => setForm({ ...form, collectionType: event.target.value })}>
+              <option value="Recurring">Recurring</option>
+              <option value="One Time">One Time</option>
             </select>
           </FeeNewField>
           <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
-            <input type="checkbox" className="accent-[#4834b8]" checked={form.isOptional} onChange={(event) => setForm({ ...form, isOptional: event.target.checked })} />
-            Optional head
+            <input type="checkbox" className="accent-[#4834b8]" checked={form.isRefundable} onChange={(event) => setForm({ ...form, isRefundable: event.target.checked })} />
+            Is Refundable
           </label>
           <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
             <input type="checkbox" className="accent-[#4834b8]" checked={form.active} onChange={(event) => setForm({ ...form, active: event.target.checked })} />
@@ -393,7 +477,275 @@ function HeadsScreen({ meta, refreshMeta }) {
   );
 }
 
-const emptyLine = { headId: "", amountRupees: "", isOptional: false, appliesTo: "All", serviceType: "" };
+const STRUCTURE_FREQUENCIES = [
+  { value: "annually", label: "Annually", count: 1 },
+  { value: "half-yearly", label: "Half-yearly", count: 2 },
+  { value: "quarterly", label: "Quarterly", count: 4 },
+  { value: "monthly", label: "Monthly", count: 12 },
+];
+const STRUCTURE_FREQUENCY_COUNT = Object.fromEntries(
+  STRUCTURE_FREQUENCIES.map((item) => [item.value, item.count]),
+);
+const LATE_FEE_FREQUENCIES = ["daily", "weekly", "monthly"];
+function ClassChecklist({ classes = [], selectedIds = [], onChange, emptyText }) {
+  const selected = selectedIds.map(String);
+  const toggle = (classId) =>
+    onChange(
+      selected.includes(classId)
+        ? selected.filter((item) => item !== classId)
+        : [...selected, classId],
+    );
+
+  return (
+    <div className="max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2">
+      {classes.length === 0 && (
+        <p className="px-1 py-2 text-[11px] text-slate-400">
+          {emptyText || "No classes available."}
+        </p>
+      )}
+      <div className="space-y-0.5">
+        {classes.map((item) => {
+          const classId = idOf(item);
+          return (
+            <label
+              key={classId}
+              className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-[11px] text-slate-700 hover:bg-slate-50"
+            >
+              <input
+                type="checkbox"
+                className="accent-[#4834b8]"
+                checked={selected.includes(classId)}
+                onChange={() => toggle(classId)}
+              />
+              <span>{item.className || item.name || classId}</span>
+            </label>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+async function buildStructureTarget(form) {
+  const target = form.target || {};
+  if (target.mode === "group") {
+    if (!target.groupId) throw new Error("Select a fee group");
+    return { targetType: "group", groupId: target.groupId, classId: "" };
+  }
+
+  const classIds = (target.classIds || []).map(String).filter(Boolean);
+  if (!classIds.length) throw new Error("Select at least one class");
+  if (classIds.length === 1) {
+    return { targetType: "class", classId: classIds[0], groupId: "" };
+  }
+
+  const name =
+    (target.groupName || "").trim() || `${form.name.trim() || "Fee"} Group`;
+  const body = await feeNewApi.createGroup({
+    name,
+    classIds,
+    description: "Created from fee structure",
+    active: true,
+  });
+  const group = body?.data;
+  if (!group) throw new Error("Fee group could not be created");
+  return { targetType: "group", groupId: idOf(group), classId: "" };
+}
+
+function ClassGroupPicker({ value, onChange, classes = [], groups = [] }) {
+  const target = value || {
+    mode: "class",
+    classIds: [],
+    groupId: "",
+    groupName: "",
+  };
+  const [localGroups, setLocalGroups] = useState(groups);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [newGroupClassIds, setNewGroupClassIds] = useState([]);
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    setLocalGroups((current) => {
+      const byId = new Map(current.map((item) => [idOf(item), item]));
+      groups.forEach((item) => byId.set(idOf(item), item));
+      return [...byId.values()];
+    });
+  }, [groups]);
+
+  const mode = target.mode || "class";
+  const patch = (changes) => onChange({ ...target, ...changes });
+
+  const modeButton = (nextMode, label) => (
+    <FeeNewButton
+      size="sm"
+      variant={mode === nextMode ? "primary" : "secondary"}
+      onClick={() => patch({ mode: nextMode })}
+    >
+      {label}
+    </FeeNewButton>
+  );
+
+  const createGroup = async () => {
+    const trimmed = newGroupName.trim();
+    if (!trimmed) {
+      toast.error("Enter a name for the new fee group");
+      return;
+    }
+    if (!newGroupClassIds.length) {
+      toast.error("Select at least one class for the new group");
+      return;
+    }
+    setCreating(true);
+    try {
+      const body = await feeNewApi.createGroup({
+        name: trimmed,
+        classIds: newGroupClassIds,
+        description: "Added from fee structure",
+        active: true,
+      });
+      const created = body?.data;
+      if (created) {
+        setLocalGroups((current) =>
+          current.some((item) => idOf(item) === idOf(created))
+            ? current
+            : [...current, created],
+        );
+        onChange({
+          mode: "group",
+          classIds: [],
+          groupId: idOf(created),
+          groupName: "",
+        });
+      }
+      toast.success(`Group “${trimmed}” created for this school`);
+      setNewGroupName("");
+      setNewGroupClassIds([]);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {modeButton("class", "Select classes")}
+        {modeButton("group", "Existing group")}
+        {modeButton("new-group", "Create new group")}
+      </div>
+
+      {mode === "class" && (
+        <div className="space-y-2">
+          <ClassChecklist
+            classes={classes}
+            selectedIds={target.classIds || []}
+            onChange={(classIds) => patch({ classIds })}
+          />
+          <p className="text-[10px] text-slate-500">
+            Select one class to target it directly, or several classes to create one fee group for them.
+          </p>
+          {(target.classIds || []).length > 1 && (
+            <FeeNewField
+              label="Fee group name"
+              hint="Leave blank to use the structure name followed by “Group”."
+            >
+              <input
+                className={feeNewFieldClass}
+                value={target.groupName || ""}
+                onChange={(event) => patch({ groupName: event.target.value })}
+                placeholder="e.g. 9-12 Boarding"
+              />
+            </FeeNewField>
+          )}
+        </div>
+      )}
+
+      {mode === "group" && (
+        <div className="space-y-1">
+          <select
+            className={feeNewFieldClass}
+            value={target.groupId || ""}
+            onChange={(event) => patch({ groupId: event.target.value })}
+          >
+            <option value="">Select fee group</option>
+            {localGroups.map((item) => (
+              <option key={idOf(item)} value={idOf(item)}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+          {localGroups.length === 0 && (
+            <p className="text-[10px] text-slate-400">
+              No fee groups yet. Use “Create new group” or select multiple classes.
+            </p>
+          )}
+        </div>
+      )}
+
+      {mode === "new-group" && (
+        <div className="space-y-2">
+          <FeeNewField label="Group name" required>
+            <input
+              autoFocus
+              className={feeNewFieldClass}
+              value={newGroupName}
+              onChange={(event) => setNewGroupName(event.target.value)}
+              placeholder="e.g. 9-12 Boarding"
+            />
+          </FeeNewField>
+          <ClassChecklist
+            classes={classes}
+            selectedIds={newGroupClassIds}
+            onChange={setNewGroupClassIds}
+          />
+          <p className="text-[10px] text-slate-500">
+            Select at least one class this group covers. Click again to deselect.
+          </p>
+          <div className="flex items-center gap-2">
+            <FeeNewButton
+              size="sm"
+              variant="primary"
+              disabled={
+                creating || !newGroupName.trim() || newGroupClassIds.length === 0
+              }
+              onClick={createGroup}
+            >
+              {creating ? "Creating…" : "Create group"}
+            </FeeNewButton>
+            <FeeNewButton
+              size="sm"
+              onClick={() => {
+                setNewGroupName("");
+                setNewGroupClassIds([]);
+                patch({ mode: "class" });
+              }}
+            >
+              Cancel
+            </FeeNewButton>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function installmentAmountPaise(line, oneTime) {
+  const total = rupeesToPaise(line.amountRupees);
+  if (oneTime) return total;
+  const count = STRUCTURE_FREQUENCY_COUNT[line.frequency] || 1;
+  return Math.floor(total / count);
+}
+
+const emptyStructureLine = {
+  headId: "",
+  amountRupees: "",
+  frequency: "quarterly",
+  dueDay: "",
+  lateFee: "no",
+  lateFeeAmountRupees: "",
+  lateFeeFrequency: "monthly",
+};
 
 function StructureScreen({ meta, session, refreshMeta }) {
   const loader = useCallback(() => feeNewApi.listStructures(), []);
@@ -405,13 +757,14 @@ function StructureScreen({ meta, session, refreshMeta }) {
   const openForm = () => {
     setForm({
       academicYear: session || "",
-      classId: "",
-      sectionId: "",
+      target: {
+        mode: "class",
+        classIds: [],
+        groupId: "",
+        groupName: "",
+      },
       name: "",
-      effectiveFrom: "",
-      effectiveTo: "",
-      basedOnVersionId: "",
-      lines: [{ ...emptyLine }],
+      lines: [{ ...emptyStructureLine }],
     });
     crud.setEditing(null);
     crud.setOpen(true);
@@ -425,36 +778,74 @@ function StructureScreen({ meta, session, refreshMeta }) {
       ),
     }));
 
+  const selectHead = (index, headId) => {
+    const head = findById(meta.heads, headId);
+    const oneTime = head?.collectionType === "One Time";
+    updateLine(index, {
+      headId,
+      frequency: oneTime ? "" : "quarterly",
+    });
+  };
+
+  const targetLabel = (row) =>
+    row?.targetType === "group"
+      ? `Group: ${labelFor(meta.groups, row?.groupId)}`
+      : `Class: ${labelFor(meta.classes, row?.classId)}`;
+
   const submit = async (event) => {
     event.preventDefault();
-    if (!form.name.trim() || !form.classId || !form.academicYear) {
-      toast.error("Name, academic year and class are required");
+    const target = form.target || {};
+    const selectedClassIds = (target.classIds || []).map(String).filter(Boolean);
+    const hasTarget =
+      target.mode === "group" ? Boolean(target.groupId) : selectedClassIds.length > 0;
+    if (!form.name.trim() || !form.academicYear || !hasTarget) {
+      toast.error("Fee Structure Name, Academic Year and Class/Group are required");
       return;
     }
-    if (!form.lines.length || form.lines.some((line) => !line.headId || Number(line.amountRupees) <= 0)) {
-      toast.error("Every structure line needs a head and an amount above zero");
+    const badLine = form.lines.find(
+      (line) =>
+        !line.headId ||
+        Number(line.amountRupees) <= 0 ||
+        !Number.isInteger(Number(line.dueDay)) ||
+        Number(line.dueDay) < 1 ||
+        Number(line.dueDay) > 31 ||
+        (line.lateFee === "yes" && Number(line.lateFeeAmountRupees) <= 0),
+    );
+    if (badLine) {
+      toast.error(
+        "Every line needs a head, total amount, due day (1–31) and valid late fee",
+      );
       return;
     }
+
     crud.setBusy(true);
     try {
       const payload = {
         academicYear: form.academicYear,
-        classId: form.classId,
-        sectionId: form.sectionId || null,
+        ...(await buildStructureTarget(form)),
         name: form.name.trim(),
-        effectiveFrom: form.effectiveFrom || null,
-        effectiveTo: form.effectiveTo || null,
-        basedOnVersionId: form.basedOnVersionId || null,
-        lines: form.lines.map((line) => ({
-          headId: line.headId,
-          amountPaise: rupeesToPaise(line.amountRupees),
-          isOptional: Boolean(line.isOptional),
-          appliesTo: line.appliesTo,
-          serviceType: line.serviceType || null,
-        })),
+        lines: form.lines.map((line) => {
+          const head = findById(meta.heads, line.headId);
+          const oneTime = head?.collectionType === "One Time";
+          return {
+            headId: line.headId,
+            amountPaise: rupeesToPaise(line.amountRupees),
+            frequency: oneTime ? null : line.frequency,
+            installmentAmountPaise: installmentAmountPaise(line, oneTime),
+            dueDay: Number(line.dueDay),
+            lateFee: {
+              enabled: line.lateFee === "yes",
+              amountPaise:
+                line.lateFee === "yes"
+                  ? rupeesToPaise(line.lateFeeAmountRupees)
+                  : 0,
+              frequency: line.lateFeeFrequency,
+            },
+          };
+        }),
       };
       await feeNewApi.createStructure(payload);
-      toast.success("Fee structure version created");
+      toast.success("Fee structure created");
       crud.setOpen(false);
       await Promise.all([reload(), refreshMeta?.()]);
     } catch (error) {
@@ -491,26 +882,23 @@ function StructureScreen({ meta, session, refreshMeta }) {
 
   return (
     <FeeNewCard
-      title="Fee Structure Versions"
-      description="Create class/session fee structures with head-level lines, then publish for assignment."
+      title="Fee Structure"
+      description="Create a class or group structure with head-level totals, frequency, due dates and late fees, then publish it for assignment."
       actions={
         <FeeNewButton variant="primary" onClick={openForm}>
-          <Plus size={14} /> New Version
+          <Plus size={14} /> New Structure
         </FeeNewButton>
       }
     >
-      <FeeNewTable headers={["Name", "Session", "Class", "Effective", "Lines", "Status", "Actions"]}>
+      <FeeNewTable headers={["Name", "Academic year", "Class / Group", "Lines", "Status", "Actions"]}>
         {rows.map((row) => (
           <tr key={idOf(row)} className="hover:bg-slate-50/60">
             <td className="px-3 py-2.5 font-semibold text-slate-800">{row.name}</td>
             <td className="px-3 py-2.5">{row.academicYear || "—"}</td>
-            <td className="px-3 py-2.5">{labelFor(meta.classes, row.classId)}</td>
-            <td className="px-3 py-2.5 text-slate-500">
-              {[row.effectiveFrom, row.effectiveTo].filter(Boolean).join(" → ") || "—"}
-            </td>
+            <td className="px-3 py-2.5">{targetLabel(row)}</td>
             <td className="px-3 py-2.5">{Array.isArray(row.lines) ? row.lines.length : "—"}</td>
             <td className="px-3 py-2.5">
-              <FeeNewPill tone={statusTone(row.status || row.isPublished ? "approved" : "draft")}>
+              <FeeNewPill tone={statusTone(row.status || (row.isPublished ? "approved" : "draft"))}>
                 {row.status || (row.isPublished ? "Published" : "Draft")}
               </FeeNewPill>
             </td>
@@ -523,18 +911,18 @@ function StructureScreen({ meta, session, refreshMeta }) {
           </tr>
         ))}
       </FeeNewTable>
-      <FeeNewState loading={loading} empty={!loading && rows.length === 0} emptyText="No structure versions yet." />
+      <FeeNewState loading={loading} empty={!loading && rows.length === 0} emptyText="No fee structures yet." />
 
       <FeeNewModal
         open={crud.open}
-        title="Create Fee Structure Version"
+        title="Create Fee Structure"
         onClose={() => crud.setOpen(false)}
-        width="max-w-5xl"
+        width="max-w-6xl"
         footer={
           <>
             <FeeNewButton onClick={() => crud.setOpen(false)}>Cancel</FeeNewButton>
             <FeeNewButton type="submit" variant="primary" disabled={crud.busy} form="fee-new-structure-form">
-              {crud.busy ? "Saving…" : "Create Version"}
+              {crud.busy ? "Saving…" : "Create Structure"}
             </FeeNewButton>
           </>
         }
@@ -542,81 +930,112 @@ function StructureScreen({ meta, session, refreshMeta }) {
         {form && (
           <form id="fee-new-structure-form" onSubmit={submit} className="space-y-4">
             <div className="grid sm:grid-cols-3 gap-3">
-              <FeeNewField label="Version name" required>
+              <FeeNewField label="Fee Structure Name" required>
                 <input className={feeNewFieldClass} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. Class 8 Standard" />
               </FeeNewField>
-              <FeeNewField label="Academic year" required>
-                <input className={feeNewFieldClass} value={form.academicYear} onChange={(event) => setForm({ ...form, academicYear: event.target.value })} placeholder="YYYY-YY" />
+              <FeeNewField label="Academic Year" hint="Taken from the active school session.">
+                <input className={`${feeNewFieldClass} bg-slate-50`} value={form.academicYear} readOnly placeholder="YYYY-YY" />
               </FeeNewField>
-              <FeeNewField label="Class" required>
-                <select className={feeNewFieldClass} value={form.classId} onChange={(event) => setForm({ ...form, classId: event.target.value })}>
-                  <option value="">Select class</option>
-                  {meta.classes.map((item) => (
-                    <option key={idOf(item)} value={idOf(item)}>{item.className || item.name || idOf(item)}</option>
-                  ))}
-                </select>
-              </FeeNewField>
-              <FeeNewField label="Section">
-                <input className={feeNewFieldClass} value={form.sectionId} onChange={(event) => setForm({ ...form, sectionId: event.target.value })} placeholder="Section id (optional)" />
-              </FeeNewField>
-              <FeeNewField label="Effective from">
-                <input type="date" className={feeNewFieldClass} value={form.effectiveFrom} onChange={(event) => setForm({ ...form, effectiveFrom: event.target.value })} />
-              </FeeNewField>
-              <FeeNewField label="Effective to">
-                <input type="date" className={feeNewFieldClass} value={form.effectiveTo} onChange={(event) => setForm({ ...form, effectiveTo: event.target.value })} />
-              </FeeNewField>
-              <FeeNewField label="Based on version" className="sm:col-span-2">
-                <select className={feeNewFieldClass} value={form.basedOnVersionId} onChange={(event) => setForm({ ...form, basedOnVersionId: event.target.value })}>
-                  <option value="">None</option>
-                  {rows.map((item) => (
-                    <option key={idOf(item)} value={idOf(item)}>{item.name} · {item.academicYear || ""}</option>
-                  ))}
-                </select>
-              </FeeNewField>
+              <div className="min-w-0">
+                <span className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Class / Group <span className="text-rose-500">*</span>
+                </span>
+                <ClassGroupPicker
+                  value={form.target}
+                  onChange={(target) => setForm({ ...form, target })}
+                  classes={meta.classes}
+                  groups={meta.groups}
+                />
+                <span className="block text-[10px] text-slate-400 mt-1">
+                  Select one or more classes, an existing fee group, or create a new group.
+                </span>
+              </div>
             </div>
 
             <div className="border border-slate-200 rounded-lg overflow-hidden">
               <div className="px-3 py-2 bg-slate-50 flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-700">Structure lines</span>
-                <FeeNewButton size="sm" onClick={() => setForm({ ...form, lines: [...form.lines, { ...emptyLine }] })}>
+                <FeeNewButton size="sm" onClick={() => setForm({ ...form, lines: [...form.lines, { ...emptyStructureLine }] })}>
                   <Plus size={12} /> Add line
                 </FeeNewButton>
               </div>
+              <p className="px-3 py-2 text-[10px] leading-relaxed text-slate-500 border-b border-slate-100">
+                Installment amount is auto-calculated from total amount and frequency. One Time heads are collected once in installment 1. Due day is 1–31; monthly uses it every month, while quarterly/half-yearly/annual use it in the first month of each period.
+              </p>
               <div className="divide-y divide-slate-100">
-                {form.lines.map((line, index) => (
-                  <div key={index} className="p-3 grid sm:grid-cols-[2fr_1fr_1fr_1fr_auto_auto] gap-2 items-end">
-                    <FeeNewField label="Head" required>
-                      <select className={feeNewFieldClass} value={line.headId} onChange={(event) => updateLine(index, { headId: event.target.value })}>
-                        <option value="">Select head</option>
-                        {meta.heads.map((head) => (
-                          <option key={idOf(head)} value={idOf(head)}>{head.name}</option>
-                        ))}
-                      </select>
-                    </FeeNewField>
-                    <FeeNewField label="Amount (₹)" required>
-                      <input type="number" min="0" step="0.01" className={feeNewFieldClass} value={line.amountRupees} onChange={(event) => updateLine(index, { amountRupees: event.target.value })} />
-                    </FeeNewField>
-                    <FeeNewField label="Applies to">
-                      <select className={feeNewFieldClass} value={line.appliesTo} onChange={(event) => updateLine(index, { appliesTo: event.target.value })}>
-                        {["All", "New", "Old"].map((value) => <option key={value}>{value}</option>)}
-                      </select>
-                    </FeeNewField>
-                    <FeeNewField label="Service">
-                      <select className={feeNewFieldClass} value={line.serviceType} onChange={(event) => updateLine(index, { serviceType: event.target.value })}>
-                        <option value="">None</option>
-                        <option value="transport">Transport</option>
-                        <option value="hostel">Hostel</option>
-                      </select>
-                    </FeeNewField>
-                    <label className="flex items-center gap-1.5 pb-2 text-[11px] text-slate-600 cursor-pointer whitespace-nowrap">
-                      <input type="checkbox" className="accent-[#4834b8]" checked={line.isOptional} onChange={(event) => updateLine(index, { isOptional: event.target.checked })} />
-                      Optional
-                    </label>
-                    <FeeNewButton size="sm" variant="danger" className="mb-0.5" disabled={form.lines.length === 1} onClick={() => setForm({ ...form, lines: form.lines.filter((_, itemIndex) => itemIndex !== index) })}>
-                      <Trash2 size={12} />
-                    </FeeNewButton>
-                  </div>
-                ))}
+                {form.lines.map((line, index) => {
+                  const head = findById(meta.heads, line.headId);
+                  const oneTime = head?.collectionType === "One Time";
+                  return (
+                    <div key={index} className="p-3 grid sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2 items-end">
+                      <FeeNewField label="Fee Head" required>
+                        <select className={feeNewFieldClass} value={line.headId} onChange={(event) => selectHead(index, event.target.value)}>
+                          <option value="">Select head</option>
+                          {meta.heads.map((item) => (
+                            <option key={idOf(item)} value={idOf(item)}>
+                              {item.name}{item.collectionType === "One Time" ? " · One Time" : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </FeeNewField>
+                      <FeeNewField label="Total Amount (₹)" required>
+                        <input type="number" min="0" step="0.01" className={feeNewFieldClass} value={line.amountRupees} onChange={(event) => updateLine(index, { amountRupees: event.target.value })} />
+                      </FeeNewField>
+                      <FeeNewField label="Frequency">
+                        {oneTime ? (
+                          <input className={feeNewFieldClass} value="One Time" readOnly />
+                        ) : (
+                          <select className={feeNewFieldClass} value={line.frequency} onChange={(event) => updateLine(index, { frequency: event.target.value })}>
+                            {STRUCTURE_FREQUENCIES.map((item) => (
+                              <option key={item.value} value={item.value}>{item.label}</option>
+                            ))}
+                          </select>
+                        )}
+                      </FeeNewField>
+                      <FeeNewField label="Installment Amount (₹)">
+                        <input
+                          className={`${feeNewFieldClass} bg-slate-50`}
+                          value={(installmentAmountPaise(line, oneTime) / 100).toFixed(2)}
+                          readOnly
+                        />
+                      </FeeNewField>
+                      <FeeNewField label="Due Day of Month" required>
+                        <input
+                          type="number"
+                          min="1"
+                          max="31"
+                          className={feeNewFieldClass}
+                          value={line.dueDay}
+                          onChange={(event) => updateLine(index, { dueDay: event.target.value })}
+                          placeholder="e.g. 10"
+                        />
+                      </FeeNewField>
+                      <FeeNewField label="Late Fee">
+                        <select className={feeNewFieldClass} value={line.lateFee} onChange={(event) => updateLine(index, { lateFee: event.target.value })}>
+                          <option value="no">No</option>
+                          <option value="yes">Yes</option>
+                        </select>
+                      </FeeNewField>
+                      <FeeNewButton size="sm" variant="danger" className="mb-0.5" disabled={form.lines.length === 1} onClick={() => setForm({ ...form, lines: form.lines.filter((_, itemIndex) => itemIndex !== index) })}>
+                        <Trash2 size={12} />
+                      </FeeNewButton>
+                      {line.lateFee === "yes" && (
+                        <>
+                          <FeeNewField label="Late Fee Amount (₹)" required>
+                            <input type="number" min="0" step="0.01" className={feeNewFieldClass} value={line.lateFeeAmountRupees} onChange={(event) => updateLine(index, { lateFeeAmountRupees: event.target.value })} />
+                          </FeeNewField>
+                          <FeeNewField label="Late Fee Frequency">
+                            <select className={feeNewFieldClass} value={line.lateFeeFrequency} onChange={(event) => updateLine(index, { lateFeeFrequency: event.target.value })}>
+                              {LATE_FEE_FREQUENCIES.map((value) => (
+                                <option key={value} value={value}>{value}</option>
+                              ))}
+                            </select>
+                          </FeeNewField>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </form>
@@ -626,22 +1045,28 @@ function StructureScreen({ meta, session, refreshMeta }) {
       <FeeNewModal
         open={Boolean(detail)}
         title={detail?.name || "Fee structure"}
-        description={`${detail?.academicYear || ""} · ${labelFor(meta.classes, detail?.classId)}`}
+        description={`${detail?.academicYear || ""} · ${targetLabel(detail)}`}
         onClose={() => setDetail(null)}
-        width="max-w-3xl"
+        width="max-w-4xl"
       >
-        <FeeNewTable headers={["Head", "Amount", "Optional", "Applies To", "Service"]} minWidth="min-w-[560px]">
+        <FeeNewTable headers={["Head", "Total", "Frequency", "Installment", "Due Day", "First Due", "Late Fee"]} minWidth="min-w-[800px]">
           {detailLines.map((line, index) => (
             <tr key={index} className="hover:bg-slate-50/60">
               <td className="px-3 py-2.5">{labelFor(meta.heads, line.headId)}</td>
               <td className="px-3 py-2.5">{formatPaise(line.amountPaise)}</td>
-              <td className="px-3 py-2.5">{line.isOptional ? "Yes" : "No"}</td>
-              <td className="px-3 py-2.5">{line.appliesTo || "All"}</td>
-              <td className="px-3 py-2.5 capitalize">{line.serviceType || "—"}</td>
+              <td className="px-3 py-2.5 capitalize">{line.collectionType === "One Time" ? "One Time" : line.frequency || "—"}</td>
+              <td className="px-3 py-2.5">{formatPaise(line.installmentAmountPaise)}</td>
+              <td className="px-3 py-2.5">{line.dueDay || "—"}</td>
+              <td className="px-3 py-2.5">{line.dueDate ? String(line.dueDate).slice(0, 10) : "—"}</td>
+              <td className="px-3 py-2.5">
+                {line.lateFee?.enabled
+                  ? `${formatPaise(line.lateFee.amountPaise)} / ${line.lateFee.frequency}`
+                  : "No"}
+              </td>
             </tr>
           ))}
         </FeeNewTable>
-        {detailLines.length === 0 && <p className="text-xs text-slate-400 py-4">No lines on this version.</p>}
+        {detailLines.length === 0 && <p className="text-xs text-slate-400 py-4">No lines on this structure.</p>}
       </FeeNewModal>
     </FeeNewCard>
   );
@@ -649,7 +1074,7 @@ function StructureScreen({ meta, session, refreshMeta }) {
 
 const emptyPlanLine = { headId: "", label: "", dueDate: "", amountRupees: "", serviceStart: "", serviceEnd: "", prorate: false, installmentNo: "" };
 
-function PlansScreen({ meta, session }) {
+function PlansScreen({ meta, session, refreshMeta }) {
   const loader = useCallback(() => feeNewApi.listPlans(), []);
   const { rows, loading, reload } = useFeeNewList(loader);
   const crud = useCrudState();
@@ -758,7 +1183,7 @@ function PlansScreen({ meta, session }) {
   return (
     <FeeNewCard
       title="Installment Plans"
-      description="Overall or head-wise schedules with due dates, service windows and proration."
+      description="Overall or head-wise schedules with due dates and installment numbers. Heads marked One Time are collected in installment 1 only."
       actions={
         <FeeNewButton variant="primary" onClick={() => openForm(null)}>
           <Plus size={14} /> Add Plan
@@ -815,7 +1240,12 @@ function PlansScreen({ meta, session }) {
             </div>
             <div className="border border-slate-200 rounded-lg overflow-hidden">
               <div className="px-3 py-2 bg-slate-50 flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-700">Installment lines</span>
+                <span className="text-[11px] font-bold text-slate-700">
+                  Installment lines
+                  <span className="ml-2 font-normal text-slate-500">
+                    Use installment no. 1 for the first collection; leave blank to use the earliest due date.
+                  </span>
+                </span>
                 <FeeNewButton size="sm" onClick={() => setForm({ ...form, lines: [...form.lines, { ...emptyPlanLine }] })}>
                   <Plus size={12} /> Add installment
                 </FeeNewButton>
@@ -828,7 +1258,10 @@ function PlansScreen({ meta, session }) {
                         <select className={feeNewFieldClass} value={line.headId} onChange={(event) => updateLine(index, { headId: event.target.value })}>
                           <option value="">Select head</option>
                           {meta.heads.map((head) => (
-                            <option key={idOf(head)} value={idOf(head)}>{head.name}</option>
+                            <option key={idOf(head)} value={idOf(head)}>
+                              {head.name}
+                              {head.collectionType === "One Time" ? " · One Time" : ""}
+                            </option>
                           ))}
                         </select>
                       </FeeNewField>
@@ -1021,12 +1454,12 @@ function DiscountsScreen({ meta, refreshMeta }) {
             </select>
           </FeeNewField>
           <FeeNewField label="Fee category">
-            <select className={feeNewFieldClass} value={form.categoryId} onChange={(event) => setForm({ ...form, categoryId: event.target.value })}>
-              <option value="">All categories</option>
-              {meta.categories.map((category) => (
-                <option key={idOf(category)} value={idOf(category)}>{category.name}</option>
-              ))}
-            </select>
+            <FeeCategorySelect
+              value={form.categoryId}
+              onChange={(categoryId) => setForm({ ...form, categoryId })}
+              categories={meta.categories}
+              blankLabel="All categories"
+            />
           </FeeNewField>
           <div className="flex items-end gap-4 pb-2">
             <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
@@ -1282,7 +1715,7 @@ export default function FeeNewConfiguration({ screen, meta, session, refreshMeta
     case "structure":
       return <StructureScreen meta={meta} session={session} refreshMeta={refreshMeta} />;
     case "plans":
-      return <PlansScreen meta={meta} session={session} />;
+      return <PlansScreen meta={meta} session={session} refreshMeta={refreshMeta} />;
     case "discounts":
       return <DiscountsScreen meta={meta} refreshMeta={refreshMeta} />;
     case "enrollments":

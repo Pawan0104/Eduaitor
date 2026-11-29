@@ -8,6 +8,7 @@ import FeeNewCategory from "../models/feeNewCategory.js";
 import FeeNewConcession from "../models/feeNewConcession.js";
 import FeeNewDiscountRule from "../models/feeNewDiscountRule.js";
 import FeeNewDue from "../models/feeNewDue.js";
+import FeeNewGroup from "../models/feeNewGroup.js";
 import FeeNewHead from "../models/feeNewHead.js";
 import FeeNewInstallmentPlan from "../models/feeNewInstallmentPlan.js";
 import FeeNewPayment from "../models/feeNewPayment.js";
@@ -32,7 +33,12 @@ import {
 } from "../services/feeNewService.js";
 import { buildFeeNewReport } from "../services/feeNewReportService.js";
 import { seedMergedDemoData } from "../services/feeNewDemoSeedService.js";
-import { requirePaise, toPaise } from "../utils/feeNewMoney.js";
+import { requirePaise, splitPaise, toPaise } from "../utils/feeNewMoney.js";
+import {
+  FEE_FREQUENCIES,
+  feeDueDateForPeriod,
+  feeFrequencyMeta,
+} from "../utils/feeInstallments.js";
 import {
   academicYearFromReq,
   actorFromReq,
@@ -72,6 +78,51 @@ const validateEnum = (value, allowed, label, fallback) => {
   return normalized;
 };
 
+/**
+ * Every school gets the same three starting categories. They are school-scoped
+ * (not academic-year scoped), so adding a category from any fee screen makes it
+ * available across the whole school.
+ */
+const DEFAULT_CATEGORY_NAMES = ["Tution", "Transport", "Hostel"];
+
+async function ensureDefaultCategories(schoolId) {
+  for (const name of DEFAULT_CATEGORY_NAMES) {
+    try {
+      await FeeNewCategory.updateOne(
+        { schoolId, name },
+        {
+          $setOnInsert: {
+            schoolId,
+            name,
+            description: "Default fee category",
+            active: true,
+          },
+        },
+        { upsert: true },
+      );
+    } catch (error) {
+      // A concurrent first request may have created the same school/category.
+      if (error?.code !== 11000) throw error;
+    }
+  }
+}
+
+/** Transport/Hostel service linkage now follows the selected fee category. */
+async function serviceTypeForCategory(schoolId, categoryId) {
+  if (!categoryId) return "none";
+  const category = await FeeNewCategory.findOne(
+    { _id: categoryId, schoolId },
+    "name",
+  ).lean();
+  if (!category) throw badRequest("Invalid category");
+  const name = String(category.name || "")
+    .trim()
+    .toLowerCase();
+  if (name === "transport") return "transport";
+  if (name === "hostel") return "hostel";
+  return "none";
+}
+
 const validateHeadIds = async (schoolId, values, label) => {
   const ids = uniqueIds(values, label);
   if (!ids.length) return [];
@@ -96,6 +147,19 @@ const parsePlanLines = async (schoolId, mode, lines) => {
       const label = requireString(line?.label, "Plan line label", { max: 120 });
       const dueDate = optionalDate(line?.dueDate, "plan line dueDate");
       if (!dueDate) throw badRequest("plan line dueDate is required");
+      const rawInstallmentNo = line?.installmentNo;
+      const installmentNo =
+        rawInstallmentNo === undefined ||
+        rawInstallmentNo === null ||
+        rawInstallmentNo === ""
+          ? null
+          : Number(rawInstallmentNo);
+      if (
+        installmentNo !== null &&
+        (!Number.isSafeInteger(installmentNo) || installmentNo < 1)
+      ) {
+        throw badRequest("installmentNo must be a positive whole number");
+      }
       const amountPaise =
         line?.amountPaise === undefined ||
         line?.amountPaise === null ||
@@ -114,6 +178,7 @@ const parsePlanLines = async (schoolId, mode, lines) => {
       return {
         headId,
         label,
+        installmentNo,
         dueDate,
         amountPaise,
         serviceStart,
@@ -134,20 +199,25 @@ const parsePlanLines = async (schoolId, mode, lines) => {
 /** GET /meta — school-scoped dropdown payload, no credentials/secrets. */
 export const getMeta = feeNewAsyncHandler(async (req, res) => {
   const schoolId = schoolIdFromReq(req);
+  await ensureDefaultCategories(schoolId);
 
-  const [categories, heads, structures, plans, discountRules, students, classes, enrollments] =
+  const [categories, groups, heads, structures, plans, discountRules, students, classes, enrollments] =
     await Promise.all([
       FeeNewCategory.find({ schoolId, active: true })
         .sort({ name: 1 })
         .select("name code categoryId active")
         .lean(),
+      FeeNewGroup.find({ schoolId, active: true })
+        .sort({ name: 1 })
+        .select("name classIds active")
+        .lean(),
       FeeNewHead.find({ schoolId, active: true })
         .sort({ name: 1 })
-        .select("name code categoryId serviceType active")
+        .select("name code categoryId serviceType collectionType isRefundable active")
         .lean(),
       FeeNewStructureVersion.find({ schoolId, status: "Published" })
         .sort({ version: -1 })
-        .select("name classId version status lines")
+        .select("name academicYear targetType classId groupId version status lines")
         .lean(),
       FeeNewInstallmentPlan.find({ schoolId, active: true })
         .sort({ name: 1 })
@@ -173,6 +243,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
 
   feeNewSuccess(res, {
     categories,
+    groups,
     heads,
     structures,
     plans,
@@ -187,6 +258,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
 
 export const listCategories = feeNewAsyncHandler(async (req, res) => {
   const schoolId = schoolIdFromReq(req);
+  await ensureDefaultCategories(schoolId);
   const paging = parseFeeNewPagination(req.query);
   const filter = { schoolId };
   if (req.query.active !== undefined) {
@@ -248,6 +320,83 @@ export const deleteCategory = feeNewAsyncHandler(async (req, res) => {
   feeNewMessage(res, "Category deleted");
 });
 
+/* ─── Fee groups ──────────────────────────────────────────────── */
+
+/** Fee groups are school-wide and may contain one or more Classes. */
+async function validateGroupClassIds(schoolId, values) {
+  const classIds = (values || [])
+    .map((value) => optionalObjectId(value, "group classId"))
+    .filter(Boolean);
+  const unique = [...new Set(classIds.map(String))];
+  if (!unique.length) return [];
+  const count = await Class.countDocuments({ schoolId, _id: { $in: unique } });
+  if (count !== unique.length) throw badRequest("Invalid class in fee group");
+  return unique;
+}
+
+export const listGroups = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const paging = parseFeeNewPagination(req.query);
+  const filter = { schoolId };
+  if (req.query.active !== undefined) {
+    filter.active = String(req.query.active) === "true";
+  }
+  if (req.query.search) {
+    filter.name = { $regex: String(req.query.search).trim(), $options: "i" };
+  }
+  const [data, total] = await Promise.all([
+    FeeNewGroup.find(filter)
+      .sort({ name: 1 })
+      .skip(paging.skip)
+      .limit(paging.limit)
+      .lean(),
+    FeeNewGroup.countDocuments(filter),
+  ]);
+  feeNewPaginated(res, { data, total, ...paging });
+});
+
+export const createGroup = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const name = requireString(req.body?.name, "name", { max: 120 });
+  const classIds = await validateGroupClassIds(schoolId, req.body?.classIds);
+  const doc = new FeeNewGroup({
+    schoolId,
+    name,
+    description: optionalString(req.body?.description),
+    classIds,
+    active: req.body?.active !== false,
+  });
+  await doc.save();
+  await audit(req, "group_created", "FeeNewGroup", doc._id, doc.name);
+  feeNewMessage(res, "Fee group created", doc, 201);
+});
+
+export const updateGroup = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(FeeNewGroup, req.params.id, schoolId, "Fee group");
+  if (req.body?.name !== undefined) {
+    doc.name = requireString(req.body.name, "name", { max: 120 });
+  }
+  if (req.body?.description !== undefined) {
+    doc.description = optionalString(req.body.description);
+  }
+  if (req.body?.classIds !== undefined) {
+    doc.classIds = await validateGroupClassIds(schoolId, req.body.classIds);
+  }
+  if (req.body?.active !== undefined) doc.active = Boolean(req.body.active);
+  await doc.save();
+  await audit(req, "group_updated", "FeeNewGroup", doc._id, doc.name);
+  feeNewMessage(res, "Fee group updated", doc);
+});
+
+export const deleteGroup = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(FeeNewGroup, req.params.id, schoolId, "Fee group");
+  await doc.deleteOne();
+  await audit(req, "group_deleted", "FeeNewGroup", doc._id, doc.name);
+  feeNewMessage(res, "Fee group deleted");
+});
+
 /* ─── Heads ───────────────────────────────────────────────────── */
 
 export const listHeads = feeNewAsyncHandler(async (req, res) => {
@@ -284,18 +433,21 @@ export const createHead = feeNewAsyncHandler(async (req, res) => {
   if (categoryId) {
     await ownedOr404(FeeNewCategory, categoryId, schoolId, "Category");
   }
+  const serviceType = await serviceTypeForCategory(schoolId, categoryId);
   const doc = new FeeNewHead({
     schoolId,
     name: requireString(req.body?.name, "name", { max: 120 }),
     code: optionalString(req.body?.code, { max: 60 }) || undefined,
     description: optionalString(req.body?.description),
     categoryId,
-    serviceType: validateEnum(
-      req.body?.serviceType,
-      ["none", "transport", "hostel"],
-      "serviceType",
-      "none",
+    serviceType,
+    collectionType: validateEnum(
+      req.body?.collectionType,
+      ["Recurring", "One Time"],
+      "collectionType",
+      "Recurring",
     ),
+    isRefundable: Boolean(req.body?.isRefundable),
     active: req.body?.active !== false,
   });
   await doc.save();
@@ -321,13 +473,17 @@ export const updateHead = feeNewAsyncHandler(async (req, res) => {
       await ownedOr404(FeeNewCategory, categoryId, schoolId, "Category");
     }
     doc.categoryId = categoryId;
+    doc.serviceType = await serviceTypeForCategory(schoolId, categoryId);
   }
-  if (req.body?.serviceType !== undefined) {
-    doc.serviceType = validateEnum(
-      req.body.serviceType,
-      ["none", "transport", "hostel"],
-      "serviceType",
+  if (req.body?.collectionType !== undefined) {
+    doc.collectionType = validateEnum(
+      req.body.collectionType,
+      ["Recurring", "One Time"],
+      "collectionType",
     );
+  }
+  if (req.body?.isRefundable !== undefined) {
+    doc.isRefundable = Boolean(req.body.isRefundable);
   }
   if (req.body?.active !== undefined) doc.active = Boolean(req.body.active);
   await doc.save();
@@ -356,8 +512,18 @@ export const listStructures = feeNewAsyncHandler(async (req, res) => {
       "status",
     );
   }
+  if (req.query.targetType) {
+    filter.targetType = validateEnum(
+      req.query.targetType,
+      ["class", "group"],
+      "targetType",
+    );
+  }
   if (req.query.classId) {
     filter.classId = requireObjectId(req.query.classId, "classId");
+  }
+  if (req.query.groupId) {
+    filter.groupId = requireObjectId(req.query.groupId, "groupId");
   }
   const [data, total] = await Promise.all([
     FeeNewStructureVersion.find(filter)
@@ -381,29 +547,41 @@ export const getStructure = feeNewAsyncHandler(async (req, res) => {
   feeNewSuccess(res, doc);
 });
 
-export const createStructure = feeNewAsyncHandler(async (req, res) => {
-  const schoolId = schoolIdFromReq(req);
-  const year = academicYearFromReq(req);
-  const classId = requireObjectId(req.body?.classId, "classId");
+async function parseStructureTarget(schoolId, body) {
+  const targetType = validateEnum(
+    body?.targetType || (body?.groupId ? "group" : "class"),
+    ["class", "group"],
+    "targetType",
+    "class",
+  );
+  if (targetType === "group") {
+    const groupId = requireObjectId(body.groupId, "groupId");
+    await ownedOr404(FeeNewGroup, groupId, schoolId, "Fee group");
+    return { targetType, groupId, classId: null };
+  }
+  const classId = requireObjectId(body.classId, "classId");
   await ownedOr404(Class, classId, schoolId, "Class");
+  return { targetType, classId, groupId: null };
+}
 
-  if (!Array.isArray(req.body?.lines) || !req.body.lines.length) {
+async function parseStructureLines(schoolId, lines, academicYear = "") {
+  if (!Array.isArray(lines) || !lines.length) {
     throw badRequest("lines must be a non-empty array");
   }
   const headIds = await validateHeadIds(
     schoolId,
-    req.body.lines.map((line) => line?.headId),
+    lines.map((line) => line?.headId),
     "fee heads",
   );
   const headMap = new Map(
     (
       await FeeNewHead.find({ schoolId, _id: { $in: headIds } })
-        .select("name serviceType")
+        .select("name serviceType collectionType")
         .lean()
     ).map((head) => [String(head._id), head]),
   );
 
-  const lines = req.body.lines.map((line) => {
+  return lines.map((line) => {
     const head = headMap.get(String(line.headId));
     const rawAmount =
       line.amountPaise !== undefined && line.amountPaise !== null
@@ -411,27 +589,81 @@ export const createStructure = feeNewAsyncHandler(async (req, res) => {
         : line.amountRupees !== undefined
           ? line.amountRupees
           : line.amount;
+    const amountPaise =
+      line.amountPaise !== undefined && line.amountPaise !== null
+        ? requirePaise(rawAmount, { field: "line amountPaise" })
+        : toPaise(rawAmount, { field: "line amount" });
+    if (amountPaise <= 0) throw badRequest("Each structure line needs a positive total amount");
+
+    const oneTime = head.collectionType === "One Time";
+    const frequency = oneTime
+      ? null
+      : validateEnum(line.frequency, FEE_FREQUENCIES, "frequency", "annually");
+    const count = oneTime ? 1 : feeFrequencyMeta(frequency).count;
+    const installmentAmountPaise = splitPaise(amountPaise, count)[0];
+
+    const rawDueDay = Number(line.dueDay);
+    const dueDay =
+      Number.isInteger(rawDueDay) && rawDueDay >= 1 && rawDueDay <= 31
+        ? rawDueDay
+        : null;
+    const dueDate =
+      dueDay &&
+      feeDueDateForPeriod({
+        academicYear,
+        dueDay,
+        frequency: oneTime ? "annually" : frequency,
+        index: 0,
+      });
+    const legacyDueDate = dueDate ? null : optionalDate(line.dueDate, "line dueDate");
+    if (!dueDate && !legacyDueDate) {
+      throw badRequest("Each structure line needs a due day between 1 and 31");
+    }
+
+    const lateEnabled = Boolean(line.lateFee?.enabled);
+    const lateAmountPaise = lateEnabled
+      ? requirePaise(line.lateFee?.amountPaise, { field: "late fee amountPaise" })
+      : 0;
+    if (lateEnabled && lateAmountPaise <= 0) {
+      throw badRequest("Late fee amount must be greater than zero when enabled");
+    }
+    const lateFee = {
+      enabled: lateEnabled,
+      amountPaise: lateAmountPaise,
+      frequency: validateEnum(
+        line.lateFee?.frequency,
+        ["daily", "weekly", "monthly"],
+        "late fee frequency",
+        "monthly",
+      ),
+    };
+
     return {
       headId: head._id,
       headName: head.name,
       serviceType: head.serviceType,
-      amountPaise:
-        line.amountPaise !== undefined && line.amountPaise !== null
-          ? requirePaise(rawAmount, { field: "line amountPaise" })
-          : toPaise(rawAmount, { field: "line amount" }),
-      appliesTo: validateEnum(
-        line.appliesTo,
-        ["All", "New", "Old"],
-        "appliesTo",
-        "All",
-      ),
+      collectionType: head.collectionType || "Recurring",
+      amountPaise,
+      frequency,
+      installmentAmountPaise,
+      dueDay,
+      dueDate: dueDate || legacyDueDate,
+      lateFee,
+      appliesTo: "All",
     };
   });
+}
+
+export const createStructure = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const target = await parseStructureTarget(schoolId, req.body);
+  const lines = await parseStructureLines(schoolId, req.body?.lines, year);
 
   const doc = new FeeNewStructureVersion({
     schoolId,
     academicYear: year,
-    classId,
+    ...target,
     name: requireString(req.body?.name, "name", { max: 120 }),
     description: optionalString(req.body?.description),
     status: "Draft",

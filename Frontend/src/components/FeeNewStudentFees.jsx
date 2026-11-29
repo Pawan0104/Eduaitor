@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from "react";
 import { toast } from "react-toastify";
-import { CheckCheck, Eye, Pencil, Plus, RefreshCw, Search } from "lucide-react";
+import { Ban, CheckCheck, Eye, Pencil, Plus, RefreshCw, Search } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
 import { useFeeNewList, useFeeNewPagedList } from "../lib/feeNewHooks";
 import {
@@ -30,6 +30,7 @@ import {
 export const STUDENT_FEE_SCREENS = [
   { key: "assignments", label: "Fee Assignment" },
   { key: "dues", label: "Due Generation & Dues" },
+  { key: "concessions", label: "Student Concession" },
   { key: "ledger", label: "Student Ledger" },
 ];
 
@@ -41,6 +42,15 @@ function displayAmount(row, paiseKeys, rupeesKeys = []) {
     if (row?.[key] !== undefined && row?.[key] !== null) return formatRupees(row[key]);
   }
   return "—";
+}
+
+function structureLabel(structure, meta) {
+  if (!structure) return "—";
+  const target =
+    structure.targetType === "group"
+      ? `Group: ${labelFor(meta.groups, structure.groupId)}`
+      : `Class: ${labelFor(meta.classes, structure.classId)}`;
+  return `${structure.name || "Structure"} · ${structure.academicYear || ""} · ${target}`;
 }
 
 function AssignmentsScreen({ meta, session }) {
@@ -66,9 +76,12 @@ function AssignmentsScreen({ meta, session }) {
             planId: idOf(row.planId),
             startDate: row.startDate ? String(row.startDate).slice(0, 10) : "",
             optionalHeadIds: (row.optionalHeadIds || []).map(idOf),
-            discountRuleIds: (row.discountRuleIds || []).map(idOf),
+            discountRuleIds: (row.discounts || [])
+              .map((item) => idOf(item.ruleId))
+              .filter(Boolean),
             customAdjustments: (row.customAdjustments || []).map((item) => ({
               headId: idOf(item.headId),
+              label: item.label || "Custom adjustment",
               amountRupees: String(Number(item.amountPaise || 0) / 100 || ""),
               reason: item.reason || "",
             })),
@@ -122,9 +135,13 @@ function AssignmentsScreen({ meta, session }) {
         planId: form.planId || null,
         startDate: form.startDate,
         optionalHeadIds: form.optionalHeadIds,
-        discountRuleIds: form.discountRuleIds,
+        discounts: form.discountRuleIds.map((ruleId) => ({ ruleId })),
         customAdjustments: form.customAdjustments.map((item) => ({
           headId: item.headId,
+          label:
+            item.label ||
+            findById(meta.heads, item.headId)?.name ||
+            "Custom adjustment",
           amountPaise: rupeesToPaise(item.amountRupees),
           reason: item.reason.trim(),
         })),
@@ -190,7 +207,9 @@ function AssignmentsScreen({ meta, session }) {
               {studentLabel(findById(meta.students, row.studentId) || row.studentId)}
             </td>
             <td className="px-3 py-2.5">{row.academicYear || "—"}</td>
-            <td className="px-3 py-2.5">{labelFor(meta.structures, row.structureVersionId)}</td>
+            <td className="px-3 py-2.5">
+              {structureLabel(findById(meta.structures, row.structureVersionId), meta)}
+            </td>
             <td className="px-3 py-2.5">{labelFor(meta.plans, row.planId)}</td>
             <td className="px-3 py-2.5">{row.startDate || "—"}</td>
             <td className="px-3 py-2.5">
@@ -244,7 +263,7 @@ function AssignmentsScreen({ meta, session }) {
                 <select className={feeNewFieldClass} value={form.structureVersionId} onChange={(event) => setForm({ ...form, structureVersionId: event.target.value })}>
                   <option value="">Select version</option>
                   {meta.structures.map((structure) => (
-                    <option key={idOf(structure)} value={idOf(structure)}>{structure.name} · {structure.academicYear || ""}</option>
+                    <option key={idOf(structure)} value={idOf(structure)}>{structureLabel(structure, meta)}</option>
                   ))}
                 </select>
               </FeeNewField>
@@ -305,7 +324,10 @@ function AssignmentsScreen({ meta, session }) {
             <div className="border border-slate-200 rounded-lg overflow-hidden">
               <div className="px-3 py-2 bg-slate-50 flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-700">Custom adjustments</span>
-                <FeeNewButton size="sm" onClick={() => setForm({ ...form, customAdjustments: [...form.customAdjustments, { headId: "", amountRupees: "", reason: "" }] })}>
+                <FeeNewButton size="sm" onClick={() => setForm({ ...form, customAdjustments: [
+              ...form.customAdjustments,
+              { headId: "", label: "", amountRupees: "", reason: "" },
+            ] })}>
                   <Plus size={12} /> Add adjustment
                 </FeeNewButton>
               </div>
@@ -473,7 +495,7 @@ function DuesScreen({ meta, session }) {
             <Search size={13} /> Refresh
           </FeeNewButton>
         </div>
-        <FeeNewTable headers={["Student", "Head / Label", "Due date", "Amount", "Outstanding", "Status"]}>
+        <FeeNewTable headers={["Student", "Head / Label", "Due date", "Net", "Concession", "Outstanding", "Status"]}>
           {dues.rows.map((row) => {
             const effective = effectiveDueStatus(row);
             return (
@@ -485,7 +507,10 @@ function DuesScreen({ meta, session }) {
                   {row.headId ? labelFor(meta.heads, row.headId) : row.label || row.name || "Fee due"}
                 </td>
                 <td className="px-3 py-2.5">{row.dueDate || "—"}</td>
-                <td className="px-3 py-2.5">{displayAmount(row, ["amountPaise", "totalPaise"], ["amount"])}</td>
+                <td className="px-3 py-2.5">
+                  {displayAmount(row, ["netPaise", "amountPaise", "totalPaise"], ["amount"])}
+                </td>
+                <td className="px-3 py-2.5">{formatPaise(row.concessionPaise || 0)}</td>
                 <td className="px-3 py-2.5 font-semibold">{formatPaise(outstandingPaise(row))}</td>
                 <td className="px-3 py-2.5"><FeeNewPill tone={statusTone(effective)}>{effective}</FeeNewPill></td>
               </tr>
@@ -503,6 +528,301 @@ function DuesScreen({ meta, session }) {
         />
       </FeeNewCard>
     </div>
+  );
+}
+
+function ConcessionsScreen({ meta }) {
+  const [studentFilter, setStudentFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("active");
+  const loader = useCallback(
+    ({ page, limit }) =>
+      feeNewApi.listConcessions({
+        studentId: studentFilter,
+        status: statusFilter,
+        page,
+        limit,
+      }),
+    [studentFilter, statusFilter],
+  );
+  const list = useFeeNewPagedList(loader);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancelReason, setCancelReason] = useState("");
+
+  const openForm = (row) => {
+    setForm(
+      row
+        ? {
+            studentId: idOf(row.studentId),
+            headId: idOf(row.headId),
+            amountRupees: String(Number(row.amountPaise || 0) / 100 || ""),
+            reason: row.reason || "",
+          }
+        : {
+            studentId: studentFilter || "",
+            headId: "",
+            amountRupees: "",
+            reason: "",
+          },
+    );
+    setEditing(row || null);
+    setOpen(true);
+  };
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (
+      !form.studentId ||
+      !form.reason.trim() ||
+      Number(form.amountRupees) <= 0
+    ) {
+      toast.error("Student, discount amount and reason are required");
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = {
+        studentId: form.studentId,
+        headId: form.headId || null,
+        amount: String(form.amountRupees),
+        reason: form.reason.trim(),
+      };
+      if (editing) {
+        await feeNewApi.updateConcession(idOf(editing), payload);
+      } else {
+        await feeNewApi.createConcession(payload);
+      }
+      toast.success(
+        editing ? "Concession updated" : "Concession applied to student dues",
+      );
+      setOpen(false);
+      await list.reload();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancel = async () => {
+    if (!cancelReason.trim()) {
+      toast.error("Cancellation reason is required");
+      return;
+    }
+    setBusy(true);
+    try {
+      await feeNewApi.cancelConcession(idOf(cancelTarget), {
+        reason: cancelReason.trim(),
+      });
+      toast.success("Concession cancelled; dues restored");
+      setCancelTarget(null);
+      setCancelReason("");
+      await list.reload();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <FeeNewCard
+      title="Student Concessions"
+      description="Grant a one-off discount to one student. The amount is applied to that student's oldest outstanding dues first."
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            className={`${feeNewFieldClass} w-auto min-w-[180px]`}
+            value={studentFilter}
+            onChange={(event) => setStudentFilter(event.target.value)}
+          >
+            <option value="">All students</option>
+            {meta.students.map((student) => (
+              <option key={idOf(student)} value={idOf(student)}>
+                {studentLabel(student)}
+              </option>
+            ))}
+          </select>
+          <select
+            className={`${feeNewFieldClass} w-auto`}
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+          >
+            <option value="active">Active</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+          <FeeNewButton variant="primary" onClick={() => openForm(null)}>
+            <Plus size={14} /> New Concession
+          </FeeNewButton>
+        </div>
+      }
+    >
+      <FeeNewTable headers={["Student", "Fee head", "Amount", "Applied", "Reason", "Status", "Date", "Actions"]}>
+        {list.rows.map((row) => (
+          <tr key={idOf(row)} className="hover:bg-slate-50/60">
+            <td className="px-3 py-2.5 font-semibold text-slate-800">
+              {studentLabel(findById(meta.students, row.studentId) || row.studentId)}
+            </td>
+            <td className="px-3 py-2.5">
+              {row.headId ? labelFor(meta.heads, row.headId) : "All heads"}
+            </td>
+            <td className="px-3 py-2.5">{formatPaise(row.amountPaise)}</td>
+            <td className="px-3 py-2.5">{formatPaise(row.appliedPaise)}</td>
+            <td className="px-3 py-2.5 max-w-[280px] truncate" title={row.reason}>
+              {row.reason || "—"}
+            </td>
+            <td className="px-3 py-2.5">
+              <FeeNewPill tone={row.status === "cancelled" ? "red" : "green"}>
+                {row.status || "active"}
+              </FeeNewPill>
+            </td>
+            <td className="px-3 py-2.5 text-slate-500">
+              {row.createdAt ? String(row.createdAt).slice(0, 10) : "—"}
+            </td>
+            <td className="px-3 py-2.5">
+              <div className="flex items-center gap-1">
+                <FeeNewButton
+                  size="sm"
+                  title="Edit concession"
+                  disabled={row.status === "cancelled"}
+                  onClick={() => openForm(row)}
+                >
+                  <Pencil size={13} />
+                </FeeNewButton>
+                <FeeNewButton
+                  size="sm"
+                  variant="danger"
+                  title="Cancel concession"
+                  disabled={row.status === "cancelled"}
+                  onClick={() => {
+                    setCancelTarget(row);
+                    setCancelReason("");
+                  }}
+                >
+                  <Ban size={13} />
+                </FeeNewButton>
+              </div>
+            </td>
+          </tr>
+        ))}
+      </FeeNewTable>
+      <FeeNewState
+        loading={list.loading}
+        empty={!list.loading && list.rows.length === 0}
+        emptyText="No concessions match these filters."
+      />
+      <FeeNewPager
+        page={list.page}
+        limit={list.limit}
+        total={list.total}
+        totalPages={list.totalPages}
+        onPage={list.goToPage}
+        onLimit={list.changeLimit}
+      />
+
+      <FeeNewModal
+        open={open}
+        title={editing ? "Edit Student Concession" : "New Student Concession"}
+        description="Enter the discount amount in rupees. It will be adjusted against this student's pending dues."
+        onClose={() => setOpen(false)}
+        footer={
+          <>
+            <FeeNewButton onClick={() => setOpen(false)}>Cancel</FeeNewButton>
+            <FeeNewButton
+              type="submit"
+              variant="primary"
+              disabled={busy}
+              form="fee-new-concession-form"
+            >
+              {busy ? "Saving…" : editing ? "Update Concession" : "Apply Concession"}
+            </FeeNewButton>
+          </>
+        }
+      >
+        {form && (
+          <form id="fee-new-concession-form" onSubmit={submit} className="space-y-3">
+            <div className="grid sm:grid-cols-2 gap-3">
+              <FeeNewField label="Student" required>
+                <select
+                  className={feeNewFieldClass}
+                  value={form.studentId}
+                  disabled={Boolean(editing)}
+                  onChange={(event) => setForm({ ...form, studentId: event.target.value })}
+                >
+                  <option value="">Select student</option>
+                  {meta.students.map((student) => (
+                    <option key={idOf(student)} value={idOf(student)}>
+                      {studentLabel(student)}
+                    </option>
+                  ))}
+                </select>
+              </FeeNewField>
+              <FeeNewField label="Fee head" hint="Optional — leave blank to apply across all dues">
+                <select
+                  className={feeNewFieldClass}
+                  value={form.headId}
+                  onChange={(event) => setForm({ ...form, headId: event.target.value })}
+                >
+                  <option value="">All heads</option>
+                  {meta.heads.map((head) => (
+                    <option key={idOf(head)} value={idOf(head)}>
+                      {head.name}
+                    </option>
+                  ))}
+                </select>
+              </FeeNewField>
+              <FeeNewField label="Discount amount (₹)" required>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  className={feeNewFieldClass}
+                  value={form.amountRupees}
+                  onChange={(event) => setForm({ ...form, amountRupees: event.target.value })}
+                />
+              </FeeNewField>
+            </div>
+            <FeeNewField label="Reason" required>
+              <textarea
+                rows={2}
+                className={feeNewFieldClass}
+                value={form.reason}
+                onChange={(event) => setForm({ ...form, reason: event.target.value })}
+                placeholder="e.g. Approved fee concession for this student"
+              />
+            </FeeNewField>
+          </form>
+        )}
+      </FeeNewModal>
+
+      <FeeNewModal
+        open={Boolean(cancelTarget)}
+        title="Cancel concession"
+        description="The applied discount will be removed and the student's dues will be restored."
+        onClose={() => setCancelTarget(null)}
+        width="max-w-md"
+        footer={
+          <>
+            <FeeNewButton onClick={() => setCancelTarget(null)}>Keep active</FeeNewButton>
+            <FeeNewButton variant="danger" disabled={busy} onClick={cancel}>
+              {busy ? "Cancelling…" : "Cancel concession"}
+            </FeeNewButton>
+          </>
+        }
+      >
+        <FeeNewField label="Cancellation reason" required>
+          <textarea
+            rows={2}
+            className={feeNewFieldClass}
+            value={cancelReason}
+            onChange={(event) => setCancelReason(event.target.value)}
+          />
+        </FeeNewField>
+      </FeeNewModal>
+    </FeeNewCard>
   );
 }
 
@@ -567,6 +887,8 @@ export default function FeeNewStudentFees({ screen, meta, session }) {
   switch (screen) {
     case "dues":
       return <DuesScreen meta={meta} session={session} />;
+    case "concessions":
+      return <ConcessionsScreen meta={meta} />;
     case "ledger":
       return <LedgerScreen meta={meta} />;
     case "assignments":

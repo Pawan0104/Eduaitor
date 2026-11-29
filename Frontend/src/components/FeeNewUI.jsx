@@ -20,6 +20,9 @@ export const feeNewFieldClass =
 
 const TAB_ICONS = {
   overview: LayoutDashboard,
+  start: LayoutDashboard,
+  workspace: Wallet,
+  legacy: ScrollText,
   configuration: Settings2,
   "student-fees": GraduationCap,
   collection: Wallet,
@@ -39,6 +42,7 @@ export function FeeNewShell({
   session,
   permissions = [],
   actions,
+  eyebrow = "Fee Management (New)",
   children,
 }) {
   const navigate = useNavigate();
@@ -61,7 +65,7 @@ export function FeeNewShell({
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="min-w-0">
           <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#4834b8] mb-1">
-            Fee Management (New)
+            {eyebrow}
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
             {title}

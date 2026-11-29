@@ -4,12 +4,10 @@ import { findSubmoduleForApi } from "../constants/submodules.js";
 
 const PRIVILEGED_ROLES = ["super_admin", "school_admin"];
 
-// The merged workspace is a second front-end over the same isolated fee-new
-// API. Treat either grant as sufficient so granular staff roles can use both
-// entry points without duplicating the fee-new routes.
+// Legacy "Merged" grants still authorize the single Fee Management (New)
+// screen, which now owns the isolated fee-new API.
 const FEE_NEW_ALIASES = {
   "finance.feeManagementNew": "finance.feeManagementMerged",
-  "finance.feeManagementMerged": "finance.feeManagementNew",
 };
 
 const asArray = (value) => (Array.isArray(value) ? value : []);

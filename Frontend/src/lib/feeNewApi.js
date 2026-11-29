@@ -43,11 +43,17 @@ const remove = (path) => request("delete", path);
 
 export const feeNewApi = {
   getMeta: () => get("/meta"),
+  seedDemoData: () => post("/demo/seed"),
 
   listCategories: () => get("/categories"),
   createCategory: (payload) => post("/categories", payload),
   updateCategory: (id, payload) => put(`/categories/${id}`, payload),
   deleteCategory: (id) => remove(`/categories/${id}`),
+
+  listGroups: () => get("/groups"),
+  createGroup: (payload) => post("/groups", payload),
+  updateGroup: (id, payload) => put(`/groups/${id}`, payload),
+  deleteGroup: (id) => remove(`/groups/${id}`),
 
   listHeads: () => get("/heads"),
   createHead: (payload) => post("/heads", payload),
@@ -68,6 +74,11 @@ export const feeNewApi = {
   createDiscountRule: (payload) => post("/discount-rules", payload),
   updateDiscountRule: (id, payload) => put(`/discount-rules/${id}`, payload),
   deleteDiscountRule: (id) => remove(`/discount-rules/${id}`),
+
+  listConcessions: (params) => get("/concessions", params),
+  createConcession: (payload) => post("/concessions", payload),
+  updateConcession: (id, payload) => put(`/concessions/${id}`, payload),
+  cancelConcession: (id, payload) => post(`/concessions/${id}/cancel`, payload),
 
   listEnrollments: (params) => get("/enrollments", params),
   createEnrollment: (payload) => post("/enrollments", payload),

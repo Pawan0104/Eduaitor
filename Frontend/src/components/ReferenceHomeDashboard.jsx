@@ -275,7 +275,7 @@ const QUICK_ACTION_CATALOG = [
   {
     id: "timetable",
     testId: "quick-action-timetable",
-    label: "Timetable & Proxy",
+    label: "Timetable & Substitution",
     icon: CalendarDays,
     tone: "text-blue-700",
     moduleId: "timetable",
