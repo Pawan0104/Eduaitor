@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
 import { Ban, Eye, RotateCcw, Search } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
@@ -22,7 +22,6 @@ import {
   headLabel,
   idOf,
   newIdempotencyKey,
-  paiseToRupees,
   rupeesToPaise,
   statusTone,
   studentLabel,
@@ -38,11 +37,55 @@ export const COLLECTION_SCREENS = [
 
 const PAYMENT_MODES = ["Cash", "UPI", "Cheque", "Bank Transfer", "Online"];
 
-function CollectFeeScreen({ meta, onCollected }) {
+const dateKey = (value) => (value ? String(value).slice(0, 10) : "");
+
+/** Amount of a configured rule that is usable for the currently selected dues. */
+function ruleDiscountPaise(rule, dues, student, session, paymentDate) {
+  if (!rule || rule.active === false) return 0;
+  if (rule.academicYear && session && rule.academicYear !== session) return 0;
+
+  const paymentDay = dateKey(paymentDate);
+  const from = dateKey(rule.fromDate);
+  const to = dateKey(rule.toDate);
+  if (from && paymentDay && paymentDay < from) return 0;
+  if (to && paymentDay && paymentDay > to) return 0;
+
+  if (
+    rule.studentCategory &&
+    String(student?.category || "").trim() !== rule.studentCategory
+  ) {
+    return 0;
+  }
+
+  const ruleHeadIds = new Set(
+    (Array.isArray(rule.appliesToHeadIds) ? rule.appliesToHeadIds : []).map(idOf),
+  );
+  const eligible = ruleHeadIds.size
+    ? dues.filter((due) => ruleHeadIds.has(idOf(due.headId)))
+    : dues;
+  if (!eligible.length) return 0;
+
+  const eligiblePaise = eligible.reduce(
+    (total, due) => total + outstandingOf(due),
+    0,
+  );
+  if (eligiblePaise <= 0) return 0;
+
+  const raw =
+    rule.type === "flat"
+      ? Number(rule.valuePaise || 0)
+      : Math.round(
+          (eligiblePaise * Number(rule.rateBasisPoints || 0)) / 10000,
+        );
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(raw, eligiblePaise);
+}
+
+function CollectFeeScreen({ meta, session, onCollected }) {
   const [studentId, setStudentId] = useState("");
-  const [mode, setMode] = useState("combined");
   const [selection, setSelection] = useState({});
-  const [combinedAmount, setCombinedAmount] = useState("");
+  const [discountId, setDiscountId] = useState("");
+  const [customDiscount, setCustomDiscount] = useState("");
   const [paymentMode, setPaymentMode] = useState("Cash");
   const [paymentDate, setPaymentDate] = useState(todayISO());
   const [referenceNo, setReferenceNo] = useState("");
@@ -58,7 +101,8 @@ function CollectFeeScreen({ meta, onCollected }) {
 
   useEffect(() => {
     setSelection({});
-    setCombinedAmount("");
+    setDiscountId("");
+    setCustomDiscount("");
   }, [studentId]);
 
   const toggleDue = (due) => {
@@ -66,50 +110,52 @@ function CollectFeeScreen({ meta, onCollected }) {
     setSelection((current) => {
       const next = { ...current };
       if (next[key]?.checked) delete next[key];
-      else next[key] = {
-        checked: true,
-        amount: String(paiseToRupees(outstandingOf(due))),
-      };
+      else next[key] = { checked: true };
       return next;
     });
   };
 
-  const setDueAmount = (due, value) =>
-    setSelection((current) => ({
-      ...current,
-      [idOf(due)]: { ...(current[idOf(due)] || {}), checked: true, amount: value },
-    }));
-
-  const selectedDues = dues.rows.filter((due) => selection[idOf(due)]?.checked);
-
-  const headwiseTotal = selectedDues.reduce(
-    (sum, due) => sum + Number(selection[idOf(due)]?.amount || 0),
-    0,
+  const selectedDues = useMemo(
+    () => dues.rows.filter((due) => selection[idOf(due)]?.checked),
+    [dues.rows, selection],
   );
 
-  const buildAllocation = () => {
-    if (mode === "head-wise") {
-      return selectedDues
-        .map((due) => ({
-          dueId: idOf(due),
-          amount: Number(selection[idOf(due)]?.amount || 0),
+  const grossPaise = selectedDues.reduce(
+    (total, due) => total + outstandingOf(due),
+    0,
+  );
+  const selectedStudent = findById(meta.students, studentId);
+  const availableDiscounts = useMemo(
+    () =>
+      (Array.isArray(meta.discountRules) ? meta.discountRules : [])
+        .map((rule) => ({
+          rule,
+          amountPaise: ruleDiscountPaise(
+            rule,
+            selectedDues,
+            selectedStudent,
+            session,
+            paymentDate,
+          ),
         }))
-        .filter((item) => item.amount > 0);
-    }
-    let remaining = rupeesToPaise(combinedAmount);
-    const allocation = [];
-    for (const due of selectedDues) {
-      const available = outstandingOf(due);
-      const take = Math.min(remaining, available);
-      if (take > 0) {
-        allocation.push({ dueId: idOf(due), amount: paiseToRupees(take) });
-        remaining -= take;
-      }
-      if (remaining <= 0) break;
-    }
-    if (remaining > 0) throw new Error("Amount exceeds the outstanding balance of selected dues");
-    return allocation;
-  };
+        .filter((item) => item.amountPaise > 0),
+    [meta.discountRules, selectedDues, selectedStudent, session, paymentDate],
+  );
+
+  const matchedRule = availableDiscounts.find(
+    (item) => idOf(item.rule) === discountId,
+  );
+  const isCustomDiscount = discountId === "custom";
+  const requestedCustomPaise = rupeesToPaise(customDiscount);
+  const discountPaise = isCustomDiscount
+    ? Math.min(requestedCustomPaise, grossPaise)
+    : matchedRule?.amountPaise || 0;
+  const netPaise = Math.max(0, grossPaise - discountPaise);
+
+  const buildAllocation = () =>
+    selectedDues
+      .map((due) => ({ dueId: idOf(due), amountPaise: outstandingOf(due) }))
+      .filter((item) => item.amountPaise > 0);
 
   const submit = async (event) => {
     event.preventDefault();
@@ -125,6 +171,18 @@ function CollectFeeScreen({ meta, onCollected }) {
       toast.error("Payment date is required");
       return;
     }
+    if (isCustomDiscount && requestedCustomPaise <= 0) {
+      toast.error("Enter a custom discount amount");
+      return;
+    }
+    if (isCustomDiscount && requestedCustomPaise > grossPaise) {
+      toast.error("Custom discount cannot exceed the selected dues total");
+      return;
+    }
+    if (netPaise <= 0) {
+      toast.error("Collection amount must be greater than zero after discount");
+      return;
+    }
     if (["Cheque", "Bank Transfer"].includes(paymentMode) && !referenceNo.trim()) {
       toast.error("Reference number is required for this payment mode");
       return;
@@ -132,12 +190,17 @@ function CollectFeeScreen({ meta, onCollected }) {
     setBusy(true);
     try {
       const allocation = buildAllocation();
-      if (allocation.length === 0) throw new Error("Enter an amount to collect");
-      const amount = allocation.reduce((sum, item) => sum + Number(item.amount || 0), 0);
-      if (amount <= 0) throw new Error("Collection amount must be greater than zero");
+      if (allocation.length === 0) throw new Error("Select at least one payable due");
+      const discount = discountPaise
+        ? {
+            amountPaise: discountPaise,
+            ruleId: matchedRule ? idOf(matchedRule.rule) : null,
+            label: matchedRule ? matchedRule.rule.name : "Custom discount",
+          }
+        : null;
       await feeNewApi.createCollection({
         studentId,
-        amount,
+        amountPaise: netPaise,
         mode: paymentMode,
         paymentDate,
         referenceNo: referenceNo.trim() || null,
@@ -145,10 +208,16 @@ function CollectFeeScreen({ meta, onCollected }) {
         idempotencyKey: newIdempotencyKey(),
         remarks: remarks.trim() || null,
         allocation,
+        ...(discount ? { discount } : {}),
       });
-      toast.success(`Collection of ₹${amount.toLocaleString("en-IN")} recorded`);
+      toast.success(
+        `Collection of ${formatPaise(netPaise)} recorded${
+          discountPaise ? ` after ${formatPaise(discountPaise)} discount` : ""
+        }`,
+      );
       setSelection({});
-      setCombinedAmount("");
+      setDiscountId("");
+      setCustomDiscount("");
       setReferenceNo("");
       setUtr("");
       setRemarks("");
@@ -162,7 +231,7 @@ function CollectFeeScreen({ meta, onCollected }) {
 
   return (
     <div className="space-y-4">
-      <FeeNewCard title="Collect Fee" description="Select dues, choose combined or head-wise collection and record payment.">
+      <FeeNewCard title="Collect Fee" description="Select dues — gross total, discount and payable amount are calculated automatically.">
         <div className="flex flex-wrap items-end gap-3 mb-4">
           <FeeNewField label="Student" required>
             <select className={`${feeNewFieldClass} w-auto min-w-[240px]`} value={studentId} onChange={(event) => setStudentId(event.target.value)}>
@@ -170,12 +239,6 @@ function CollectFeeScreen({ meta, onCollected }) {
               {meta.students.map((student) => (
                 <option key={idOf(student)} value={idOf(student)}>{studentLabel(student)}</option>
               ))}
-            </select>
-          </FeeNewField>
-          <FeeNewField label="Collection mode">
-            <select className={`${feeNewFieldClass} w-auto`} value={mode} onChange={(event) => setMode(event.target.value)}>
-              <option value="combined">Combined</option>
-              <option value="head-wise">Head-wise / partial</option>
             </select>
           </FeeNewField>
           <FeeNewButton size="sm" onClick={dues.reload}><Search size={13} /> Refresh dues</FeeNewButton>
@@ -186,7 +249,7 @@ function CollectFeeScreen({ meta, onCollected }) {
             <div className="px-3 py-2 bg-slate-50 text-[11px] font-bold text-slate-700">
               Outstanding dues {studentId ? `· ${dues.rows.length} loaded` : "· select a student"}
             </div>
-            <FeeNewTable headers={["Select", "Head / Label", "Due date", "Outstanding", "Status", mode === "head-wise" ? "Collect (₹)" : "Allocated"]}>
+            <FeeNewTable headers={["Select", "Head / Label", "Due date", "Outstanding", "Status", "Selected amount"]}>
               {dues.rows.map((due) => {
                 const effective = effectiveDueStatus(due);
                 const isSelected = Boolean(selection[idOf(due)]?.checked);
@@ -202,21 +265,7 @@ function CollectFeeScreen({ meta, onCollected }) {
                     <td className="px-3 py-2.5 font-semibold">{formatPaise(outstandingOf(due))}</td>
                     <td className="px-3 py-2.5"><FeeNewPill tone={statusTone(effective)}>{effective}</FeeNewPill></td>
                     <td className="px-3 py-2.5">
-                      {mode === "head-wise" ? (
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          disabled={!isSelected}
-                          className={`${feeNewFieldClass} w-32`}
-                          value={selection[idOf(due)]?.amount ?? ""}
-                          onChange={(event) => setDueAmount(due, event.target.value)}
-                        />
-                      ) : isSelected ? (
-                        formatPaise(outstandingOf(due))
-                      ) : (
-                        "—"
-                      )}
+                      {isSelected ? formatPaise(outstandingOf(due)) : "—"}
                     </td>
                   </tr>
                 );
@@ -227,11 +276,6 @@ function CollectFeeScreen({ meta, onCollected }) {
           </div>
 
           <div className="grid sm:grid-cols-3 gap-3">
-            {mode === "combined" && (
-              <FeeNewField label="Total amount (₹)" required>
-                <input type="number" min="0" step="0.01" className={feeNewFieldClass} value={combinedAmount} onChange={(event) => setCombinedAmount(event.target.value)} />
-              </FeeNewField>
-            )}
             <FeeNewField label="Payment mode">
               <select className={feeNewFieldClass} value={paymentMode} onChange={(event) => setPaymentMode(event.target.value)}>
                 {PAYMENT_MODES.map((value) => <option key={value}>{value}</option>)}
@@ -240,6 +284,38 @@ function CollectFeeScreen({ meta, onCollected }) {
             <FeeNewField label="Payment date" required>
               <input type="date" className={feeNewFieldClass} value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} />
             </FeeNewField>
+            <FeeNewField
+              label="Discount"
+              hint={availableDiscounts.length ? "Applicable rules for this selection" : "No configured rule matches this selection"}
+            >
+              <select
+                className={feeNewFieldClass}
+                value={discountId}
+                onChange={(event) => setDiscountId(event.target.value)}
+                disabled={grossPaise <= 0}
+              >
+                <option value="">No discount</option>
+                {availableDiscounts.map(({ rule, amountPaise }) => (
+                  <option key={idOf(rule)} value={idOf(rule)}>
+                    {rule.name} · {formatPaise(amountPaise)}
+                  </option>
+                ))}
+                <option value="custom">Custom discount</option>
+              </select>
+            </FeeNewField>
+            {isCustomDiscount && (
+              <FeeNewField label="Custom discount (₹)" required hint={`Maximum ${formatPaise(grossPaise)}`}>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className={feeNewFieldClass}
+                  value={customDiscount}
+                  onChange={(event) => setCustomDiscount(event.target.value)}
+                  placeholder="Enter discount amount"
+                />
+              </FeeNewField>
+            )}
             <FeeNewField label="Reference no." hint={["Cheque", "Bank Transfer"].includes(paymentMode) ? "Required for this mode" : "Optional"}>
               <input className={feeNewFieldClass} value={referenceNo} onChange={(event) => setReferenceNo(event.target.value)} />
             </FeeNewField>
@@ -252,14 +328,13 @@ function CollectFeeScreen({ meta, onCollected }) {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5">
-            <div className="text-[11px] text-slate-600">
-              {selectedDues.length} due(s) selected ·{" "}
-              <span className="font-bold text-slate-900">
-                {formatPaise(rupeesToPaise(mode === "combined" ? combinedAmount : headwiseTotal))}
-              </span>{" "}
-              to collect
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
+              <span>{selectedDues.length} due(s) selected</span>
+              <span>Gross <span className="font-bold text-slate-900">{formatPaise(grossPaise)}</span></span>
+              <span>Discount <span className="font-bold text-rose-600">−{formatPaise(discountPaise)}</span></span>
+              <span>To collect <span className="font-bold text-slate-900">{formatPaise(netPaise)}</span></span>
             </div>
-            <FeeNewButton type="submit" variant="primary" disabled={busy}>
+            <FeeNewButton type="submit" variant="primary" disabled={busy || netPaise <= 0}>
               {busy ? "Recording…" : "Record Collection"}
             </FeeNewButton>
           </div>
@@ -613,7 +688,7 @@ function RefundsScreen({ meta }) {
   );
 }
 
-export default function FeeNewCollection({ screen, meta, onCollected }) {
+export default function FeeNewCollection({ screen, meta, session, onCollected }) {
   switch (screen) {
     case "payments":
       return <PaymentsScreen meta={meta} />;
@@ -623,6 +698,6 @@ export default function FeeNewCollection({ screen, meta, onCollected }) {
       return <RefundsScreen meta={meta} />;
     case "collect":
     default:
-      return <CollectFeeScreen meta={meta} onCollected={onCollected} />;
+      return <CollectFeeScreen meta={meta} session={session} onCollected={onCollected} />;
   }
 }

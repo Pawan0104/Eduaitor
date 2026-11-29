@@ -506,14 +506,17 @@ Example: if Aarav has a ₹15,250 April due and the accountant grants a ₹500 c
 
 Go to **Collection → Collect Fee**.
 
-The collection screen shows selected student dues. You can:
+The collection screen shows the student's outstanding dues. You can:
 
-- select one or multiple dues
-- enter per-due allocation (head-wise/partial)
-- or allocate a combined amount across selected dues
+- select one or more dues with the checkboxes
+- let the screen auto-calculate the gross total from the outstanding amount of the checked dues
+- choose an applicable discount rule from the **Discount** dropdown, or choose **Custom discount** and enter an amount
+- see the discounted **To collect** amount update automatically
 - choose mode: Cash, UPI, Cheque, Bank Transfer, Online
 - add reference/UTR/remarks
 - submit with an auto idempotency key
+
+The backend recalculates the discount from the selected dues and the rule configuration. A custom discount is capped at the selected gross total, and the payable amount must remain greater than zero. Gross, discount and net amounts are stored on the receipt; the discount is consumed against the selected dues as a concession.
 
 
 
@@ -566,14 +569,17 @@ Selected dues:
 
 
 
-### Example C — Partial payment
+### Example C — Custom discount
 
-Mira pays only ₹10,000 against Hostel Term 1 (₹15,000).
+Mira selects Hostel Term 1 (₹15,000), chooses **Custom discount** and enters ₹1,000.
 
 
-| Due           | Net     | Paid now | Outstanding | Status  |
-| ------------- | ------- | -------- | ----------- | ------- |
-| Hostel Term 1 | ₹15,000 | ₹10,000  | ₹5,000      | Partial |
+| Due           | Gross   | Discount | To collect | Status |
+| ------------- | ------- | -------- | ---------- | ------ |
+| Hostel Term 1 | ₹15,000 | ₹1,000   | ₹14,000    | Paid   |
+
+
+The receipt stores gross ₹15,000, discount ₹1,000 and net ₹14,000. The due gets a ₹1,000 concession and ₹14,000 payment, clearing its outstanding balance.
 
 
 ---

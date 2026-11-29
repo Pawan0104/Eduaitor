@@ -225,11 +225,13 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
         .lean(),
       FeeNewDiscountRule.find({ schoolId, active: true })
         .sort({ name: 1 })
-        .select("name type valuePaise rateBasisPoints appliesToHeadIds active")
+        .select(
+          "name description academicYear type valuePaise rateBasisPoints appliesToHeadIds studentCategory fromDate toDate active",
+        )
         .lean(),
       Student.find({ schoolId })
         .sort({ firstName: 1 })
-        .select("firstName lastName studentId classId rollNo")
+        .select("firstName lastName studentId classId rollNo category")
         .lean(),
       Class.find({ schoolId })
         .sort({ name: 1 })

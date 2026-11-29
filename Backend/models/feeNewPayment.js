@@ -25,6 +25,16 @@ const feeNewPaymentSchema = new mongoose.Schema(
       required: true,
     },
     receiptNo: { type: String, required: true, trim: true },
+    /** Gross selected dues before any discount granted at collection time. */
+    grossPaise: { type: Number, default: 0, min: 0 },
+    discountPaise: { type: Number, default: 0, min: 0 },
+    discountRuleId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "FeeNewDiscountRule",
+      default: null,
+    },
+    discountLabel: { type: String, trim: true, default: "" },
+    /** Net cash actually collected; allocations always sum to this value. */
     amountPaise: { type: Number, required: true, min: 1 },
     allocatedPaise: { type: Number, required: true, min: 0 },
     refundedPaise: { type: Number, default: 0, min: 0 },

@@ -147,6 +147,7 @@ export default function FeeManagementNew() {
           <FeeNewCollection
             screen={activeScreen}
             meta={meta}
+            session={session}
             onCollected={() => loadMeta(false)}
           />
         );

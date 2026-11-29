@@ -1315,8 +1315,6 @@ export async function collectFee(req, body = {}) {
   const schoolId = schoolIdFromReq(req);
   const year = academicYearFromReq(req);
   const studentId = requireObjectId(body.studentId, "studentId");
-  const amountPaise = toPaise(body.amount, { field: "amount" });
-  if (amountPaise <= 0) throw badRequest("amount must be greater than zero");
 
   const idempotencyKey = requireString(body.idempotencyKey, "idempotencyKey", {
     max: 180,
@@ -1343,6 +1341,11 @@ export async function collectFee(req, body = {}) {
   if (new Set(dueIds.map(String)).size !== dueIds.length) {
     throw badRequest("Duplicate dueId in allocation");
   }
+  const student = await Student.findOne(
+    { _id: studentId, schoolId },
+    "category",
+  ).lean();
+  if (!student) throw badRequest("Student not found for this school");
   const allocationAmounts = body.allocation.map((item) => {
     if (item?.amountPaise !== undefined && item?.amountPaise !== null && item?.amountPaise !== "") {
       return requirePaise(item.amountPaise, { field: "allocation amountPaise" });
@@ -1352,9 +1355,48 @@ export async function collectFee(req, body = {}) {
   if (allocationAmounts.some((amount) => amount <= 0)) {
     throw badRequest("Allocation amounts must be positive");
   }
-  if (sumPaise(allocationAmounts) !== amountPaise) {
-    throw badRequest("Allocation amounts must equal the payment amount");
+
+  const grossPaise = sumPaise(allocationAmounts);
+  const discountInput =
+    body.discount && typeof body.discount === "object" ? body.discount : {};
+  let discountPaise = 0;
+  if (
+    discountInput.amountPaise !== undefined &&
+    discountInput.amountPaise !== null &&
+    discountInput.amountPaise !== ""
+  ) {
+    discountPaise = requirePaise(discountInput.amountPaise, {
+      field: "discount amountPaise",
+    });
+  } else if (body.discountPaise !== undefined && body.discountPaise !== null) {
+    discountPaise = requirePaise(body.discountPaise, {
+      field: "discountPaise",
+    });
   }
+  if (!Number.isSafeInteger(discountPaise) || discountPaise < 0) {
+    throw badRequest("Invalid discount amount");
+  }
+  if (discountPaise > grossPaise) {
+    throw badRequest("Discount cannot exceed the selected dues total");
+  }
+
+  let discountRuleId = null;
+  if (discountInput.ruleId) {
+    discountRuleId = requireObjectId(discountInput.ruleId, "discount ruleId");
+    const rule = await FeeNewDiscountRule.findOne({
+      _id: discountRuleId,
+      schoolId,
+      active: true,
+    })
+      .select("_id")
+      .lean();
+    if (!rule) throw badRequest("Discount rule is invalid or inactive");
+  }
+  let discountLabel = String(
+    discountInput.label || discountInput.reason || "",
+  ).trim();
+
+  let amountPaise = grossPaise - discountPaise;
 
   const existing = await FeeNewPayment.findOne({ schoolId, idempotencyKey });
   if (existing) throw conflict("idempotencyKey already used");
@@ -1369,6 +1411,102 @@ export async function collectFee(req, body = {}) {
       throw badRequest("One or more dues were not found for this student");
     }
     const dueMap = new Map(dues.map((due) => [String(due._id), due]));
+    const availablePaise = dues.reduce(
+      (total, due) => total + dueOutstandingPaise(due),
+      0,
+    );
+    if (availablePaise < grossPaise) {
+      throw conflict("Selected dues changed; please refresh and retry");
+    }
+
+    if (discountRuleId) {
+      const rule = await FeeNewDiscountRule.findOne({
+        _id: discountRuleId,
+        schoolId,
+        active: true,
+      })
+        .select(
+          "name academicYear type valuePaise rateBasisPoints appliesToHeadIds studentCategory fromDate toDate",
+        )
+        .lean()
+        .session(session);
+      if (!rule) throw badRequest("Discount rule is invalid or inactive");
+
+      const paymentDateKey = paymentDate.toISOString().slice(0, 10);
+      const fromDateKey = rule.fromDate
+        ? new Date(rule.fromDate).toISOString().slice(0, 10)
+        : "";
+      const toDateKey = rule.toDate
+        ? new Date(rule.toDate).toISOString().slice(0, 10)
+        : "";
+      if (fromDateKey && paymentDateKey < fromDateKey) {
+        throw badRequest("Discount rule is not active on this payment date");
+      }
+      if (toDateKey && paymentDateKey > toDateKey) {
+        throw badRequest("Discount rule is not active on this payment date");
+      }
+      if (rule.academicYear && rule.academicYear !== year) {
+        throw badRequest("Discount rule belongs to another academic year");
+      }
+      if (
+        rule.studentCategory &&
+        String(student.category || "").trim() !== rule.studentCategory
+      ) {
+        throw badRequest("Discount rule does not apply to this student");
+      }
+
+      const ruleHeadIds = new Set(
+        (Array.isArray(rule.appliesToHeadIds) ? rule.appliesToHeadIds : []).map(
+          String,
+        ),
+      );
+      const eligibleAmounts = allocationAmounts.filter((amount, index) => {
+        if (!ruleHeadIds.size) return true;
+        return ruleHeadIds.has(String(dueMap.get(String(dueIds[index]))?.headId));
+      });
+      const eligiblePaise = sumPaise(eligibleAmounts);
+      if (!eligiblePaise) {
+        throw badRequest("Discount rule does not apply to the selected dues");
+      }
+
+      const rawDiscount =
+        rule.type === "flat"
+          ? Number(rule.valuePaise || 0)
+          : Math.round(
+              (eligiblePaise * Number(rule.rateBasisPoints || 0)) / 10000,
+            );
+      if (!Number.isSafeInteger(rawDiscount) || rawDiscount <= 0) {
+        throw badRequest("Discount rule has an invalid value");
+      }
+      const allowedDiscount = Math.min(rawDiscount, eligiblePaise, grossPaise);
+      if (discountPaise !== allowedDiscount) {
+        throw badRequest("Discount amount does not match the selected rule");
+      }
+      discountPaise = allowedDiscount;
+      discountLabel = rule.name;
+    }
+
+    amountPaise = grossPaise - discountPaise;
+    if (amountPaise <= 0) {
+      throw badRequest("Collection amount must be greater than zero after discount");
+    }
+    if (
+      body.amountPaise !== undefined &&
+      body.amountPaise !== null &&
+      requirePaise(body.amountPaise, { field: "amountPaise" }) !== amountPaise
+    ) {
+      throw badRequest("amountPaise must equal the selected dues total less discount");
+    }
+    if (
+      body.amount !== undefined &&
+      body.amount !== null &&
+      body.amount !== "" &&
+      toPaise(body.amount, { field: "amount" }) !== amountPaise
+    ) {
+      throw badRequest("amount must equal the selected dues total less discount");
+    }
+
+    const discountShares = splitPaiseByWeight(discountPaise, allocationAmounts);
 
     const seq = await FeeNewCounter.nextReceiptSequence(schoolId, session);
     const receiptNo = `FNRCP-${String(seq).padStart(6, "0")}`;
@@ -1378,6 +1516,10 @@ export async function collectFee(req, body = {}) {
       academicYear: year,
       studentId,
       receiptNo,
+      grossPaise,
+      discountPaise,
+      discountRuleId,
+      discountLabel,
       amountPaise,
       allocatedPaise: amountPaise,
       refundedPaise: 0,
@@ -1397,7 +1539,9 @@ export async function collectFee(req, body = {}) {
     const updatedDues = [];
     for (let index = 0; index < dueIds.length; index += 1) {
       const dueId = dueIds[index];
-      const amount = allocationAmounts[index];
+      const grossAmount = allocationAmounts[index];
+      const discountShare = discountShares[index];
+      const netAmount = grossAmount - discountShare;
       const due = dueMap.get(String(dueId));
 
       const updated = await FeeNewDue.findOneAndUpdate(
@@ -1405,48 +1549,64 @@ export async function collectFee(req, body = {}) {
           _id: dueId,
           schoolId,
           studentId,
-          outstandingPaise: { $gte: amount },
+          outstandingPaise: { $gte: grossAmount },
         },
-        { $inc: { paidPaise: amount } },
+        {
+          $inc: {
+            paidPaise: netAmount,
+            concessionPaise: discountShare,
+            outstandingPaise: -grossAmount,
+          },
+        },
         { new: true, ...opts(session) },
       );
       if (!updated) throw conflict(`Due ${dueId} outstanding amount changed`);
 
-      const outstanding = dueOutstandingPaise(updated);
+      const outstanding = await syncDueAmounts(updated, session);
       const status = deriveDueStatus({
         ...updated.toObject(),
         outstandingPaise: outstanding,
       });
-      await FeeNewDue.updateOne(
-        { _id: dueId, schoolId },
-        { $set: { outstandingPaise: outstanding, status } },
-        opts(session),
-      );
-      updatedDues.push({ dueId, amount, status, outstanding });
-
-      const allocation = new FeeNewPaymentAllocation({
-        schoolId,
-        academicYear: year,
-        paymentId: payment._id,
-        studentId,
+      updatedDues.push({
         dueId,
-        headId: due.headId,
-        amountPaise: amount,
-        refundedPaise: 0,
-        netPaise: amount,
-        status: "active",
+        grossPaise: grossAmount,
+        discountPaise: discountShare,
+        amountPaise: netAmount,
+        status,
+        outstanding,
       });
-      await allocation.save(opts(session));
+
+      if (netAmount > 0) {
+        const allocation = new FeeNewPaymentAllocation({
+          schoolId,
+          academicYear: year,
+          paymentId: payment._id,
+          studentId,
+          dueId,
+          headId: due.headId,
+          amountPaise: netAmount,
+          refundedPaise: 0,
+          netPaise: netAmount,
+          status: "active",
+        });
+        await allocation.save(opts(session));
+      }
     }
 
     await writeFeeNewAudit(req, {
       action: "collection_created",
       entityType: "FeeNewPayment",
       entityId: payment._id,
-      summary: `Collected ${amountPaise} paise via receipt ${receiptNo}`,
+      summary: `Collected ${amountPaise} paise (gross ${grossPaise}, discount ${discountPaise}) via receipt ${receiptNo}`,
     }, session);
 
-    return { ...payment.toObject(), allocations: updatedDues };
+    return {
+      ...payment.toObject(),
+      allocations: updatedDues,
+      grossPaise,
+      discountPaise,
+      amountPaise,
+    };
   });
 }
 
