@@ -516,7 +516,7 @@ The collection screen shows the student's outstanding dues. You can:
 - add reference/UTR/remarks
 - submit with an auto idempotency key
 
-The backend recalculates the discount from the selected dues and the rule configuration. A custom discount is capped at the selected gross total, and the payable amount must remain greater than zero. Gross, discount and net amounts are stored on the receipt; the discount is consumed against the selected dues as a concession.
+The backend recalculates the discount from the selected dues and the rule configuration. A custom discount cannot exceed the selected gross total: the input is capped while typing and again if the due selection changes, and the backend rejects an oversized value. The payable amount must remain greater than zero. Gross, discount and net amounts are stored on the receipt; the discount is consumed against the selected dues as a concession.
 
 
 

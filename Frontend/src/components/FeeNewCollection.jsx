@@ -22,6 +22,7 @@ import {
   headLabel,
   idOf,
   newIdempotencyKey,
+  paiseToRupees,
   rupeesToPaise,
   statusTone,
   studentLabel,
@@ -151,6 +152,17 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     ? Math.min(requestedCustomPaise, grossPaise)
     : matchedRule?.amountPaise || 0;
   const netPaise = Math.max(0, grossPaise - discountPaise);
+  const maxCustomDiscountRupees = Number(paiseToRupees(grossPaise).toFixed(2));
+
+  // Keep the entered amount inside the selected dues total even when the
+  // selection changes after a discount was typed.
+  useEffect(() => {
+    if (!isCustomDiscount || customDiscount === "") return;
+    const entered = Number(customDiscount);
+    if (Number.isFinite(entered) && entered > maxCustomDiscountRupees) {
+      setCustomDiscount(maxCustomDiscountRupees.toFixed(2));
+    }
+  }, [customDiscount, grossPaise, isCustomDiscount, maxCustomDiscountRupees]);
 
   const buildAllocation = () =>
     selectedDues
@@ -304,14 +316,32 @@ function CollectFeeScreen({ meta, session, onCollected }) {
               </select>
             </FeeNewField>
             {isCustomDiscount && (
-              <FeeNewField label="Custom discount (₹)" required hint={`Maximum ${formatPaise(grossPaise)}`}>
+              <FeeNewField
+                label="Custom discount (₹)"
+                required
+                hint={`Maximum ${formatPaise(grossPaise)} — higher amounts are capped automatically`}
+              >
                 <input
                   type="number"
                   min="0"
+                  max={maxCustomDiscountRupees}
                   step="0.01"
                   className={feeNewFieldClass}
                   value={customDiscount}
-                  onChange={(event) => setCustomDiscount(event.target.value)}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    if (next === "") {
+                      setCustomDiscount("");
+                      return;
+                    }
+                    const entered = Number(next);
+                    if (!Number.isFinite(entered)) return;
+                    setCustomDiscount(
+                      entered > maxCustomDiscountRupees
+                        ? maxCustomDiscountRupees.toFixed(2)
+                        : next,
+                    );
+                  }}
                   placeholder="Enter discount amount"
                 />
               </FeeNewField>
