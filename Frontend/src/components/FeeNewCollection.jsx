@@ -395,7 +395,7 @@ function PaymentsScreen({ meta }) {
             <td className="px-3 py-2.5">{row.paymentDate || String(row.createdAt || "").slice(0, 10) || "—"}</td>
             <td className="px-3 py-2.5 font-semibold text-slate-800">{row.receiptNo || row.receiptNumber || idOf(row)}</td>
             <td className="px-3 py-2.5">{studentLabel(findById(meta.students, row.studentId) || row.studentId)}</td>
-            <td className="px-3 py-2.5">{row.mode || "—"}</td>
+            <td className="px-3 py-2.5">{row.paymentMode || row.mode || "—"}</td>
             <td className="px-3 py-2.5">
               {row.amountPaise !== undefined ? formatPaise(row.amountPaise) : `₹${Number(row.amount || 0).toLocaleString("en-IN")}`}
             </td>
@@ -407,6 +407,187 @@ function PaymentsScreen({ meta }) {
       <FeeNewState loading={payments.loading} empty={!payments.loading && payments.rows.length === 0} emptyText="No collections found." />
       <FeeNewPager page={payments.page} limit={payments.limit} total={payments.total} totalPages={payments.totalPages} onPage={payments.goToPage} onLimit={payments.changeLimit} />
     </FeeNewCard>
+  );
+}
+
+function formatReceiptDate(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return new Intl.DateTimeFormat("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+}
+
+function ReceiptField({ label, value, className = "" }) {
+  return (
+    <div className={`min-w-0 ${className}`}>
+      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+        {label}
+      </div>
+      <div className="mt-0.5 text-xs font-semibold text-slate-800 break-words">
+        {value || "—"}
+      </div>
+    </div>
+  );
+}
+
+function ReceiptDetail({ detail, students = [], heads = [] }) {
+  const allocations = Array.isArray(detail?.allocations) ? detail.allocations : [];
+  const refunds = Array.isArray(detail?.refunds) ? detail.refunds : [];
+  const student = findById(students, detail?.studentId) || detail?.studentId;
+  const grossPaise = detail?.grossPaise ?? detail?.amountPaise ?? 0;
+  const discountPaise = detail?.discountPaise ?? 0;
+  const netPaise = detail?.amountPaise ?? detail?.allocatedPaise ?? 0;
+  const refundedPaise = detail?.refundedPaise ?? 0;
+  const cancelled =
+    String(detail?.status || "").toLowerCase() === "cancelled" ||
+    Boolean(detail?.cancellation?.cancelledAt);
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+        <ReceiptField label="Receipt no." value={detail?.receiptNo || detail?.receiptNumber} />
+        <ReceiptField label="Student" value={studentLabel(student)} />
+        <ReceiptField label="Payment date" value={formatReceiptDate(detail?.paymentDate)} />
+        <ReceiptField label="Mode" value={detail?.paymentMode || detail?.mode} />
+        <ReceiptField label="Session" value={detail?.academicYear} />
+        <ReceiptField label="Reference" value={detail?.referenceNo || detail?.utr} />
+        <ReceiptField label="Status" value={detail?.status || (cancelled ? "cancelled" : "settled")} />
+        <ReceiptField label="Recorded" value={formatReceiptDate(detail?.createdAt)} />
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="rounded-lg border border-slate-200 p-3">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+            Gross total
+          </div>
+          <div className="mt-1 text-sm font-bold text-slate-800">
+            {formatPaise(grossPaise)}
+          </div>
+        </div>
+        <div className="rounded-lg border border-slate-200 p-3">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+            Discount
+          </div>
+          <div className="mt-1 text-sm font-bold text-amber-600">
+            − {formatPaise(discountPaise)}
+          </div>
+          {detail?.discountLabel && (
+            <div className="mt-0.5 text-[10px] text-slate-400">
+              {detail.discountLabel}
+            </div>
+          )}
+        </div>
+        <div className="rounded-lg border border-[#4834b8]/20 bg-indigo-50/60 p-3">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-[#4834b8]">
+            Net collected
+          </div>
+          <div className="mt-1 text-lg font-bold text-[#4834b8]">
+            {formatPaise(netPaise)}
+          </div>
+          {Number(refundedPaise) > 0 && (
+            <div className="mt-0.5 text-[10px] text-rose-600">
+              Refunded {formatPaise(refundedPaise)}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <section className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-bold text-slate-800">Fee head allocations</h3>
+          <span className="text-[10px] text-slate-400">
+            {allocations.length} allocation{allocations.length === 1 ? "" : "s"}
+          </span>
+        </div>
+        {allocations.length > 0 ? (
+          <FeeNewTable headers={["Fee head", "Due date", "Allocated", "Refunded", "Net"]} minWidth="min-w-[620px]">
+            {allocations.map((item, index) => (
+              <tr key={idOf(item) || index} className="hover:bg-slate-50/60">
+                <td className="px-3 py-2.5">
+                  <div className="font-semibold text-slate-800">
+                    {headLabel(heads, item, "Fee head")}
+                  </div>
+                  {item.dueLabel && (
+                    <div className="text-[10px] text-slate-400">{item.dueLabel}</div>
+                  )}
+                </td>
+                <td className="px-3 py-2.5">{formatReceiptDate(item.dueDate)}</td>
+                <td className="px-3 py-2.5">{formatPaise(item.amountPaise ?? item.amount ?? 0)}</td>
+                <td className="px-3 py-2.5">{formatPaise(item.refundedPaise || 0)}</td>
+                <td className="px-3 py-2.5 font-semibold">
+                  {formatPaise(
+                    item.netPaise ??
+                      Math.max(
+                        0,
+                        Number(item.amountPaise ?? item.amount ?? 0) -
+                          Number(item.refundedPaise || 0),
+                      ),
+                  )}
+                </td>
+              </tr>
+            ))}
+          </FeeNewTable>
+        ) : (
+          <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 p-3 text-[11px] text-slate-500">
+            Detailed allocations are not available for this receipt.
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-bold text-slate-800">Refunds &amp; reversals</h3>
+          <span className="text-[10px] text-slate-400">
+            {refunds.length} record{refunds.length === 1 ? "" : "s"}
+          </span>
+        </div>
+        {refunds.length > 0 ? (
+          <FeeNewTable headers={["Date", "Type", "Amount", "Reason", "Approved by"]} minWidth="min-w-[620px]">
+            {refunds.map((item, index) => (
+              <tr key={idOf(item) || index} className="hover:bg-slate-50/60">
+                <td className="px-3 py-2.5">{formatReceiptDate(item.createdAt)}</td>
+                <td className="px-3 py-2.5">
+                  <FeeNewPill tone={item.type === "reversal" ? "amber" : "red"}>
+                    {item.type}
+                  </FeeNewPill>
+                </td>
+                <td className="px-3 py-2.5 font-semibold">{formatPaise(item.amountPaise)}</td>
+                <td className="px-3 py-2.5">{item.reason || "—"}</td>
+                <td className="px-3 py-2.5">{item.approvedBy || "—"}</td>
+              </tr>
+            ))}
+          </FeeNewTable>
+        ) : (
+          <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 p-3 text-[11px] text-slate-500">
+            No refund or reversal has been recorded against this receipt.
+          </div>
+        )}
+      </section>
+
+      {(detail?.remarks || detail?.cancellation?.reason) && (
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              Remarks
+            </div>
+            <div className="mt-0.5 text-xs text-slate-700">{detail?.remarks || "—"}</div>
+          </div>
+          {cancelled && (
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                Cancellation reason
+              </div>
+              <div className="mt-0.5 text-xs text-rose-600">
+                {detail?.cancellation?.reason || "—"}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -469,7 +650,7 @@ function ReceiptsScreen({ meta }) {
             <td className="px-3 py-2.5">
               {row.amountPaise !== undefined ? formatPaise(row.amountPaise) : `₹${Number(row.amount || 0).toLocaleString("en-IN")}`}
             </td>
-            <td className="px-3 py-2.5">{row.mode || "—"}</td>
+            <td className="px-3 py-2.5">{row.paymentMode || row.mode || "—"}</td>
             <td className="px-3 py-2.5"><FeeNewPill tone={statusTone(row.status || (row.cancelledAt ? "cancelled" : "paid"))}>{row.status || (row.cancelledAt ? "Cancelled" : "Paid")}</FeeNewPill></td>
             <td className="px-3 py-2.5">
               <div className="flex items-center gap-1">
@@ -491,15 +672,20 @@ function ReceiptsScreen({ meta }) {
         footer={
           <>
             <FeeNewButton onClick={() => setDetail(null)}>Close</FeeNewButton>
-            <FeeNewButton variant="danger" onClick={() => { setCancelTarget(detail); setReason(""); }}>
+            <FeeNewButton
+              variant="danger"
+              disabled={
+                String(detail?.status || "").toLowerCase() === "cancelled" ||
+                Boolean(detail?.cancellation?.cancelledAt)
+              }
+              onClick={() => { setCancelTarget(detail); setReason(""); }}
+            >
               <Ban size={13} /> Cancel Receipt
             </FeeNewButton>
           </>
         }
       >
-        <pre className="text-[11px] text-slate-600 whitespace-pre-wrap break-words bg-slate-50 rounded-lg p-3">
-          {JSON.stringify(detail, null, 2)}
-        </pre>
+        <ReceiptDetail detail={detail} students={meta.students} heads={meta.heads} />
       </FeeNewModal>
 
       <FeeNewConfirm

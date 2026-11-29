@@ -600,7 +600,7 @@ Each receipt should show:
 - allocation details
 - status
 
-
+Click **View** on a receipt to open a formatted receipt with the student, payment mode, gross total, discount, net collected, refunded amount, head-wise allocations and refund records. Legacy receipts that were saved before allocation records were exposed still open in this format; their detailed allocation table is shown as unavailable.
 
 ### Cancellation
 

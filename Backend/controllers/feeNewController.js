@@ -12,6 +12,7 @@ import FeeNewGroup from "../models/feeNewGroup.js";
 import FeeNewHead from "../models/feeNewHead.js";
 import FeeNewInstallmentPlan from "../models/feeNewInstallmentPlan.js";
 import FeeNewPayment from "../models/feeNewPayment.js";
+import FeeNewPaymentAllocation from "../models/feeNewPaymentAllocation.js";
 import FeeNewRefund from "../models/feeNewRefund.js";
 import FeeNewServiceEnrollment from "../models/feeNewServiceEnrollment.js";
 import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
@@ -1296,7 +1297,58 @@ export const listCollections = feeNewAsyncHandler(async (req, res) => {
 export const getReceipt = feeNewAsyncHandler(async (req, res) => {
   const schoolId = schoolIdFromReq(req);
   const doc = await ownedOr404(FeeNewPayment, req.params.id, schoolId, "Receipt");
-  feeNewSuccess(res, doc);
+  const paymentId = doc._id;
+
+  const [allocations, refunds] = await Promise.all([
+    FeeNewPaymentAllocation.find({ schoolId, paymentId })
+      .sort({ createdAt: 1 })
+      .lean(),
+    FeeNewRefund.find({ schoolId, paymentId })
+      .sort({ createdAt: -1 })
+      .lean(),
+  ]);
+
+  const dueIds = [
+    ...new Set(
+      allocations.map((item) => String(item.dueId || "")).filter(Boolean),
+    ),
+  ];
+  const dues = dueIds.length
+    ? await FeeNewDue.find({ schoolId, _id: { $in: dueIds } }).lean()
+    : [];
+  const dueMap = new Map(dues.map((due) => [String(due._id), due]));
+
+  const headIds = [
+    ...new Set(
+      [
+        ...dues.map((due) => String(due.headId || "")),
+        ...allocations.map((item) => String(item.headId || "")),
+      ].filter(Boolean),
+    ),
+  ];
+  const heads = headIds.length
+    ? await FeeNewHead.find({ schoolId, _id: { $in: headIds } }).lean()
+    : [];
+  const headMap = new Map(heads.map((head) => [String(head._id), head]));
+
+  const detailAllocations = allocations.map((allocation) => {
+    const due = dueMap.get(String(allocation.dueId || ""));
+    const head = headMap.get(
+      String(allocation.headId || due?.headId || ""),
+    );
+    return {
+      ...allocation,
+      headName: String(due?.headName || head?.name || ""),
+      dueLabel: due?.label || "",
+      dueDate: due?.dueDate || null,
+    };
+  });
+
+  feeNewSuccess(res, {
+    ...(doc.toObject ? doc.toObject() : doc),
+    allocations: detailAllocations,
+    refunds,
+  });
 });
 
 export const cancelFeeNewReceipt = feeNewAsyncHandler(async (req, res) => {
