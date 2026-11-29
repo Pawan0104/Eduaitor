@@ -22,10 +22,12 @@ import FeeNewPaymentAllocation from "../models/feeNewPaymentAllocation.js";
 import FeeNewRefund from "../models/feeNewRefund.js";
 import FeeNewServiceEnrollment from "../models/feeNewServiceEnrollment.js";
 import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
+import Staff from "../models/staff.js";
 import Student from "../models/student.js";
 
 import {
   approveAssignment,
+  approveRefund,
   collectFee,
   createAssignment,
   createConcession,
@@ -519,32 +521,44 @@ async function seedOnce(req, schoolId, academicYear, students) {
   }
 
   // One full reversal of the sample receipt (a refund/reversal demo).
-  const refundIdempotencyKey = reversalKey(academicYear, primaryStudentId);
-  const existingRefund = await FeeNewRefund.findOne({
-    schoolId,
-    academicYear,
-    idempotencyKey: refundIdempotencyKey,
-  });
-  if (!existingRefund) {
-    const allocations = await FeeNewPaymentAllocation.find({
+  // Refund requests now require an active employee approver; seed the reversal
+  // only when the school has one, and carry it through approval so the posted
+  // money movement matches the request workflow used by the UI.
+  const approver = await Staff.findOne(
+    { schoolId, status: "Active" },
+    "_id fullName",
+  ).lean();
+  if (approver) {
+    const refundIdempotencyKey = reversalKey(academicYear, primaryStudentId);
+    let existingRefund = await FeeNewRefund.findOne({
       schoolId,
       academicYear,
-      paymentId: payment._id,
-    });
-    if (!allocations.length) {
-      throw badRequest("The sample receipt has no allocations to reverse");
-    }
-    await createRefund(req, {
-      paymentId: payment._id,
-      type: "reversal",
-      reason: "Sample payment reversal for the merged fee workspace",
       idempotencyKey: refundIdempotencyKey,
-      approvedBy: "demo-seed",
-      allocations: allocations.map((allocation) => ({
-        allocationId: allocation._id,
-        amountPaise: Number(allocation.netPaise),
-      })),
     });
+    if (!existingRefund) {
+      const allocations = await FeeNewPaymentAllocation.find({
+        schoolId,
+        academicYear,
+        paymentId: payment._id,
+      });
+      if (!allocations.length) {
+        throw badRequest("The sample receipt has no allocations to reverse");
+      }
+      existingRefund = await createRefund(req, {
+        paymentId: payment._id,
+        type: "reversal",
+        reason: "Sample payment reversal for the merged fee workspace",
+        idempotencyKey: refundIdempotencyKey,
+        approverId: approver._id,
+        allocations: allocations.map((allocation) => ({
+          allocationId: allocation._id,
+          amountPaise: Number(allocation.netPaise),
+        })),
+      });
+    }
+    if (existingRefund.status === "pending") {
+      await approveRefund(req, existingRefund._id, {});
+    }
   }
 }
 
