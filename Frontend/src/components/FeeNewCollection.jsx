@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
-import { Ban, Eye, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { Ban, ChevronDown, Eye, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
 import { useFeeNewList, useFeeNewPagedList } from "../lib/feeNewHooks";
 import {
@@ -47,6 +47,251 @@ const clampPaise = (value, max) => {
   const safe = Number.isFinite(value) ? value : 0;
   return Math.min(Math.max(safe, 0), Math.max(0, max));
 };
+
+const studentClassName = (student, classes = []) => {
+  const raw = student?.classId;
+  const classDoc =
+    raw && typeof raw === "object"
+      ? raw
+      : findById(classes, raw);
+  return String(classDoc?.name || student?.className || "").trim();
+};
+
+const studentSectionName = (student) => {
+  const raw = student?.sectionId;
+  const sectionDoc = raw && typeof raw === "object" ? raw : null;
+  return String(sectionDoc?.name || student?.sectionName || "").trim();
+};
+
+const studentMobiles = (student) =>
+  [
+    student?.mobile,
+    student?.phone,
+    student?.fatherMobile,
+    student?.motherMobile,
+    student?.guardianMobile,
+    student?.parentCredentials?.username,
+  ]
+    .map((value) => String(value || "").trim())
+    .filter(Boolean);
+
+const studentSearchText = (student, classes = []) =>
+  [
+    studentLabel(student),
+    student?.studentId,
+    student?.rollNo,
+    studentClassName(student, classes),
+    studentSectionName(student),
+    ...studentMobiles(student),
+  ]
+    .map((value) => String(value || "").trim())
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+const studentSearchDigits = (student) =>
+  [
+    student?.studentId,
+    student?.rollNo,
+    ...studentMobiles(student),
+  ]
+    .map((value) => String(value || ""))
+    .join("")
+    .replace(/\D/g, "");
+
+const studentOptionLabel = (student, classes = []) =>
+  [
+    studentLabel(student),
+    studentClassName(student, classes),
+    student?.studentId || student?.rollNo,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+/**
+ * Searchable student picker used by the fee desk. It replaces the old long
+ * select box so students can be found by name, mobile, class, section, roll
+ * number or admission number.
+ */
+function StudentSearchSelect({
+  students = [],
+  classes = [],
+  value,
+  onChange,
+  placeholder = "Type name, mobile, class or roll number…",
+  allowAll = false,
+}) {
+  const wrapperRef = useRef(null);
+  const inputRef = useRef(null);
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [highlight, setHighlight] = useState(0);
+
+  const selected = useMemo(
+    () => findById(students, value),
+    [students, value],
+  );
+
+  useEffect(() => {
+    setQuery(selected ? studentOptionLabel(selected, classes) : "");
+  }, [selected, classes]);
+
+  const options = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    const digits = term.replace(/\D/g, "");
+    const matches = !term
+      ? students
+      : students.filter((student) => {
+          const text = studentSearchText(student, classes);
+          return (
+            text.includes(term) ||
+            (digits.length >= 3 && studentSearchDigits(student).includes(digits))
+          );
+        });
+    const rows = matches.slice(0, 80).map((student) => ({
+      id: idOf(student),
+      student,
+    }));
+    return allowAll ? [{ id: "", all: true }, ...rows] : rows;
+  }, [allowAll, classes, query, students]);
+
+  useEffect(() => {
+    setHighlight(0);
+  }, [query]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleOutside = (event) => {
+      if (wrapperRef.current?.contains(event.target)) return;
+      setOpen(false);
+      setQuery(selected ? studentOptionLabel(selected, classes) : "");
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [classes, open, selected]);
+
+  const choose = (option) => {
+    onChange(option.id || "");
+    setQuery(option.all ? "" : studentOptionLabel(option.student, classes));
+    setOpen(false);
+    setHighlight(0);
+  };
+
+  const handleKeyDown = (event) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setOpen(true);
+      setHighlight((current) => Math.min(current + 1, options.length - 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setHighlight((current) => Math.max(current - 1, 0));
+    } else if (event.key === "Enter" && open && options[highlight]) {
+      event.preventDefault();
+      choose(options[highlight]);
+    } else if (event.key === "Escape") {
+      setOpen(false);
+      setQuery(selected ? studentOptionLabel(selected, classes) : "");
+    }
+  };
+
+  return (
+    <div ref={wrapperRef} className="relative w-auto min-w-[260px]">
+      <div className={`${feeNewFieldClass} flex items-center gap-2 pr-2`}>
+        <Search size={13} className="shrink-0 text-slate-400" />
+        <input
+          ref={inputRef}
+          type="text"
+          value={query}
+          placeholder={placeholder}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setOpen(true);
+          }}
+          onFocus={(event) => {
+            setOpen(true);
+            event.target.select();
+          }}
+          onKeyDown={handleKeyDown}
+          className="min-w-0 flex-1 border-0 bg-transparent p-0 text-xs text-slate-800 outline-none placeholder:text-slate-400"
+          autoComplete="off"
+        />
+        {value && (
+          <button
+            type="button"
+            title="Clear student"
+            onClick={() => {
+              onChange("");
+              setQuery("");
+              setOpen(false);
+              inputRef.current?.focus();
+            }}
+            className="rounded p-0.5 text-slate-400 hover:text-rose-600"
+          >
+            <X size={13} />
+          </button>
+        )}
+        <button
+          type="button"
+          title="Show students"
+          onClick={() => {
+            setOpen((current) => !current);
+            inputRef.current?.focus();
+          }}
+          className="rounded p-0.5 text-slate-400 hover:text-slate-700"
+        >
+          <ChevronDown size={13} />
+        </button>
+      </div>
+
+      {open && (
+        <div className="absolute left-0 top-full z-30 mt-1 max-h-72 w-full min-w-[320px] overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl">
+          {options.length === 0 ? (
+            <p className="px-3 py-3 text-[11px] text-slate-500">
+              No student matches “{query}”.
+            </p>
+          ) : (
+            options.map((option, index) => (
+              <button
+                key={option.all ? "all" : option.id}
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => choose(option)}
+                className={`flex w-full items-start justify-between gap-3 px-3 py-2 text-left transition ${
+                  index === highlight ? "bg-indigo-50" : "hover:bg-slate-50"
+                }`}
+              >
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold text-slate-800">
+                    {option.all
+                      ? "All students"
+                      : studentLabel(option.student)}
+                  </span>
+                  {!option.all && (
+                    <span className="block truncate text-[10px] text-slate-500">
+                      {[
+                        studentClassName(option.student, classes),
+                        studentSectionName(option.student),
+                        studentMobiles(option.student)[0],
+                        option.student.studentId,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "—"}
+                    </span>
+                  )}
+                </span>
+                {!option.all && idOf(option.student) === value && (
+                  <span className="mt-0.5 text-[10px] font-bold text-[#4834b8]">
+                    Selected
+                  </span>
+                )}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Amount of a configured rule that is usable for the currently selected dues. */
 function ruleDiscountPaise(
@@ -341,13 +586,18 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     <div className="space-y-4">
       <FeeNewCard title="Collect Fee" description="Select dues — gross total, discount and payable amount are calculated automatically.">
         <div className="flex flex-wrap items-end gap-3 mb-4">
-          <FeeNewField label="Student" required>
-            <select className={`${feeNewFieldClass} w-auto min-w-[240px]`} value={studentId} onChange={(event) => setStudentId(event.target.value)}>
-              <option value="">Select student</option>
-              {meta.students.map((student) => (
-                <option key={idOf(student)} value={idOf(student)}>{studentLabel(student)}</option>
-              ))}
-            </select>
+          <FeeNewField
+            label="Student"
+            required
+            hint="Type a name, mobile number, class, section, roll number or admission number."
+          >
+            <StudentSearchSelect
+              students={meta.students}
+              classes={meta.classes}
+              value={studentId}
+              onChange={setStudentId}
+              placeholder="Search student by name / mobile / class…"
+            />
           </FeeNewField>
           <FeeNewButton size="sm" onClick={dues.reload} disabled={!hasStudent}><Search size={13} /> Refresh dues</FeeNewButton>
         </div>
@@ -568,15 +818,19 @@ const outstandingOf = (due) => {
   return rupeesToPaise(due?.amount);
 };
 
-function PaymentFilters({ studentFilter, setStudentFilter, from, setFrom, to, setTo, children }) {
+function PaymentFilters({ students, classes, studentFilter, setStudentFilter, from, setFrom, to, setTo }) {
   return (
     <div className="mb-3 flex flex-wrap items-end gap-3">
       {setStudentFilter && (
         <FeeNewField label="Student">
-          <select className={`${feeNewFieldClass} w-auto min-w-[180px]`} value={studentFilter} onChange={(event) => setStudentFilter(event.target.value)}>
-            <option value="">All students</option>
-            {children}
-          </select>
+          <StudentSearchSelect
+            students={students}
+            classes={classes}
+            value={studentFilter}
+            onChange={setStudentFilter}
+            placeholder="Search name / mobile / class…"
+            allowAll
+          />
         </FeeNewField>
       )}
       <FeeNewField label="From">
@@ -601,11 +855,16 @@ function PaymentsScreen({ meta }) {
 
   return (
     <FeeNewCard title="Payment History" description="All collections recorded by the fee desk.">
-      <PaymentFilters studentFilter={studentId} setStudentFilter={setStudentId} from={from} setFrom={setFrom} to={to} setTo={setTo}>
-        {meta.students.map((student) => (
-          <option key={idOf(student)} value={idOf(student)}>{studentLabel(student)}</option>
-        ))}
-      </PaymentFilters>
+      <PaymentFilters
+        students={meta.students}
+        classes={meta.classes}
+        studentFilter={studentId}
+        setStudentFilter={setStudentId}
+        from={from}
+        setFrom={setFrom}
+        to={to}
+        setTo={setTo}
+      />
       <FeeNewTable headers={["Date", "Receipt", "Student", "Mode", "Amount", "Reference", "Status"]}>
         {payments.rows.map((row, index) => (
           <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
@@ -853,11 +1112,16 @@ function ReceiptsScreen({ meta }) {
 
   return (
     <FeeNewCard title="Receipts" description="Open a receipt to view details or cancel it with a mandatory reason.">
-      <PaymentFilters studentFilter={studentId} setStudentFilter={setStudentId} from={from} setFrom={setFrom} to={to} setTo={setTo}>
-        {meta.students.map((student) => (
-          <option key={idOf(student)} value={idOf(student)}>{studentLabel(student)}</option>
-        ))}
-      </PaymentFilters>
+      <PaymentFilters
+        students={meta.students}
+        classes={meta.classes}
+        studentFilter={studentId}
+        setStudentFilter={setStudentId}
+        from={from}
+        setFrom={setFrom}
+        to={to}
+        setTo={setTo}
+      />
       <FeeNewTable headers={["Receipt no.", "Date", "Student", "Amount", "Mode", "Status", "Actions"]}>
         {receipts.rows.map((row, index) => (
           <tr key={idOf(row) || index} className="hover:bg-slate-50/60">

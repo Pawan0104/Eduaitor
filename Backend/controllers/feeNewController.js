@@ -325,7 +325,11 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
         .lean(),
       Student.find({ schoolId })
         .sort({ firstName: 1 })
-        .select("firstName lastName studentId classId rollNo category")
+        .select(
+          "firstName lastName studentId classId sectionId rollNo category fatherMobile motherMobile guardianMobile parentCredentials.username",
+        )
+        .populate("classId", "name")
+        .populate("sectionId", "name")
         .lean(),
       Class.find({ schoolId })
         .sort({ name: 1 })
