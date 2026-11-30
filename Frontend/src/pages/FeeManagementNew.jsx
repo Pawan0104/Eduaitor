@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { RefreshCw } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
@@ -57,6 +57,8 @@ function normaliseMeta(body) {
 
 export default function FeeManagementNew() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const focus = location.pathname.startsWith("/school/fee-management-new");
   const { user } = useAuth();
   const sessionContext = useAcademicSession();
   const [meta, setMeta] = useState(EMPTY_META);
@@ -184,6 +186,7 @@ export default function FeeManagementNew() {
       description={description}
       session={session === "all" ? sessionContext?.activeName || "" : session}
       permissions={permissions}
+      focus={focus}
       actions={
         <FeeNewButton size="sm" onClick={() => loadMeta(true)}>
           <RefreshCw size={13} /> Refresh master data

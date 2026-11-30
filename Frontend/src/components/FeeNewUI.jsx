@@ -43,9 +43,70 @@ export function FeeNewShell({
   permissions = [],
   actions,
   eyebrow = "Fee Management (New)",
+  focus = false,
   children,
 }) {
   const navigate = useNavigate();
+
+  if (focus) {
+    return (
+      <div className="w-full min-h-full bg-[#f4f6f9] text-slate-800">
+        <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5 shadow-sm">
+          <button
+            type="button"
+            onClick={() => navigate("/school/menu")}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
+            title="Back to Home"
+            aria-label="Back to Home"
+          >
+            <ArrowLeft size={13} /> <span className="hidden sm:inline">Back</span>
+          </button>
+          <nav className="flex flex-1 flex-wrap items-center justify-end gap-1">
+            {tabs.map((tab) => {
+              const Icon = TAB_ICONS[tab.key] || Wallet;
+              const isActive = active === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => onTab(tab.key)}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap transition ${
+                    isActive
+                      ? "bg-[#4834b8] text-white"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  <Icon size={12} /> {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {subTabs?.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-3 py-1.5">
+            {subTabs.map((sub) => (
+              <button
+                key={sub.key}
+                type="button"
+                onClick={() => onSubTab(sub.key)}
+                className={`rounded-full px-2.5 py-1 text-[10px] font-semibold cursor-pointer whitespace-nowrap transition ${
+                  subActive === sub.key
+                    ? "bg-indigo-50 text-[#4834b8] ring-1 ring-indigo-200"
+                    : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                }`}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="p-2 sm:p-3">{children}</div>
+      </div>
+    );
+  }
+
   return (
     <div className="w-full max-w-[1500px] mx-auto px-4 sm:px-6 lg:px-8 py-5 min-w-0 space-y-4">
       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">

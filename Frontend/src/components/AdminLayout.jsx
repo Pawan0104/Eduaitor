@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Outlet } from "react-router-dom";
+import { Outlet, useLocation } from "react-router-dom";
 import axios from "axios";
 import {
   FaThLarge,
@@ -147,6 +147,8 @@ const AdminLayout = () => {
   const [unreadMessages, setUnreadMessages] = useState(0);
   const { user } = useAuth();
   const { tn } = useLanguage();
+  const location = useLocation();
+  const feeDeskFocus = location.pathname.startsWith("/school/fee-management-new");
 
   const menuPath = getMenuPath(user?.role, user?.loginAs);
   const navItems = getNavItems(user?.role, user?.loginAs, () =>
@@ -198,48 +200,65 @@ const AdminLayout = () => {
   return (
     <DashboardRoleProvider>
       <div className="app-shell h-screen bg-[rgb(var(--bg))] overflow-hidden flex flex-col">
-        <Topbar
-          menuPath={menuPath}
-          onMenuClick={() => setSidebarOpen(true)}
-        />
-
-      <div className="flex flex-1 overflow-hidden min-h-0 relative">
-        {/* Slide-in sidebar drawer (all breakpoints) */}
-        <div
-          className={`fixed inset-0 z-40 transition-opacity duration-300 ${
-            sidebarOpen ? "opacity-100" : "pointer-events-none opacity-0"
-          }`}
-        >
-          <div
-            className="absolute inset-0 bg-black/45"
-            onClick={closeSidebar}
+        {!feeDeskFocus && (
+          <Topbar
+            menuPath={menuPath}
+            onMenuClick={() => setSidebarOpen(true)}
           />
-          <aside
-            className={`absolute left-0 top-0 h-full w-[236px] max-w-[85vw] bg-white shadow-2xl transform transition-transform duration-300 ease-out ${
-              sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        )}
+
+        <div className="flex flex-1 overflow-hidden min-h-0 relative">
+          {!feeDeskFocus && (
+            <>
+              {/* Slide-in sidebar drawer (all breakpoints) */}
+              <div
+                className={`fixed inset-0 z-40 transition-opacity duration-300 ${
+                  sidebarOpen ? "opacity-100" : "pointer-events-none opacity-0"
+                }`}
+              >
+                <div
+                  className="absolute inset-0 bg-black/45"
+                  onClick={closeSidebar}
+                />
+                <aside
+                  className={`absolute left-0 top-0 h-full w-[236px] max-w-[85vw] bg-white shadow-2xl transform transition-transform duration-300 ease-out ${
+                    sidebarOpen ? "translate-x-0" : "-translate-x-full"
+                  }`}
+                >
+                  <Sidebar closeSidebar={closeSidebar} unreadMessages={unreadMessages} />
+                </aside>
+              </div>
+
+              {/* Persistent reference-style sidebar on desktop */}
+              <div className="hidden lg:block lg:fixed lg:left-0 lg:top-16 lg:bottom-0 lg:z-30 lg:w-[236px] print:hidden">
+                <Sidebar closeSidebar={closeSidebar} unreadMessages={unreadMessages} />
+              </div>
+            </>
+          )}
+
+          <main
+            className={`app-main flex-1 overflow-y-auto overscroll-y-contain ${
+              feeDeskFocus ? "" : "lg:ml-[236px]"
             }`}
           >
-            <Sidebar closeSidebar={closeSidebar} unreadMessages={unreadMessages} />
-          </aside>
+            <div
+              className={
+                feeDeskFocus
+                  ? "min-h-full"
+                  : "app-main-pad erp-design px-3 sm:px-4 md:px-6 lg:px-8 py-3 lg:py-6 pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pb-8"
+              }
+            >
+              <DomI18n className={feeDeskFocus ? "" : "max-w-400 mx-auto"}>
+                <Outlet />
+              </DomI18n>
+            </div>
+          </main>
         </div>
 
-        {/* Persistent reference-style sidebar on desktop */}
-        <div className="hidden lg:block lg:fixed lg:left-0 lg:top-16 lg:bottom-0 lg:z-30 lg:w-[236px] print:hidden">
-          <Sidebar closeSidebar={closeSidebar} unreadMessages={unreadMessages} />
-        </div>
-
-        <main className="app-main flex-1 overflow-y-auto overscroll-y-contain lg:ml-[236px]">
-          <div className="app-main-pad erp-design px-3 sm:px-4 md:px-6 lg:px-8 py-3 lg:py-6 pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pb-8">
-            <DomI18n className="max-w-400 mx-auto">
-              <Outlet />
-            </DomI18n>
-          </div>
-        </main>
-      </div>
-
-      <BottomNav items={navItems} className="lg:hidden" />
-
-        {showProfile && <ProfileSheet onClose={() => setShowProfile(false)} />}
+        {!feeDeskFocus && <BottomNav items={navItems} className="lg:hidden" />}
+        {!feeDeskFocus && showProfile && (
+          <ProfileSheet onClose={() => setShowProfile(false)} />
+        )}
       </div>
     </DashboardRoleProvider>
   );
