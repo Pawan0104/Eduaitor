@@ -74,7 +74,7 @@ const addDays = (d, n) => {
 const dayName = (d) => DAY_NAMES[new Date(d).getDay()];
 
 const CONFLICT_META = {
-  "class-conflict": { label: "Same class, same slot", cls: "bg-rose-100 text-rose-700 border-rose-300" },
+  "class-conflict": { label: "Overlapping class exams", cls: "bg-rose-100 text-rose-700 border-rose-300" },
   "teacher-conflict": { label: "Invigilator double-booked", cls: "bg-violet-100 text-violet-700 border-violet-300" },
   holiday: { label: "Holiday / Sunday", cls: "bg-red-100 text-red-700 border-red-300" },
   "date-range": { label: "Outside exam window", cls: "bg-amber-100 text-amber-700 border-amber-300" },
@@ -120,7 +120,7 @@ function HolidayCalendar({ month, setMonth, selected, onToggle, min, max }) {
       <div className="flex items-center justify-between">
         <button
           type="button"
-          onClick={() => setMonth(addDays(new Date(year, monthIdx, 1), -1))}
+          onClick={() => setMonth(new Date(year, monthIdx - 1, 1))}
           className="w-8 h-8 rounded-lg hover:bg-gray-100 flex items-center justify-center"
           aria-label="Previous month"
         >
@@ -131,7 +131,7 @@ function HolidayCalendar({ month, setMonth, selected, onToggle, min, max }) {
         </div>
         <button
           type="button"
-          onClick={() => setMonth(addDays(new Date(year, monthIdx + 1, 1), -1))}
+          onClick={() => setMonth(new Date(year, monthIdx + 1, 1))}
           className="w-8 h-8 rounded-lg hover:bg-gray-100 flex items-center justify-center"
           aria-label="Next month"
         >

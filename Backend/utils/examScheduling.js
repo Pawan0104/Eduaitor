@@ -84,6 +84,13 @@ const toMinutes = (t) => {
 const fmtClock = (mins) =>
   `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(Math.round(mins % 60)).padStart(2, "0")}`;
 
+/** True when two half-open time ranges overlap. Missing/invalid ends get a 15-min slot. */
+const overlaps = (aStart, aEnd, bStart, bEnd) => {
+  const aFinish = Number.isFinite(aEnd) && aEnd > aStart ? aEnd : aStart + 15;
+  const bFinish = Number.isFinite(bEnd) && bEnd > bStart ? bEnd : bStart + 15;
+  return aStart < bFinish && bStart < aFinish;
+};
+
 /**
  * Build the list of working (exam-able) day dates between start/end.
  */
@@ -284,7 +291,16 @@ export function scheduleExams(cfg) {
         if (waveStart + dur > endMins) continue; // class doesn't fit this slot today
         const subject = a.order[0];
         const teacher = pool.length
-          ? pickTeacher(pool, unavailable, dateStr, subject, usedTeachers, rows)
+          ? pickTeacher({
+              pool,
+              unavailable,
+              dateStr,
+              subject,
+              usedTeachers,
+              rows,
+              startMins: waveStart,
+              endMins: waveStart + dur,
+            })
           : null;
         if (pool.length && !teacher) continue;
 
@@ -321,14 +337,6 @@ export function scheduleExams(cfg) {
       `Only ${days.length} day(s) available — allowing more than one exam per class per day to fit all subjects.`,
     );
 
-    const busyClassSlots = new Set();
-    const busyTeacherSlots = new Set();
-    rows.forEach((r) => {
-      const fd = fmtDate(new Date(r.date));
-      busyClassSlots.add(`${String(r.classId)}|${fd}|${r.startTime}`);
-      if (r.teacherId) busyTeacherSlots.add(`${String(r.teacherId)}|${fd}|${r.startTime}`);
-    });
-
     for (let d = 0; d < days.length; d += 1) {
       const day = days[d];
       const dateStr = fmtDate(day);
@@ -344,11 +352,20 @@ export function scheduleExams(cfg) {
           const dur = a.duration;
           if (waveStart + dur > endMins) continue;
           const slotKey = fmtClock(waveStart);
-          if (busyClassSlots.has(`${a.classId}|${dateStr}|${slotKey}`)) continue;
+          if (classBusyForSlot(rows, a.classId, dateStr, waveStart, waveStart + dur)) continue;
 
           const subject = a.order[0];
           const teacher = pool.length
-            ? pickTeacher(pool, unavailable, dateStr, subject, usedTeachers, rows)
+            ? pickTeacher({
+                pool,
+                unavailable,
+                dateStr,
+                subject,
+                usedTeachers,
+                rows,
+                startMins: waveStart,
+                endMins: waveStart + dur,
+              })
             : null;
           if (pool.length && !teacher) continue;
 
@@ -364,11 +381,7 @@ export function scheduleExams(cfg) {
             startTime: slotKey,
             endTime: fmtClock(waveStart + dur),
           });
-          busyClassSlots.add(`${a.classId}|${dateStr}|${slotKey}`);
-          if (teacher) {
-            busyTeacherSlots.add(`${String(teacher.teacherId)}|${dateStr}|${slotKey}`);
-            usedTeachers.add(String(teacher.teacherId));
-          }
+          if (teacher) usedTeachers.add(String(teacher.teacherId));
           waveMaxDur = Math.max(waveMaxDur, dur);
           placedAny = true;
         }
@@ -394,8 +407,16 @@ export function scheduleExams(cfg) {
     autoSundays,
     classes,
   });
-  const score = computeScore({ rows, classes, teachers, conflicts, warnings });
-  const suggestions = generateSuggestions({ rows, classes, score, conflicts, startDate, endDate });
+  const score = computeScore({ rows, classes, teachers, conflicts, warnings, gapRule: g });
+  const suggestions = generateSuggestions({
+    rows,
+    classes,
+    score,
+    conflicts,
+    startDate,
+    endDate,
+    gapRule: g,
+  });
 
   return {
     schedule: rows,
@@ -407,11 +428,19 @@ export function scheduleExams(cfg) {
 }
 
 /* ── invigilator pick for one slot ── */
-function pickTeacher(pool, unavailable, dateStr, subject, usedTeachers, rows) {
+function pickTeacher({ pool, unavailable, dateStr, subject, usedTeachers, rows, startMins, endMins }) {
   const rowSubject = subject.subjectId ? String(subject.subjectId) : "";
   const load = new Map();
+  const busy = new Set();
+
   rows.forEach((r) => {
-    if (r.teacherId) load.set(String(r.teacherId), (load.get(String(r.teacherId)) || 0) + 1);
+    if (!r.teacherId) return;
+    const tid = String(r.teacherId);
+    load.set(tid, (load.get(tid) || 0) + 1);
+    if (fmtDate(new Date(r.date)) !== dateStr) return;
+    if (overlaps(startMins, endMins, toMinutes(r.startTime), toMinutes(r.endTime))) {
+      busy.add(tid);
+    }
   });
 
   const candidates = pool
@@ -422,7 +451,10 @@ function pickTeacher(pool, unavailable, dateStr, subject, usedTeachers, rows) {
         tid,
         name: t.teacherName || "",
         teachesOwn: (t.subjects || []).some((s) => String(s.subjectId || s._id || s) === rowSubject),
-        available: !(unavail && unavail.has(dateStr)) && !usedTeachers.has(tid),
+        available:
+          !busy.has(tid) &&
+          !(unavail && unavail.has(dateStr)) &&
+          !usedTeachers.has(tid),
         load: load.get(tid) || 0,
       };
     })
@@ -435,6 +467,16 @@ function pickTeacher(pool, unavailable, dateStr, subject, usedTeachers, rows) {
   pickFrom.sort((a, b) => a.load - b.load || a.tid.localeCompare(b.tid));
   const chosen = pickFrom[0];
   return { teacherId: chosen.tid, teacherName: chosen.name };
+}
+
+/** True when a class already has an overlapping exam on this date. */
+function classBusyForSlot(rows, classId, dateStr, startMins, endMins) {
+  return rows.some(
+    (r) =>
+      String(r.classId) === String(classId) &&
+      fmtDate(new Date(r.date)) === dateStr &&
+      overlaps(startMins, endMins, toMinutes(r.startTime), toMinutes(r.endTime)),
+  );
 }
 
 /* ── conflict detection ── */
@@ -455,14 +497,17 @@ export function validateSchedule({
     (c.subjects || []).forEach((s) => subjName.set(String(s.subjectId), s.subjectName)),
   );
 
-  const byClassDate = new Map(); // `${classId}|${date}` -> index
-  const byTeacherSlot = new Map(); // `${teacherId}|${date}|${startTime}` -> index
+  const byClassDate = new Map(); // `${classId}|${date}` -> [{ start, end, label }]
+  const byTeacherDate = new Map(); // `${teacherId}|${date}` -> [{ start, end, label }]
 
   schedule.forEach((row, idx) => {
     const d = new Date(row.date);
     const dateStr = fmtDate(d);
     const start = parseDate(startDate);
     const end = parseDate(endDate);
+    const startMins = row.startTime ? toMinutes(row.startTime) : 0;
+    const endMins = row.endTime ? toMinutes(row.endTime) : startMins + 15;
+    const timeLabel = `${row.startTime || "--"}–${row.endTime || "--"}`;
 
     if (d < start || d > end) {
       conflicts.push({
@@ -499,11 +544,13 @@ export function validateSchedule({
     }
 
     if (row.classId) {
-      const key = `${String(row.classId)}|${dateStr}|${row.startTime || ""}`;
-      if (byClassDate.has(key)) {
+      const key = `${String(row.classId)}|${dateStr}`;
+      const list = byClassDate.get(key) || [];
+      const earlier = list.find((x) => overlaps(startMins, endMins, x.start, x.end));
+      if (earlier) {
         conflicts.push({
           type: "class-conflict",
-          message: `${row.className || "Class"} has two exams in the same time slot on ${dateStr} — only one is allowed per slot.`,
+          message: `${row.className || "Class"} has overlapping exams on ${dateStr} (${earlier.label} and ${timeLabel}) — only one is allowed at a time.`,
           date: row.date,
           classId: row.classId,
           subjectId: row.subjectId,
@@ -511,16 +558,19 @@ export function validateSchedule({
           rowIndex: idx,
         });
       } else {
-        byClassDate.set(key, idx);
+        list.push({ start: startMins, end: endMins, label: timeLabel });
+        byClassDate.set(key, list);
       }
     }
 
     if (row.teacherId) {
-      const key = `${String(row.teacherId)}|${dateStr}|${row.startTime || ""}`;
-      if (byTeacherSlot.has(key)) {
+      const key = `${String(row.teacherId)}|${dateStr}`;
+      const list = byTeacherDate.get(key) || [];
+      const earlier = list.find((x) => overlaps(startMins, endMins, x.start, x.end));
+      if (earlier) {
         conflicts.push({
           type: "teacher-conflict",
-          message: `${row.teacherName || "Invigilator"} is assigned to two exams in the same slot on ${dateStr}.`,
+          message: `${row.teacherName || "Invigilator"} is assigned to overlapping exams on ${dateStr} (${earlier.label} and ${timeLabel}).`,
           date: row.date,
           classId: row.classId,
           subjectId: row.subjectId,
@@ -528,7 +578,8 @@ export function validateSchedule({
           rowIndex: idx,
         });
       } else {
-        byTeacherSlot.set(key, idx);
+        list.push({ start: startMins, end: endMins, label: timeLabel });
+        byTeacherDate.set(key, list);
       }
     }
   });
@@ -537,7 +588,15 @@ export function validateSchedule({
 }
 
 /* ── quality score (0-100) ── */
-export function computeScore({ rows = [], classes = [], teachers = [], conflicts = [], warnings = [] }) {
+export function computeScore({
+  rows = [],
+  classes = [],
+  teachers = [],
+  conflicts = [],
+  warnings = [],
+  gapRule = 1,
+}) {
+  const g = Math.max(0, Math.min(2, Number(gapRule) || 0));
   let score = 100;
   const byClass = new Map();
   rows.forEach((r) => {
@@ -553,7 +612,7 @@ export function computeScore({ rows = [], classes = [], teachers = [], conflicts
       .sort((a, b) => new Date(a.date) - new Date(b.date));
     for (let i = 1; i < diffs.length; i += 1) {
       const gap = diffDays(diffs[i - 1].date, diffs[i].date);
-      if (gap < 2) {
+      if (gap <= g) {
         score -= 8;
         break;
       }
@@ -596,7 +655,7 @@ export function computeScore({ rows = [], classes = [], teachers = [], conflicts
     const sorted = [...list].sort((a, b) => new Date(a.date) - new Date(b.date));
     for (let i = 1; i < sorted.length; i += 1) {
       const gap = diffDays(sorted[i - 1].date, sorted[i].date);
-      if (gap < 2) score -= 2;
+      if (gap <= g) score -= 2;
     }
   }
 
@@ -608,7 +667,16 @@ export function computeScore({ rows = [], classes = [], teachers = [], conflicts
 }
 
 /* ── simple heuristic AI suggestions ── */
-export function generateSuggestions({ rows = [], classes = [], score, conflicts = [], startDate, endDate }) {
+export function generateSuggestions({
+  rows = [],
+  classes = [],
+  score,
+  conflicts = [],
+  startDate,
+  endDate,
+  gapRule = 1,
+}) {
+  const g = Math.max(0, Math.min(2, Number(gapRule) || 0));
   const suggestions = [];
   const byClass = new Map();
   rows.forEach((r) => {
@@ -623,8 +691,8 @@ export function generateSuggestions({ rows = [], classes = [], score, conflicts 
       .sort((a, b) => new Date(a.date) - new Date(b.date));
     for (let i = 1; i < diffs.length; i += 1) {
       const gap = diffDays(diffs[i - 1].date, diffs[i].date);
-      if (gap < 2) {
-        const moved = addDays(diffs[i - 1].date, 2);
+      if (gap <= g) {
+        const moved = addDays(diffs[i - 1].date, g + 1);
         suggestions.push(
           `Move ${diffs[i].subjectName} (${r_short(diffs[i].className)}) to ${fmtDate(moved)} to separate difficult subjects.`,
         );

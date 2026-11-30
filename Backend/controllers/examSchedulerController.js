@@ -422,6 +422,7 @@ export const editRows = async (req, res) => {
       rows: rows.filter((r) => r.date && r.classId && r.subjectId),
       classes: buildClassMeta(doc),
       conflicts,
+      gapRule: doc.gapRule,
     });
 
     doc.schedule = rows.filter((r) => r.date && r.classId && r.subjectId);
@@ -491,7 +492,12 @@ export const restoreVersion = async (req, res) => {
       autoSundays: doc.autoSundays,
       classes: buildClassMeta(doc),
     });
-    const score = computeScore({ rows: snap.schedule, classes: buildClassMeta(doc), conflicts });
+    const score = computeScore({
+      rows: snap.schedule,
+      classes: buildClassMeta(doc),
+      conflicts,
+      gapRule: doc.gapRule,
+    });
 
     if (doc.schedule.length) doc.versions.push(snapshotCurrent(doc));
     doc.schedule = snap.schedule.map((r) => (r.toObject ? r.toObject() : { ...r }));

@@ -248,8 +248,6 @@ const REFERENCE_MENU_ORDER = {
     "Home Dashboard",
     "Academic Sessions",
     "Students Directory",
-    "Registration & Enquiry",
-    "Admission Form",
     "Classes & Subjects",
     "Staff & Teachers",
     "Access Control (RBAC)",
@@ -569,7 +567,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
 
     const byTestId = {
       "sidebar-nav-registrations": "leads",
-      "sidebar-nav-admission_form": "leads",
+      "sidebar-nav-admission_form": "students",
       "sidebar-nav-subject_master": "classes",
       "sidebar-nav-staff_panel": "staff",
       "sidebar-nav-access_control": "access_control",
@@ -589,7 +587,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     return {
       "Lead Management": "leads",
       "Registration & Enquiry": "leads",
-      "Admission Form": "leads",
+      "Admission Form": "students",
       "Admission Reports": "leads",
       "Classes & Subjects": "classes",
       "Staff & Teachers": "staff",
@@ -729,30 +727,26 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       testId: "sidebar-nav-manage_student",
       children: [
         { name: "All Students", path: "/school/students" },
-        { name: "Add Student", path: "/school/student-manage" },
+        {
+          name: "Admission Form",
+          path: "/school/student-manage",
+          testId: "sidebar-nav-admission_form",
+        },
         { name: "Bulk Upload", path: "/school/students/bulk-upload" },
         {
           name: "Document Designs",
           path: "/school/certificates/settings",
         },
+        {
+          name: "Lead Management",
+          path: "/school/leads",
+        },
+        {
+          name: "Registration & Enquiry",
+          path: "/school/registrations",
+          testId: "sidebar-nav-registrations",
+        },
       ],
-    },
-    {
-      name: "Lead Management",
-      path: "/school/leads",
-      group: "core",
-    },
-    {
-      name: "Registration & Enquiry",
-      path: "/school/registrations",
-      group: "core",
-      testId: "sidebar-nav-registrations",
-    },
-    {
-      name: "Admission Form",
-      path: "/school/admission-form",
-      group: "core",
-      testId: "sidebar-nav-admission_form",
     },
     {
       name: "Classes & Subjects",
