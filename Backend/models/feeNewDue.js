@@ -77,8 +77,22 @@ const feeNewDueSchema = new mongoose.Schema(
     dueDate: { type: Date, required: true },
     /** Frozen late-fee configuration from the structure line. */
     lateFee: { type: feeNewLateFeeSchema, default: () => ({}) },
+    /**
+     * Late fee is assessed from the frozen structure configuration and the
+     * overdue period. `paidPaise` / `refundedPaise` below always refer to the
+     * base fee; late-fee movement is tracked separately so it can be audited.
+     */
+    lateFeeAssessedPaise: { type: Number, default: 0, min: 0 },
+    lateFeeDays: { type: Number, default: 0, min: 0 },
+    lateFeeLastAssessedOn: { type: Date, default: null },
+    lateFeePaidPaise: { type: Number, default: 0, min: 0 },
+    lateFeeWaivedPaise: { type: Number, default: 0, min: 0 },
+    lateFeeRefundedPaise: { type: Number, default: 0, min: 0 },
     paidPaise: { type: Number, default: 0, min: 0 },
     refundedPaise: { type: Number, default: 0, min: 0 },
+    /** Base balance without late fee; kept separate for reversals/reports. */
+    baseOutstandingPaise: { type: Number, default: 0, min: 0 },
+    /** Authoritative payable balance: base balance + unpaid late fee. */
     outstandingPaise: { type: Number, required: true, min: 0 },
     status: {
       type: String,

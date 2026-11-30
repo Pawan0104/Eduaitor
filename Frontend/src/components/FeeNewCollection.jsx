@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
-import { Ban, ChevronDown, Eye, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { Ban, ChevronDown, Download, Eye, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
 import { useFeeNewList, useFeeNewPagedList } from "../lib/feeNewHooks";
 import {
@@ -16,7 +16,6 @@ import {
   FeeNewTable,
 } from "./FeeNewUI";
 import {
-  effectiveDueStatus,
   findById,
   formatPaise,
   headLabel,
@@ -42,6 +41,77 @@ export const COLLECTION_SCREENS = [
 ];
 
 const dateKey = (value) => (value ? String(value).slice(0, 10) : "");
+
+function formatDateOnly(value) {
+  if (!value) return "—";
+  // Date-only strings are already calendar dates; formatting them through a
+  // Date object can shift the day in timezones behind UTC.
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+    const [year, month, day] = value.slice(0, 10).split("-");
+    return `${day}/${month}/${year}`;
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(date);
+}
+
+/** dd/mm/yyyy comparison key that avoids native Date timezone surprises. */
+const dayKey = (value) => {
+  const formatted = formatDateOnly(value);
+  if (formatted === "—") return "";
+  const [day, month, year] = formatted.split("/");
+  return `${year}-${month}-${day}`;
+};
+
+/**
+ * Collection status uses the fee period, not a raw ISO timestamp:
+ * before the period starts = upcoming, from the 1st until the last date = due,
+ * after the last date = late, and any settled balance = paid.
+ */
+function collectionDueStatus(due, referenceDate = new Date()) {
+  if (String(due?.status || "").toLowerCase() === "paid") return "paid";
+  if (outstandingOf(due) <= 0) return "paid";
+  const lastDate = dayKey(due?.dueDate || due?.due_on);
+  if (!lastDate) return "due";
+  const periodStart = `${lastDate.slice(0, 8)}01`;
+  const today = dayKey(referenceDate) || dayKey(new Date());
+  if (today < periodStart) return "upcoming";
+  if (today <= lastDate) return "due";
+  return "late";
+}
+
+const COLLECTION_STATUS_TONES = {
+  paid: "green",
+  upcoming: "slate",
+  due: "amber",
+  late: "red",
+};
+
+const APPROVAL_STATUS_LABELS = {
+  pending_approval: "Pending approval",
+  pending_verification: "Pending verification",
+  verified: "Verified",
+  applied: "Applied",
+  rejected: "Rejected",
+};
+
+const APPROVAL_STATUS_TONES = {
+  pending_approval: "amber",
+  pending_verification: "amber",
+  verified: "green",
+  applied: "green",
+  rejected: "red",
+};
+
+const approvalStatusLabel = (status) =>
+  APPROVAL_STATUS_LABELS[String(status || "")] || String(status || "—");
+
+const approvalStatusTone = (status) =>
+  APPROVAL_STATUS_TONES[String(status || "")] || "slate";
 
 const clampPaise = (value, max) => {
   const safe = Number.isFinite(value) ? value : 0;
@@ -293,6 +363,95 @@ function StudentSearchSelect({
   );
 }
 
+/** Reference-style student finder used by the fee collection desk. */
+function StudentSearchModal({ open, students = [], classes = [], onClose, onSelect }) {
+  const [filters, setFilters] = useState({
+    admNo: "",
+    studentName: "",
+    fatherName: "",
+    fatherMobile: "",
+    motherName: "",
+    motherMobile: "",
+  });
+
+  const setFilter = (key, value) =>
+    setFilters((current) => ({ ...current, [key]: value }));
+
+  const rows = useMemo(() => {
+    const terms = Object.entries(filters)
+      .map(([key, value]) => [key, String(value || "").trim().toLowerCase()])
+      .filter(([, value]) => value);
+    if (!terms.length) return students.slice(0, 100);
+    return students
+      .filter((student) => {
+        const fields = {
+          admNo: String(student?.studentId || "").toLowerCase(),
+          studentName: studentLabel(student).toLowerCase(),
+          fatherName: String(student?.fatherName || "").toLowerCase(),
+          fatherMobile: String(student?.fatherMobile || "").toLowerCase(),
+          motherName: String(student?.motherName || "").toLowerCase(),
+          motherMobile: String(student?.motherMobile || "").toLowerCase(),
+        };
+        return terms.every(([key, value]) => fields[key]?.includes(value));
+      })
+      .slice(0, 100);
+  }, [filters, students]);
+
+  return (
+    <FeeNewModal
+      open={open}
+      title="Select student by search"
+      description="Search by admission number, student, parent name or mobile."
+      onClose={onClose}
+      width="max-w-5xl"
+      footer={<FeeNewButton onClick={onClose}>Close</FeeNewButton>}
+    >
+      <div className="grid sm:grid-cols-3 gap-3 mb-4">
+        <FeeNewField label="Adm No.">
+          <input className={feeNewFieldClass} value={filters.admNo} onChange={(e) => setFilter("admNo", e.target.value)} />
+        </FeeNewField>
+        <FeeNewField label="Student name">
+          <input className={feeNewFieldClass} value={filters.studentName} onChange={(e) => setFilter("studentName", e.target.value)} />
+        </FeeNewField>
+        <FeeNewField label="Father name">
+          <input className={feeNewFieldClass} value={filters.fatherName} onChange={(e) => setFilter("fatherName", e.target.value)} />
+        </FeeNewField>
+        <FeeNewField label="Father mobile">
+          <input className={feeNewFieldClass} value={filters.fatherMobile} onChange={(e) => setFilter("fatherMobile", e.target.value)} />
+        </FeeNewField>
+        <FeeNewField label="Mother name">
+          <input className={feeNewFieldClass} value={filters.motherName} onChange={(e) => setFilter("motherName", e.target.value)} />
+        </FeeNewField>
+        <FeeNewField label="Mother mobile">
+          <input className={feeNewFieldClass} value={filters.motherMobile} onChange={(e) => setFilter("motherMobile", e.target.value)} />
+        </FeeNewField>
+      </div>
+      <FeeNewTable
+        headers={["Adm.No", "Roll No.", "Class", "Student Name", "Father Name", "Mobile No.", "Mother Name", "Mother Mobile"]}
+        minWidth="min-w-[980px]"
+      >
+        {rows.map((student) => (
+          <tr
+            key={idOf(student)}
+            className="cursor-pointer hover:bg-indigo-50"
+            onClick={() => onSelect(idOf(student))}
+          >
+            <td className="px-3 py-2.5">{student.studentId || "—"}</td>
+            <td className="px-3 py-2.5">{student.rollNo || "—"}</td>
+            <td className="px-3 py-2.5">{studentClassName(student, classes) || "—"}</td>
+            <td className="px-3 py-2.5 font-semibold">{studentLabel(student)}</td>
+            <td className="px-3 py-2.5">{student.fatherName || "—"}</td>
+            <td className="px-3 py-2.5">{student.fatherMobile || "—"}</td>
+            <td className="px-3 py-2.5">{student.motherName || "—"}</td>
+            <td className="px-3 py-2.5">{student.motherMobile || "—"}</td>
+          </tr>
+        ))}
+      </FeeNewTable>
+      <FeeNewState loading={false} empty={rows.length === 0} emptyText="No student matches these filters." />
+    </FeeNewModal>
+  );
+}
+
 /** Amount of a configured rule that is usable for the currently selected dues. */
 function ruleDiscountPaise(
   rule,
@@ -353,11 +512,30 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   const [utrs, setUtrs] = useState([""]);
   const [remarks, setRemarks] = useState("");
   const [busy, setBusy] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [approvalReason, setApprovalReason] = useState("");
+  const [approverId, setApproverId] = useState("");
+  const [verifierId, setVerifierId] = useState("");
+  const [approval, setApproval] = useState(null);
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const [successPayment, setSuccessPayment] = useState(null);
 
   const paymentModes = useMemo(
     () => normalizeFeePaymentModes(meta.paymentModes),
     [meta.paymentModes],
   );
+  const employees = useMemo(
+    () => (Array.isArray(meta.employees) ? meta.employees : []),
+    [meta.employees],
+  );
+  const employeeLabel = (employee) =>
+    [
+      employee?.fullName || employee?.name,
+      employee?.staffRoleCustom || employee?.staffRole,
+      employee?.staffId,
+    ]
+      .filter(Boolean)
+      .join(" · ");
 
   useEffect(() => {
     if (!paymentModes.includes(paymentMode)) {
@@ -378,20 +556,37 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     setSelection({});
     setDiscountId("");
     setCustomDiscount("");
+    setApproval(null);
+    setApprovalReason("");
     dues.goToPage(1);
   }, [studentId, dues.goToPage]);
 
+  // Any change to the discount request invalidates a previously verified approval.
+  useEffect(() => {
+    setApproval(null);
+  }, [
+    studentId,
+    discountId,
+    customDiscount,
+    grossPaise,
+    approverId,
+    verifierId,
+    approvalReason,
+  ]);
+
   const amountForDue = useCallback(
     (due) => {
+      if (collectionDueStatus(due, paymentDate) === "paid") return 0;
       const entry = selection[idOf(due)];
       if (!entry?.checked) return 0;
       const entered = entry.amount === "" ? 0 : rupeesToPaise(entry.amount);
-      return clampPaise(entered, outstandingOf(due));
+      return clampPaise(entered, payableOf(due));
     },
-    [selection],
+    [paymentDate, selection],
   );
 
   const toggleDue = (due) => {
+    if (collectionDueStatus(due, paymentDate) === "paid") return;
     const key = idOf(due);
     setSelection((current) => {
       const next = { ...current };
@@ -399,7 +594,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
       else {
         next[key] = {
           checked: true,
-          amount: paiseToRupees(outstandingOf(due)),
+          amount: paiseToRupees(payableOf(due)),
         };
       }
       return next;
@@ -407,9 +602,10 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   };
 
   const setDueAmount = (due, raw) => {
+    if (collectionDueStatus(due, paymentDate) === "paid") return;
     const key = idOf(due);
     const numeric = Number(raw);
-    const maxRupees = Number(paiseToRupees(outstandingOf(due)));
+    const maxRupees = Number(paiseToRupees(payableOf(due)));
     const amount =
       raw === ""
         ? ""
@@ -426,8 +622,13 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   };
 
   const checkedDues = useMemo(
-    () => dues.rows.filter((due) => selection[idOf(due)]?.checked),
-    [dues.rows, selection],
+    () =>
+      dues.rows.filter(
+        (due) =>
+          collectionDueStatus(due, paymentDate) !== "paid" &&
+          selection[idOf(due)]?.checked,
+      ),
+    [dues.rows, paymentDate, selection],
   );
   const selectedDues = useMemo(
     () => checkedDues.filter((due) => amountForDue(due) > 0),
@@ -479,6 +680,10 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   );
   const netPaise = Math.max(0, Math.round(grossPaise - discountPaise));
   const maxCustomDiscountRupees = Number(paiseToRupees(grossPaise).toFixed(2));
+  const discountApprovalRequired =
+    discountPaise > 0 &&
+    (isCustomDiscount || Boolean(matchedRule?.rule?.requiresApproval));
+  const discountApprovalVerified = approval?.status === "verified";
 
   // Keep the entered amount inside the selected dues total even when the
   // selection changes after a discount was typed.
@@ -494,6 +699,69 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     selectedDues
       .map((due) => ({ dueId: idOf(due), amountPaise: amountForDue(due) }))
       .filter((item) => item.amountPaise > 0);
+
+  const approvalPayload = () => ({
+    studentId,
+    amountPaise: discountPaise,
+    ruleId: matchedRule ? idOf(matchedRule.rule) : null,
+    label: matchedRule ? matchedRule.rule.name : "Custom discount",
+    reason: approvalReason.trim(),
+    approverId,
+    verifierId,
+    idempotencyKey: newIdempotencyKey(),
+  });
+
+  const requestApproval = async () => {
+    if (!approverId || !verifierId || !approvalReason.trim()) {
+      toast.error("Choose an approver, verifier and reason first");
+      return;
+    }
+    if (approverId === verifierId) {
+      toast.error("Approver and verifier must be different people");
+      return;
+    }
+    setApprovalBusy(true);
+    try {
+      const result = await feeNewApi.createDiscountApproval(approvalPayload());
+      setApproval(result?.data ?? result);
+      toast.success("Discount approval request created");
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setApprovalBusy(false);
+    }
+  };
+
+  const actOnApproval = async (action) => {
+    if (!approval) return;
+    setApprovalBusy(true);
+    try {
+      const result = await feeNewApi[action](idOf(approval), {});
+      setApproval(result?.data ?? result);
+      toast.success(
+        action === "approveDiscountApproval"
+          ? "Discount approved — verification pending"
+          : "Discount verified",
+      );
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setApprovalBusy(false);
+    }
+  };
+
+  const refreshApproval = async () => {
+    if (!approval) return;
+    setApprovalBusy(true);
+    try {
+      const result = await feeNewApi.getDiscountApproval(idOf(approval));
+      setApproval(result?.data ?? result);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setApprovalBusy(false);
+    }
+  };
 
   const submit = async (event) => {
     event.preventDefault();
@@ -519,6 +787,10 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     }
     if (isCustomDiscount && requestedCustomPaise > grossPaise) {
       toast.error("Custom discount cannot exceed the selected dues total");
+      return;
+    }
+    if (discountApprovalRequired && !discountApprovalVerified) {
+      toast.error("Discount must be approved and verified before collection");
       return;
     }
     if (netPaise <= 0) {
@@ -548,9 +820,12 @@ function CollectFeeScreen({ meta, session, onCollected }) {
             amountPaise: discountPaise,
             ruleId: matchedRule ? idOf(matchedRule.rule) : null,
             label: matchedRule ? matchedRule.rule.name : "Custom discount",
+            ...(discountApprovalRequired
+              ? { approvalId: idOf(approval) }
+              : {}),
           }
         : null;
-      await feeNewApi.createCollection({
+      const result = await feeNewApi.createCollection({
         studentId,
         amountPaise: netPaise,
         mode: paymentMode,
@@ -568,9 +843,12 @@ function CollectFeeScreen({ meta, session, onCollected }) {
           discountPaise ? ` after ${formatPaise(discountPaise)} discount` : ""
         }`,
       );
+      setSuccessPayment(result?.data ?? result);
       setSelection({});
       setDiscountId("");
       setCustomDiscount("");
+      setApproval(null);
+      setApprovalReason("");
       setReferenceNo("");
       setUtrs([""]);
       setRemarks("");
@@ -582,9 +860,113 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     }
   };
 
+  const printReceipt = () => {
+    if (typeof window !== "undefined") window.print();
+  };
+
+  const saveReceipt = () => {
+    const receipt = successPayment || {};
+    const lines = [
+      `Receipt: ${receipt.receiptNo || ""}`,
+      `Student: ${studentLabel(findById(meta.students, receipt.studentId) || receipt.studentId)}`,
+      `Payment date: ${formatDateOnly(receipt.paymentDate)}`,
+      `Receipt date: ${formatDateOnly(receipt.createdAt)}`,
+      `Mode: ${receipt.paymentMode || ""}`,
+      `Gross: ${formatPaise(receipt.grossPaise || 0)}`,
+      `Late fee: ${formatPaise(receipt.lateFeePaise || 0)}`,
+      `Discount: ${formatPaise(receipt.discountPaise || 0)}`,
+      `Collected: ${formatPaise(receipt.amountPaise || 0)}`,
+      `UTR: ${(receipt.utrs || []).join(", ") || receipt.utr || "—"}`,
+    ];
+    const blob = new Blob([lines.join("\n")], {
+      type: "text/plain;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${receipt.receiptNo || "fee-receipt"}.txt`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  if (successPayment) {
+    const paidStudent = findById(meta.students, successPayment.studentId);
+    return (
+      <FeeNewCard
+        title="Payment successful"
+        description="The collection has been recorded. Print or save the receipt below."
+        actions={
+          <>
+            <FeeNewButton onClick={printReceipt}>
+              <Eye size={13} /> Print
+            </FeeNewButton>
+            <FeeNewButton onClick={saveReceipt}>
+              <Download size={13} /> Save receipt
+            </FeeNewButton>
+            <FeeNewButton
+              variant="primary"
+              onClick={() => {
+                setSuccessPayment(null);
+                setStudentId("");
+              }}
+            >
+              Collect another fee
+            </FeeNewButton>
+          </>
+        }
+      >
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-5 text-center">
+          <div className="text-3xl font-bold text-emerald-700">
+            {formatPaise(successPayment.amountPaise || 0)}
+          </div>
+          <div className="mt-1 text-xs font-semibold text-emerald-700">
+            Collected successfully
+          </div>
+          <div className="mt-1 text-[11px] text-slate-600">
+            Receipt {successPayment.receiptNo || "—"} ·{" "}
+            {studentLabel(paidStudent || successPayment.studentId)}
+          </div>
+        </div>
+        <div className="mt-4 grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <ReceiptField label="Payment date" value={formatDateOnly(successPayment.paymentDate)} />
+          <ReceiptField label="Receipt date" value={formatDateOnly(successPayment.createdAt)} />
+          <ReceiptField label="Mode" value={successPayment.paymentMode} />
+          <ReceiptField label="Reference / UTR" value={(successPayment.utrs || []).join(", ") || successPayment.referenceNo || successPayment.utr} />
+          <ReceiptField label="Gross" value={formatPaise(successPayment.grossPaise || 0)} />
+          <ReceiptField label="Late fee" value={formatPaise(successPayment.lateFeePaise || 0)} />
+          <ReceiptField label="Discount" value={formatPaise(successPayment.discountPaise || 0)} />
+          <ReceiptField label="Net collected" value={formatPaise(successPayment.amountPaise || 0)} />
+          {successPayment.discountApproval?.status &&
+            successPayment.discountApproval.status !== "not_required" && (
+              <>
+                <ReceiptField
+                  label="Discount approval"
+                  value={successPayment.discountApproval.status}
+                />
+                <ReceiptField
+                  label="Approved by"
+                  value={approvalActorLabel(successPayment.discountApproval.approver)}
+                />
+                <ReceiptField
+                  label="Verified by"
+                  value={approvalActorLabel(successPayment.discountApproval.verifier)}
+                />
+                <ReceiptField
+                  label="Approval reason"
+                  value={successPayment.discountApproval.reason}
+                />
+              </>
+            )}
+        </div>
+      </FeeNewCard>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      <FeeNewCard title="Collect Fee" description="Select dues — gross total, discount and payable amount are calculated automatically.">
+      <FeeNewCard title="Collect Fee" description="Select dues — gross total, discount, approval and payable amount are calculated automatically.">
         <div className="flex flex-wrap items-end gap-3 mb-4">
           <FeeNewField
             label="Student"
@@ -599,8 +981,22 @@ function CollectFeeScreen({ meta, session, onCollected }) {
               placeholder="Search student by name / mobile / class…"
             />
           </FeeNewField>
+          <FeeNewButton size="sm" onClick={() => setSearchOpen(true)}>
+            <Search size={13} /> Select student by search
+          </FeeNewButton>
           <FeeNewButton size="sm" onClick={dues.reload} disabled={!hasStudent}><Search size={13} /> Refresh dues</FeeNewButton>
         </div>
+
+        <StudentSearchModal
+          open={searchOpen}
+          students={meta.students}
+          classes={meta.classes}
+          onClose={() => setSearchOpen(false)}
+          onSelect={(id) => {
+            setStudentId(id);
+            setSearchOpen(false);
+          }}
+        />
 
         <form id="fee-new-collection-form" onSubmit={submit} className="space-y-4">
           <div className="border border-slate-200 rounded-lg overflow-hidden">
@@ -609,28 +1005,52 @@ function CollectFeeScreen({ meta, session, onCollected }) {
             </div>
             {hasStudent ? (
               <>
-                <FeeNewTable headers={["Select", "Head / Label", "Due date", "Outstanding", "Status", "Selected amount (editable)"]}>
+                <FeeNewTable
+                  headers={[
+                    "Select",
+                    "Head / Label",
+                    "Due date",
+                    "Total amount",
+                    "Outstanding",
+                    "Late fee",
+                    "Status",
+                    "Selected amount (editable)",
+                  ]}
+                  minWidth="min-w-[1020px]"
+                >
                   {dues.rows.map((due) => {
-                    const effective = effectiveDueStatus(due);
+                    const status = collectionDueStatus(due, paymentDate);
+                    const isPaid = status === "paid";
                     const isSelected = Boolean(selection[idOf(due)]?.checked);
+                    const lateFeePaise = paiseAmount(due?.lateFeePaise);
                     return (
                       <tr key={idOf(due)} className={isSelected ? "bg-indigo-50/40" : "hover:bg-slate-50/60"}>
                         <td className="px-3 py-2.5">
-                          <input type="checkbox" className="accent-[#4834b8] cursor-pointer" checked={isSelected} onChange={() => toggleDue(due)} />
+                          {isPaid ? (
+                            <span className="text-[10px] text-slate-300" title="Fully paid">—</span>
+                          ) : (
+                            <input type="checkbox" className="accent-[#4834b8] cursor-pointer" checked={isSelected} onChange={() => toggleDue(due)} />
+                          )}
                         </td>
                         <td className="px-3 py-2.5">
                           {headLabel(meta.heads, due, due.label || due.name || "Fee due")}
                         </td>
-                        <td className="px-3 py-2.5">{due.dueDate || "—"}</td>
+                        <td className="px-3 py-2.5">{formatDateOnly(due.dueDate || due.due_on)}</td>
+                        <td className="px-3 py-2.5">{formatPaise(totalAmountOf(due))}</td>
                         <td className="px-3 py-2.5 font-semibold">{formatPaise(outstandingOf(due))}</td>
-                        <td className="px-3 py-2.5"><FeeNewPill tone={statusTone(effective)}>{effective}</FeeNewPill></td>
+                        <td className={`px-3 py-2.5 ${lateFeePaise > 0 ? "font-semibold text-rose-600" : "text-slate-400"}`}>
+                          {formatPaise(lateFeePaise)}
+                        </td>
                         <td className="px-3 py-2.5">
-                          {isSelected ? (
+                          <FeeNewPill tone={COLLECTION_STATUS_TONES[status]}>{status}</FeeNewPill>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          {isSelected && !isPaid ? (
                             <div className="flex flex-col gap-1">
                               <input
                                 type="number"
                                 min="0"
-                                max={paiseToRupees(outstandingOf(due))}
+                                max={paiseToRupees(payableOf(due))}
                                 step="0.01"
                                 className={`${feeNewFieldClass} w-28`}
                                 value={selection[idOf(due)]?.amount ?? ""}
@@ -638,7 +1058,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
                                 aria-label={`Payable amount for ${headLabel(meta.heads, due, due.label || due.name || "fee due")}`}
                               />
                               <span className="text-[10px] text-slate-400">
-                                Max {formatPaise(outstandingOf(due))}
+                                Max {formatPaise(payableOf(due))}
                               </span>
                             </div>
                           ) : (
@@ -778,6 +1198,92 @@ function CollectFeeScreen({ meta, session, onCollected }) {
             </FeeNewField>
           </div>
 
+          {discountApprovalRequired && (
+            <section className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-slate-800">
+                    Discount approval required
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    Custom and approval-required discounts need an approver and a
+                    different verifier before collection.
+                  </div>
+                </div>
+                {approval && (
+                  <FeeNewPill tone={approvalStatusTone(approval.status)}>
+                    {approvalStatusLabel(approval.status)}
+                  </FeeNewPill>
+                )}
+              </div>
+
+              <div className="grid sm:grid-cols-3 gap-3">
+                <FeeNewField label="Approver" required>
+                  <select className={feeNewFieldClass} value={approverId} onChange={(event) => setApproverId(event.target.value)}>
+                    <option value="">Select approver</option>
+                    {employees.map((employee) => (
+                      <option key={idOf(employee)} value={idOf(employee)}>
+                        {employeeLabel(employee)}
+                      </option>
+                    ))}
+                  </select>
+                </FeeNewField>
+                <FeeNewField label="Verifier" required>
+                  <select className={feeNewFieldClass} value={verifierId} onChange={(event) => setVerifierId(event.target.value)}>
+                    <option value="">Select verifier</option>
+                    {employees.map((employee) => (
+                      <option key={idOf(employee)} value={idOf(employee)}>
+                        {employeeLabel(employee)}
+                      </option>
+                    ))}
+                  </select>
+                </FeeNewField>
+                <FeeNewField label="Reason" required>
+                  <input
+                    className={feeNewFieldClass}
+                    value={approvalReason}
+                    onChange={(event) => setApprovalReason(event.target.value)}
+                    placeholder="Why is this discount being granted?"
+                  />
+                </FeeNewField>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <FeeNewButton type="button" size="sm" onClick={requestApproval} disabled={approvalBusy || !studentId || discountPaise <= 0}>
+                  {approvalBusy ? "Working…" : "Request approval"}
+                </FeeNewButton>
+                {approval?.status === "pending_approval" && (
+                  <FeeNewButton type="button" size="sm" variant="primary" onClick={() => actOnApproval("approveDiscountApproval")} disabled={approvalBusy}>
+                    Approve
+                  </FeeNewButton>
+                )}
+                {approval?.status === "pending_verification" && (
+                  <FeeNewButton type="button" size="sm" variant="primary" onClick={() => actOnApproval("verifyDiscountApproval")} disabled={approvalBusy}>
+                    Verify
+                  </FeeNewButton>
+                )}
+                {approval && (
+                  <FeeNewButton type="button" size="sm" onClick={refreshApproval} disabled={approvalBusy}>
+                    Refresh status
+                  </FeeNewButton>
+                )}
+              </div>
+
+              {approval && (
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-lg border border-slate-200 bg-white p-3">
+                  <ReceiptField label="Requested by" value={approvalActorLabel(approval.requestedBy)} />
+                  <ReceiptField label="Approved by" value={approvalActorLabel(approval.approvedBy || approval.approverSnapshot)} />
+                  <ReceiptField label="Verified by" value={approvalActorLabel(approval.verifiedBy || approval.verifierSnapshot)} />
+                  <ReceiptField label="Reason" value={approval.reason || approvalReason} />
+                  <ReceiptField label="Approved at" value={formatReceiptDate(approval.approvedAt)} />
+                  <ReceiptField label="Verified at" value={formatReceiptDate(approval.verifiedAt)} />
+                  <ReceiptField label="Amount" value={formatPaise(approval.amountPaise)} />
+                  <ReceiptField label="Approval ID" value={idOf(approval)} />
+                </div>
+              )}
+            </section>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
               <span>{selectedDues.length} due(s) selected</span>
@@ -799,6 +1305,24 @@ const paiseAmount = (value) => {
   const amount = Number(value);
   if (!Number.isFinite(amount) || amount <= 0) return 0;
   return Math.round(amount);
+};
+
+const totalAmountOf = (due) =>
+  paiseAmount(
+    due?.totalPaise ??
+      due?.totalAmountPaise ??
+      due?.netPaise ??
+      due?.amountPaise ??
+      due?.outstandingPaise,
+  );
+
+const payableOf = (due) => {
+  for (const key of ["payablePaise", "totalPayablePaise"]) {
+    if (due?.[key] !== undefined && due?.[key] !== null) {
+      return paiseAmount(due[key]);
+    }
+  }
+  return outstandingOf(due);
 };
 
 const outstandingOf = (due) => {
@@ -865,16 +1389,21 @@ function PaymentsScreen({ meta }) {
         to={to}
         setTo={setTo}
       />
-      <FeeNewTable headers={["Date", "Receipt", "Student", "Mode", "Amount", "Reference", "Status"]}>
+      <FeeNewTable
+        headers={["Payment date", "Receipt date", "Receipt", "Student", "Mode", "Amount", "Late fee", "Reference", "Status"]}
+        minWidth="min-w-[1050px]"
+      >
         {payments.rows.map((row, index) => (
           <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
-            <td className="px-3 py-2.5">{row.paymentDate || String(row.createdAt || "").slice(0, 10) || "—"}</td>
+            <td className="px-3 py-2.5">{formatDateOnly(row.paymentDate)}</td>
+            <td className="px-3 py-2.5">{formatDateOnly(row.createdAt)}</td>
             <td className="px-3 py-2.5 font-semibold text-slate-800">{row.receiptNo || row.receiptNumber || idOf(row)}</td>
             <td className="px-3 py-2.5">{studentLabel(findById(meta.students, row.studentId) || row.studentId)}</td>
             <td className="px-3 py-2.5">{row.paymentMode || row.mode || "—"}</td>
             <td className="px-3 py-2.5">
               {row.amountPaise !== undefined ? formatPaise(row.amountPaise) : `₹${Number(row.amount || 0).toLocaleString("en-IN")}`}
             </td>
+            <td className="px-3 py-2.5">{formatPaise(paiseAmount(row.lateFeePaise))}</td>
             <td className="px-3 py-2.5 text-slate-500">{row.referenceNo || row.utr || "—"}</td>
             <td className="px-3 py-2.5"><FeeNewPill tone={statusTone(row.status || (row.cancelledAt ? "cancelled" : "paid"))}>{row.status || (row.cancelledAt ? "Cancelled" : "Paid")}</FeeNewPill></td>
           </tr>
@@ -909,6 +1438,20 @@ function ReceiptField({ label, value, className = "" }) {
   );
 }
 
+function approvalActorLabel(actor) {
+  if (!actor) return "—";
+  if (typeof actor === "string") return actor;
+  return String(
+    actor.name ||
+      actor.fullName ||
+      actor.staffId ||
+      actor.email ||
+      actor.role ||
+      actor.id ||
+      "",
+  ) || "—";
+}
+
 function ReceiptDetail({ detail, students = [], heads = [] }) {
   const allocations = Array.isArray(detail?.allocations) ? detail.allocations : [];
   const refunds = Array.isArray(detail?.refunds) ? detail.refunds : [];
@@ -916,6 +1459,7 @@ function ReceiptDetail({ detail, students = [], heads = [] }) {
   const grossPaise = detail?.grossPaise ?? detail?.amountPaise ?? 0;
   const discountPaise = detail?.discountPaise ?? 0;
   const netPaise = detail?.amountPaise ?? detail?.allocatedPaise ?? 0;
+  const lateFeePaise = detail?.lateFeePaise ?? 0;
   const refundedPaise = detail?.refundedPaise ?? 0;
   const cancelled =
     String(detail?.status || "").toLowerCase() === "cancelled" ||
@@ -926,21 +1470,29 @@ function ReceiptDetail({ detail, students = [], heads = [] }) {
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
         <ReceiptField label="Receipt no." value={detail?.receiptNo || detail?.receiptNumber} />
         <ReceiptField label="Student" value={studentLabel(student)} />
-        <ReceiptField label="Payment date" value={formatReceiptDate(detail?.paymentDate)} />
+        <ReceiptField label="Payment date" value={formatDateOnly(detail?.paymentDate)} />
+        <ReceiptField label="Receipt date" value={formatDateOnly(detail?.createdAt)} />
         <ReceiptField label="Mode" value={detail?.paymentMode || detail?.mode} />
         <ReceiptField label="Session" value={detail?.academicYear} />
         <ReceiptField label="Reference" value={detail?.referenceNo || detail?.utr} />
         <ReceiptField label="Status" value={detail?.status || (cancelled ? "cancelled" : "settled")} />
-        <ReceiptField label="Recorded" value={formatReceiptDate(detail?.createdAt)} />
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-lg border border-slate-200 p-3">
           <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
             Gross total
           </div>
           <div className="mt-1 text-sm font-bold text-slate-800">
             {formatPaise(grossPaise)}
+          </div>
+        </div>
+        <div className="rounded-lg border border-rose-200 bg-rose-50/40 p-3">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-rose-500">
+            Late fee
+          </div>
+          <div className="mt-1 text-sm font-bold text-rose-700">
+            {formatPaise(lateFeePaise)}
           </div>
         </div>
         <div className="rounded-lg border border-slate-200 p-3">
@@ -971,6 +1523,51 @@ function ReceiptDetail({ detail, students = [], heads = [] }) {
         </div>
       </div>
 
+      {detail?.discountApproval?.status &&
+        detail.discountApproval.status !== "not_required" && (
+          <section className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-800">
+                Discount approval trail
+              </div>
+              <FeeNewPill tone={approvalStatusTone(detail.discountApproval.status)}>
+                {approvalStatusLabel(detail.discountApproval.status)}
+              </FeeNewPill>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <ReceiptField
+                label="Requested by"
+                value={approvalActorLabel(detail.discountApproval.requester)}
+              />
+              <ReceiptField
+                label="Approved by"
+                value={approvalActorLabel(detail.discountApproval.approver)}
+              />
+              <ReceiptField
+                label="Verified by"
+                value={approvalActorLabel(detail.discountApproval.verifier)}
+              />
+              <ReceiptField label="Reason" value={detail.discountApproval.reason} />
+              <ReceiptField
+                label="Approved at"
+                value={formatReceiptDate(detail.discountApproval.approvedAt)}
+              />
+              <ReceiptField
+                label="Verified at"
+                value={formatReceiptDate(detail.discountApproval.verifiedAt)}
+              />
+              <ReceiptField
+                label="Approval ID"
+                value={idOf(detail.discountApproval.approvalId)}
+              />
+              <ReceiptField
+                label="Discount amount"
+                value={formatPaise(discountPaise)}
+              />
+            </div>
+          </section>
+        )}
+
       <section className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-bold text-slate-800">Fee head allocations</h3>
@@ -979,32 +1576,45 @@ function ReceiptDetail({ detail, students = [], heads = [] }) {
           </span>
         </div>
         {allocations.length > 0 ? (
-          <FeeNewTable headers={["Fee head", "Due date", "Allocated", "Refunded", "Net"]} minWidth="min-w-[620px]">
-            {allocations.map((item, index) => (
-              <tr key={idOf(item) || index} className="hover:bg-slate-50/60">
-                <td className="px-3 py-2.5">
-                  <div className="font-semibold text-slate-800">
-                    {headLabel(heads, item, "Fee head")}
-                  </div>
-                  {item.dueLabel && (
-                    <div className="text-[10px] text-slate-400">{item.dueLabel}</div>
-                  )}
-                </td>
-                <td className="px-3 py-2.5">{formatReceiptDate(item.dueDate)}</td>
-                <td className="px-3 py-2.5">{formatPaise(item.amountPaise ?? item.amount ?? 0)}</td>
-                <td className="px-3 py-2.5">{formatPaise(item.refundedPaise || 0)}</td>
-                <td className="px-3 py-2.5 font-semibold">
-                  {formatPaise(
-                    item.netPaise ??
-                      Math.max(
-                        0,
-                        Number(item.amountPaise ?? item.amount ?? 0) -
-                          Number(item.refundedPaise || 0),
-                      ),
-                  )}
-                </td>
-              </tr>
-            ))}
+          <FeeNewTable
+            headers={["Fee head", "Due date", "Base", "Late fee", "Discount", "Allocated", "Refunded (base / late)", "Net"]}
+            minWidth="min-w-[1060px]"
+          >
+            {allocations.map((item, index) => {
+              const baseRefund = paiseAmount(item.refundedPaise);
+              const lateRefund = paiseAmount(item.lateFeeRefundedPaise);
+              return (
+                <tr key={idOf(item) || index} className="hover:bg-slate-50/60">
+                  <td className="px-3 py-2.5">
+                    <div className="font-semibold text-slate-800">
+                      {headLabel(heads, item, "Fee head")}
+                    </div>
+                    {item.dueLabel && (
+                      <div className="text-[10px] text-slate-400">{item.dueLabel}</div>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5">{formatDateOnly(item.dueDate)}</td>
+                  <td className="px-3 py-2.5">{formatPaise(paiseAmount(item.basePaise))}</td>
+                  <td className="px-3 py-2.5">{formatPaise(paiseAmount(item.lateFeePaise))}</td>
+                  <td className="px-3 py-2.5">{formatPaise(paiseAmount(item.discountPaise))}</td>
+                  <td className="px-3 py-2.5">{formatPaise(paiseAmount(item.amountPaise ?? item.amount ?? 0))}</td>
+                  <td className="px-3 py-2.5 text-rose-600">
+                    {formatPaise(baseRefund)} / {formatPaise(lateRefund)}
+                  </td>
+                  <td className="px-3 py-2.5 font-semibold">
+                    {formatPaise(
+                      item.netPaise ??
+                        Math.max(
+                          0,
+                          paiseAmount(item.amountPaise ?? item.amount ?? 0) -
+                            baseRefund -
+                            lateRefund,
+                        ),
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </FeeNewTable>
         ) : (
           <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 p-3 text-[11px] text-slate-500">
@@ -1122,11 +1732,15 @@ function ReceiptsScreen({ meta }) {
         to={to}
         setTo={setTo}
       />
-      <FeeNewTable headers={["Receipt no.", "Date", "Student", "Amount", "Mode", "Status", "Actions"]}>
+      <FeeNewTable
+        headers={["Receipt no.", "Payment date", "Receipt date", "Student", "Amount", "Mode", "Status", "Actions"]}
+        minWidth="min-w-[1050px]"
+      >
         {receipts.rows.map((row, index) => (
           <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
             <td className="px-3 py-2.5 font-semibold text-slate-800">{row.receiptNo || row.receiptNumber || idOf(row)}</td>
-            <td className="px-3 py-2.5">{row.paymentDate || String(row.createdAt || "").slice(0, 10) || "—"}</td>
+            <td className="px-3 py-2.5">{formatDateOnly(row.paymentDate)}</td>
+            <td className="px-3 py-2.5">{formatDateOnly(row.createdAt)}</td>
             <td className="px-3 py-2.5">{studentLabel(findById(meta.students, row.studentId) || row.studentId)}</td>
             <td className="px-3 py-2.5">
               {row.amountPaise !== undefined ? formatPaise(row.amountPaise) : `₹${Number(row.amount || 0).toLocaleString("en-IN")}`}

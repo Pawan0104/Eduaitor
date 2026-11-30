@@ -10,6 +10,7 @@ import FeeNewAssignment from "../models/feeNewAssignment.js";
 import FeeNewAuditLog from "../models/feeNewAuditLog.js";
 import FeeNewConcession from "../models/feeNewConcession.js";
 import FeeNewCounter from "../models/feeNewCounter.js";
+import FeeNewDiscountApproval from "../models/feeNewDiscountApproval.js";
 import FeeNewDiscountRule from "../models/feeNewDiscountRule.js";
 import FeeNewDue from "../models/feeNewDue.js";
 import FeeNewGroup from "../models/feeNewGroup.js";
@@ -94,11 +95,76 @@ async function findOwned(Model, id, schoolId, label, session = null) {
   return doc;
 }
 
-/** Status is derived from dueDate + outstandingPaise (never from client input). */
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
+const LATE_FEE_PERIOD_DAYS = { daily: 1, weekly: 7, monthly: 30 };
+
+const asOfDate = (value) => {
+  const date = value ? new Date(value) : new Date();
+  return Number.isNaN(date.getTime()) ? new Date() : date;
+};
+
+const utcDay = (value) => {
+  const date = new Date(value);
+  return Date.UTC(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate(),
+  );
+};
+
+/** Whole overdue days, counted from the calendar day after the due date. */
+export function lateFeeOverdueDays(due, asOf = new Date()) {
+  if (!due?.dueDate || String(due?.status || "").toLowerCase() === "cancelled") {
+    return 0;
+  }
+  const dueTime = utcDay(due.dueDate);
+  const nowTime = utcDay(asOfDate(asOf));
+  if (!Number.isFinite(dueTime)) return 0;
+  return Math.max(0, Math.floor((nowTime - dueTime) / DAY_IN_MS));
+}
+
+/**
+ * Accrued late fee from the frozen structure line. `amountPaise` is charged
+ * once per configured period (daily / weekly / 30-day month).
+ */
+export function lateFeeAssessmentPaise(due, asOf = new Date()) {
+  if (!due?.lateFee?.enabled) return 0;
+  const amountPaise = Number(due.lateFee.amountPaise || 0);
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return 0;
+  const frequency = String(due.lateFee.frequency || "monthly").toLowerCase();
+  const periodDays = LATE_FEE_PERIOD_DAYS[frequency] || 30;
+  const days = lateFeeOverdueDays(due, asOf);
+  if (days <= 0) return 0;
+  return amountPaise * Math.ceil(days / periodDays);
+}
+
+/** Late fee still payable after waivers, collections and refunds. */
+export function lateFeePayablePaise(due, asOf = new Date()) {
+  const assessed = lateFeeAssessmentPaise(due, asOf);
+  const waived = Number(due?.lateFeeWaivedPaise || 0);
+  const paid = Number(due?.lateFeePaidPaise || 0);
+  const refunded = Number(due?.lateFeeRefundedPaise || 0);
+  return Math.max(0, assessed - waived - paid + refunded);
+}
+
+/** Base balance only. Assignment discounts are frozen into `netPaise`. */
+export function baseOutstandingPaise(due) {
+  return Math.max(
+    0,
+    Number(due?.netPaise || 0) -
+      Number(due?.concessionPaise || 0) -
+      Number(due?.paidPaise || 0) +
+      Number(due?.refundedPaise || 0),
+  );
+}
+
+/** Status is derived from the payable balance + dueDate (never client input). */
 export function deriveDueStatus(due) {
   const outstanding = Number(due.outstandingPaise || 0);
-  const paid = Number(due.paidPaise || 0);
-  const refunded = Number(due.refundedPaise || 0);
+  const paid =
+    Number(due.paidPaise || 0) + Number(due.lateFeePaidPaise || 0);
+  const refunded =
+    Number(due.refundedPaise || 0) + Number(due.lateFeeRefundedPaise || 0);
   if (outstanding <= 0) return "paid";
   const dueDate = due.dueDate ? new Date(due.dueDate).getTime() : NaN;
   if (Number.isFinite(dueDate) && dueDate < Date.now()) return "overdue";
@@ -106,30 +172,52 @@ export function deriveDueStatus(due) {
   return "pending";
 }
 
-/**
- * Authoritative due balance. Assignment discounts are already frozen into
- * `netPaise`; student concessions are subtracted separately so they can be
- * reversed without regenerating dues.
- */
-export function dueOutstandingPaise(due) {
-  return Math.max(
-    0,
-    Number(due.netPaise || 0) -
-      Number(due.concessionPaise || 0) -
-      Number(due.paidPaise || 0) +
-      Number(due.refundedPaise || 0),
-  );
+/** Authoritative payable balance: base dues + unpaid assessed late fee. */
+export function dueOutstandingPaise(due, asOf = new Date()) {
+  return baseOutstandingPaise(due) + lateFeePayablePaise(due, asOf);
 }
 
-/** Persist the derived balance and status for one due. */
-async function syncDueAmounts(due, session = null) {
+/** Response shape used by listDues; keeps stored balances in sync with time. */
+export function serializeDue(due, asOf = new Date()) {
+  const plain = typeof due.toObject === "function" ? due.toObject() : { ...due };
+  const lateFeeDays = lateFeeOverdueDays(plain, asOf);
+  const lateFeeAssessedPaise = lateFeeAssessmentPaise(plain, asOf);
+  const lateFeePaise = lateFeePayablePaise(plain, asOf);
+  const dueBaseOutstandingPaise = baseOutstandingPaise(plain);
+  const outstandingPaise = dueBaseOutstandingPaise + lateFeePaise;
+  return {
+    ...plain,
+    lateFeeDays,
+    lateFeeAssessedPaise,
+    lateFeePaise,
+    baseOutstandingPaise: dueBaseOutstandingPaise,
+    outstandingPaise,
+    payablePaise: outstandingPaise,
+    status: deriveDueStatus({ ...plain, outstandingPaise }),
+  };
+}
+
+/** Persist the derived balance, late-fee snapshot and status for one due. */
+async function syncDueAmounts(due, session = null, asOf = new Date()) {
   const plain =
     typeof due.toObject === "function" ? due.toObject() : { ...due };
-  const outstandingPaise = dueOutstandingPaise(plain);
+  const assessed = lateFeeAssessmentPaise(plain, asOf);
+  const days = lateFeeOverdueDays(plain, asOf);
+  const dueBaseOutstandingPaise = baseOutstandingPaise(plain);
+  const outstandingPaise = dueBaseOutstandingPaise + lateFeePayablePaise(plain, asOf);
   const status = deriveDueStatus({ ...plain, outstandingPaise });
   await FeeNewDue.updateOne(
     { _id: due._id, schoolId: due.schoolId },
-    { $set: { outstandingPaise, status } },
+    {
+      $set: {
+        baseOutstandingPaise: dueBaseOutstandingPaise,
+        lateFeeAssessedPaise: assessed,
+        lateFeeDays: days,
+        lateFeeLastAssessedOn: asOfDate(asOf),
+        outstandingPaise,
+        status,
+      },
+    },
     opts(session),
   );
   return outstandingPaise;
@@ -1278,17 +1366,23 @@ export async function generateDues(req, body = {}) {
         if (!plan.lines.length) throw badRequest("Installment plan has no lines");
       }
 
-      const enrollments = await eligibleEnrollments(
-        schoolId,
-        assignment.studentId,
-        session,
-      );
+      const [enrollments, student] = await Promise.all([
+        eligibleEnrollments(schoolId, assignment.studentId, session),
+        Student.findOne(
+          { _id: assignment.studentId, schoolId },
+          "feeBatch",
+          opts(session),
+        ).lean(),
+      ]);
+      const feeBatch = String(student?.feeBatch || "New");
       const selectedIds = assignment.optionalHeadIds.length
         ? new Set(assignment.optionalHeadIds.map(String))
         : null;
-      const headLines = assignment.snapshot.lines.filter(
-        (line) => !selectedIds || selectedIds.has(String(line.headId)),
-      );
+      const headLines = assignment.snapshot.lines.filter((line) => {
+        const appliesTo = String(line.appliesTo || "All");
+        if (appliesTo !== "All" && appliesTo !== feeBatch) return false;
+        return !selectedIds || selectedIds.has(String(line.headId));
+      });
       const rows = plan
         ? resolvePlanAmounts({ plan, assignment, headLines, enrollments })
         : resolveStructureRows({ assignment, headLines, enrollments });
@@ -1331,8 +1425,15 @@ export async function generateDues(req, body = {}) {
                 amountPaise: 0,
                 frequency: "monthly",
               },
+              lateFeeAssessedPaise: 0,
+              lateFeeDays: 0,
+              lateFeeLastAssessedOn: null,
+              lateFeePaidPaise: 0,
+              lateFeeWaivedPaise: 0,
+              lateFeeRefundedPaise: 0,
               paidPaise: 0,
               refundedPaise: 0,
+              baseOutstandingPaise: outstanding,
               outstandingPaise: outstanding,
               status: "pending",
             },
@@ -1349,15 +1450,9 @@ export async function generateDues(req, body = {}) {
       null,
       opts(session),
     );
-    const bulk = dues
-      .map((due) => ({
-        updateOne: {
-          filter: { _id: due._id, schoolId },
-          update: { $set: { status: deriveDueStatus(due) } },
-        },
-      }))
-      .filter((op) => op.updateOne.update.$set.status);
-    if (bulk.length) await FeeNewDue.bulkWrite(bulk, opts(session));
+    for (const due of dues) {
+      await syncDueAmounts(due, session);
+    }
 
     await writeFeeNewAudit(req, {
       action: "dues_generated",
@@ -1368,6 +1463,32 @@ export async function generateDues(req, body = {}) {
 
     return { generated, skipped, assignments: assignmentIds.length };
   });
+}
+
+const staffApprovalSnapshot = (staff) => ({
+  id: String(staff?._id || ""),
+  staffId: String(staff?.staffId || ""),
+  role: String(staff?.staffRoleCustom || staff?.staffRole || ""),
+  name: String(staff?.fullName || ""),
+  email: String(staff?.email || ""),
+});
+
+async function findActiveApprovalStaff(schoolId, id, label) {
+  const staff = await Staff.findOne(
+    { _id: requireObjectId(id, label), schoolId, status: "Active" },
+    "fullName email staffRole staffRoleCustom staffId",
+  ).lean();
+  if (!staff) throw badRequest(`${label} is not an active employee of this school`);
+  return staff;
+}
+
+function assertDiscountApprovalActor(req, approval, field) {
+  if (req?.user?.role === "school_admin") return;
+  const actorId = String(req?.user?.staff_id || req?.user?._id || "");
+  const targetId = String(approval?.[field] || "");
+  if (!actorId || actorId !== targetId) {
+    throw forbidden(`Only the selected ${field === "approverId" ? "approver" : "verifier"} can perform this action`);
+  }
 }
 
 /** Collection with counter + payment + allocations + dues + audit in one txn. */
@@ -1439,6 +1560,7 @@ export async function collectFee(req, body = {}) {
   }
 
   let discountRuleId = null;
+  let discountRequiresApproval = false;
   if (discountInput.ruleId) {
     discountRuleId = requireObjectId(discountInput.ruleId, "discount ruleId");
     const rule = await FeeNewDiscountRule.findOne({
@@ -1446,13 +1568,40 @@ export async function collectFee(req, body = {}) {
       schoolId,
       active: true,
     })
-      .select("_id")
+      .select("_id name requiresApproval")
       .lean();
     if (!rule) throw badRequest("Discount rule is invalid or inactive");
+    discountRequiresApproval = Boolean(rule.requiresApproval);
   }
   let discountLabel = String(
     discountInput.label || discountInput.reason || "",
   ).trim();
+
+  const approvalRequired =
+    discountPaise > 0 && (!discountRuleId || discountRequiresApproval);
+  let discountApproval = null;
+  if (approvalRequired) {
+    const approvalId = requireObjectId(
+      discountInput.approvalId,
+      "discount approvalId",
+    );
+    discountApproval = await FeeNewDiscountApproval.findOne({
+      _id: approvalId,
+      schoolId,
+      studentId,
+      status: "verified",
+      paymentId: null,
+    }).lean();
+    if (!discountApproval) {
+      throw badRequest("Discount must be approved and verified before collection");
+    }
+    if (discountApproval.amountPaise !== discountPaise) {
+      throw badRequest("Discount approval amount does not match this collection");
+    }
+    if (String(discountApproval.ruleId || "") !== String(discountRuleId || "")) {
+      throw badRequest("Discount approval does not match the selected discount");
+    }
+  }
 
   let amountPaise = grossPaise - discountPaise;
 
@@ -1470,7 +1619,7 @@ export async function collectFee(req, body = {}) {
     }
     const dueMap = new Map(dues.map((due) => [String(due._id), due]));
     const availablePaise = dues.reduce(
-      (total, due) => total + dueOutstandingPaise(due),
+      (total, due) => total + dueOutstandingPaise(due, paymentDate),
       0,
     );
     if (availablePaise < grossPaise) {
@@ -1544,6 +1693,29 @@ export async function collectFee(req, body = {}) {
       discountLabel = rule.name;
     }
 
+    if (approvalRequired) {
+      discountApproval = await FeeNewDiscountApproval.findOne(
+        {
+          _id: discountApproval._id,
+          schoolId,
+          studentId,
+          status: "verified",
+          paymentId: null,
+        },
+        null,
+        opts(session),
+      );
+      if (!discountApproval) {
+        throw conflict("Discount approval is no longer valid; refresh and retry");
+      }
+      if (discountApproval.amountPaise !== discountPaise) {
+        throw badRequest("Discount approval amount does not match this collection");
+      }
+      if (String(discountApproval.ruleId || "") !== String(discountRuleId || "")) {
+        throw badRequest("Discount approval does not match the selected discount");
+      }
+    }
+
     amountPaise = grossPaise - discountPaise;
     if (amountPaise <= 0) {
       throw badRequest("Collection amount must be greater than zero after discount");
@@ -1575,6 +1747,22 @@ export async function collectFee(req, body = {}) {
       discountPaise,
       discountRuleId,
       discountLabel,
+      discountApprovalId: discountApproval?._id || null,
+      discountApproval: approvalRequired
+        ? {
+            approvalId: discountApproval._id,
+            source: discountApproval.source,
+            reason: discountApproval.reason,
+            requester: discountApproval.requestedBy,
+            approver: discountApproval.approvedBy,
+            verifier: discountApproval.verifiedBy,
+            approvedAt: discountApproval.approvedAt,
+            verifiedAt: discountApproval.verifiedAt,
+            status: "verified",
+          }
+        : { status: "not_required" },
+      basePaise: 0,
+      lateFeePaise: 0,
       amountPaise,
       allocatedPaise: amountPaise,
       refundedPaise: 0,
@@ -1593,32 +1781,69 @@ export async function collectFee(req, body = {}) {
     await payment.save(opts(session));
 
     const updatedDues = [];
+    let collectedBasePaise = 0;
+    let collectedLateFeePaise = 0;
     for (let index = 0; index < dueIds.length; index += 1) {
       const dueId = dueIds[index];
       const grossAmount = allocationAmounts[index];
       const discountShare = discountShares[index];
-      const netAmount = grossAmount - discountShare;
       const due = dueMap.get(String(dueId));
+
+      // Settle assessed late fee first; any remainder reduces the base due.
+      const lateAvailable = lateFeePayablePaise(due, paymentDate);
+      const baseAvailable = baseOutstandingPaise(due);
+      if (grossAmount > baseAvailable + lateAvailable) {
+        throw conflict(`Due ${dueId} outstanding amount changed`);
+      }
+      const lateGross = Math.min(grossAmount, lateAvailable);
+      const baseGross = grossAmount - lateGross;
+
+      let discountRemaining = discountShare;
+      const baseDiscount = Math.min(discountRemaining, baseGross);
+      discountRemaining -= baseDiscount;
+      const lateDiscount = Math.min(discountRemaining, lateGross);
+      discountRemaining -= lateDiscount;
+      if (discountRemaining > 0) {
+        throw badRequest("Discount allocation exceeded the selected amount");
+      }
+
+      const baseNet = baseGross - baseDiscount;
+      const lateNet = lateGross - lateDiscount;
+      const netAmount = baseNet + lateNet;
+      collectedBasePaise += baseGross;
+      collectedLateFeePaise += lateGross;
 
       const updated = await FeeNewDue.findOneAndUpdate(
         {
           _id: dueId,
           schoolId,
           studentId,
-          outstandingPaise: { $gte: grossAmount },
+          netPaise: Number(due.netPaise),
+          concessionPaise: Number(due.concessionPaise || 0),
+          paidPaise: Number(due.paidPaise || 0),
+          refundedPaise: Number(due.refundedPaise || 0),
+          lateFeePaidPaise: Number(due.lateFeePaidPaise || 0),
+          lateFeeWaivedPaise: Number(due.lateFeeWaivedPaise || 0),
+          lateFeeRefundedPaise: Number(due.lateFeeRefundedPaise || 0),
         },
         {
           $inc: {
-            paidPaise: netAmount,
-            concessionPaise: discountShare,
-            outstandingPaise: -grossAmount,
+            paidPaise: baseNet,
+            concessionPaise: baseDiscount,
+            lateFeePaidPaise: lateNet,
+            lateFeeWaivedPaise: lateDiscount,
+          },
+          $set: {
+            lateFeeAssessedPaise: lateFeeAssessmentPaise(due, paymentDate),
+            lateFeeDays: lateFeeOverdueDays(due, paymentDate),
+            lateFeeLastAssessedOn: paymentDate,
           },
         },
         { new: true, ...opts(session) },
       );
       if (!updated) throw conflict(`Due ${dueId} outstanding amount changed`);
 
-      const outstanding = await syncDueAmounts(updated, session);
+      const outstanding = await syncDueAmounts(updated, session, paymentDate);
       const status = deriveDueStatus({
         ...updated.toObject(),
         outstandingPaise: outstanding,
@@ -1626,6 +1851,8 @@ export async function collectFee(req, body = {}) {
       updatedDues.push({
         dueId,
         grossPaise: grossAmount,
+        basePaise: baseGross,
+        lateFeePaise: lateGross,
         discountPaise: discountShare,
         amountPaise: netAmount,
         status,
@@ -1641,7 +1868,10 @@ export async function collectFee(req, body = {}) {
           dueId,
           headId: due.headId,
           amountPaise: netAmount,
+          basePaise: baseNet,
+          lateFeePaise: lateNet,
           refundedPaise: 0,
+          lateFeeRefundedPaise: 0,
           netPaise: netAmount,
           status: "active",
         });
@@ -1649,17 +1879,43 @@ export async function collectFee(req, body = {}) {
       }
     }
 
+    if (collectedBasePaise || collectedLateFeePaise) {
+      await FeeNewPayment.updateOne(
+        { _id: payment._id, schoolId },
+        { $set: { basePaise: collectedBasePaise, lateFeePaise: collectedLateFeePaise } },
+        opts(session),
+      );
+      payment.basePaise = collectedBasePaise;
+      payment.lateFeePaise = collectedLateFeePaise;
+    }
+
+    if (discountApproval) {
+      await FeeNewDiscountApproval.updateOne(
+        { _id: discountApproval._id, schoolId, status: "verified" },
+        {
+          $set: {
+            status: "applied",
+            paymentId: payment._id,
+            paymentReceiptNo: receiptNo,
+          },
+        },
+        opts(session),
+      );
+    }
+
     await writeFeeNewAudit(req, {
       action: "collection_created",
       entityType: "FeeNewPayment",
       entityId: payment._id,
-      summary: `Collected ${amountPaise} paise (gross ${grossPaise}, discount ${discountPaise}) via receipt ${receiptNo}`,
+      summary: `Collected ${amountPaise} paise (gross ${grossPaise}, base ${collectedBasePaise}, late fee ${collectedLateFeePaise}, discount ${discountPaise}) via receipt ${receiptNo}`,
     }, session);
 
     return {
       ...payment.toObject(),
       allocations: updatedDues,
       grossPaise,
+      basePaise: collectedBasePaise,
+      lateFeePaise: collectedLateFeePaise,
       discountPaise,
       amountPaise,
     };
@@ -1719,7 +1975,10 @@ async function validateRefundRequest({
   for (let index = 0; index < requestedIds.length; index += 1) {
     const allocation = allocationMap.get(String(requestedIds[index]));
     if (!allocation) throw badRequest("Refund allocation not found for this payment");
-    const available = Number(allocation.amountPaise) - Number(allocation.refundedPaise);
+    const available =
+      Number(allocation.amountPaise) -
+      Number(allocation.refundedPaise) -
+      Number(allocation.lateFeeRefundedPaise || 0);
     if (requestedAmounts[index] > available) {
       throw badRequest("Refund amount exceeds allocation net paid");
     }
@@ -1863,21 +2122,38 @@ export async function approveRefund(req, id, body = {}) {
     for (let index = 0; index < validated.requestedIds.length; index += 1) {
       const allocation = validated.allocationMap.get(String(validated.requestedIds[index]));
       const amount = validated.requestedAmounts[index];
+      const availableLateRefund = Math.max(
+        0,
+        Number(allocation.lateFeePaise || 0) -
+          Number(allocation.lateFeeRefundedPaise || 0),
+      );
+      const lateRefund = Math.min(amount, availableLateRefund);
+      const baseRefund = amount - lateRefund;
+
       const updatedAllocation = await FeeNewPaymentAllocation.findOneAndUpdate(
         {
           _id: validated.requestedIds[index],
           schoolId,
           paymentId: refund.paymentId,
           refundedPaise: { $lte: Number(allocation.amountPaise) - amount },
+          lateFeeRefundedPaise: {
+            $lte: Number(allocation.lateFeePaise || 0) - lateRefund,
+          },
         },
-        { $inc: { refundedPaise: amount } },
+        {
+          $inc: {
+            refundedPaise: baseRefund,
+            lateFeeRefundedPaise: lateRefund,
+          },
+        },
         { new: true, ...opts(session) },
       );
       if (!updatedAllocation) throw conflict("Allocation refund state changed");
 
       const netPaise =
         Number(updatedAllocation.amountPaise) -
-        Number(updatedAllocation.refundedPaise);
+        Number(updatedAllocation.refundedPaise) -
+        Number(updatedAllocation.lateFeeRefundedPaise || 0);
       const allocationStatus =
         refund.type === "reversal"
           ? "reversed"
@@ -1892,24 +2168,11 @@ export async function approveRefund(req, id, body = {}) {
 
       const updatedDue = await FeeNewDue.findOneAndUpdate(
         { _id: updatedAllocation.dueId, schoolId },
-        { $inc: { refundedPaise: amount } },
+        { $inc: { refundedPaise: baseRefund, lateFeeRefundedPaise: lateRefund } },
         { new: true, ...opts(session) },
       );
       if (!updatedDue) throw conflict("Linked due not found");
-      const outstanding = dueOutstandingPaise(updatedDue);
-      await FeeNewDue.updateOne(
-        { _id: updatedDue._id, schoolId },
-        {
-          $set: {
-            outstandingPaise: outstanding,
-            status: deriveDueStatus({
-              ...updatedDue.toObject(),
-              outstandingPaise: outstanding,
-            }),
-          },
-        },
-        opts(session),
-      );
+      await syncDueAmounts(updatedDue, session);
     }
 
     await FeeNewPayment.updateOne(
@@ -2012,6 +2275,202 @@ export async function cancelReceipt(req, id, body = {}) {
 
 /* â”€â”€â”€ Student concessions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
+/* ─── Discount approval / verification ─────────────────────────── */
+
+async function approvalActorFromReq(req, schoolId) {
+  const actor = actorFromReq(req);
+  const rawId = String(req?.user?.staff_id || req?.user?._id || "");
+  if (rawId && mongoose.Types.ObjectId.isValid(rawId)) {
+    const staff = await Staff.findOne(
+      { _id: rawId, schoolId, status: "Active" },
+      "fullName email staffRole staffRoleCustom staffId",
+    ).lean();
+    if (staff) return staffApprovalSnapshot(staff);
+  }
+  return {
+    id: String(actor.id || ""),
+    staffId: "",
+    role: String(actor.role || ""),
+    name: String(actor.name || ""),
+    email: String(actor.email || ""),
+  };
+}
+
+/** Request approval for a custom/rule discount before collecting it. */
+export async function createDiscountApproval(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const studentId = requireObjectId(body.studentId, "studentId");
+  const amountPaise = parseMoneyAmount(body);
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    throw badRequest("Discount amount must be greater than zero");
+  }
+  const reason = requireString(body.reason, "reason", { max: 300 });
+  const idempotencyKey = requireString(body.idempotencyKey, "idempotencyKey", {
+    max: 180,
+  });
+  const ruleId = optionalObjectId(body.ruleId, "ruleId");
+  const source = ruleId ? "rule" : "custom";
+
+  const [student, approver, verifier] = await Promise.all([
+    Student.findOne({ _id: studentId, schoolId }, "_id").lean(),
+    findActiveApprovalStaff(schoolId, body.approverId, "approverId"),
+    findActiveApprovalStaff(schoolId, body.verifierId, "verifierId"),
+  ]);
+  if (!student) throw badRequest("Student not found for this school");
+  if (String(approver._id) === String(verifier._id)) {
+    throw badRequest("Approver and verifier must be different employees");
+  }
+  if (ruleId) {
+    const rule = await FeeNewDiscountRule.findOne({
+      _id: ruleId,
+      schoolId,
+      active: true,
+    })
+      .select("_id name")
+      .lean();
+    if (!rule) throw badRequest("Discount rule is invalid or inactive");
+  }
+  if (await FeeNewDiscountApproval.findOne({ schoolId, idempotencyKey })) {
+    throw conflict("idempotencyKey already used");
+  }
+
+  const doc = new FeeNewDiscountApproval({
+    schoolId,
+    academicYear: year,
+    studentId,
+    amountPaise,
+    source,
+    ruleId,
+    label: String(body.label || "").trim(),
+    reason,
+    idempotencyKey,
+    approverId: approver._id,
+    approverSnapshot: staffApprovalSnapshot(approver),
+    verifierId: verifier._id,
+    verifierSnapshot: staffApprovalSnapshot(verifier),
+    requestedBy: await approvalActorFromReq(req, schoolId),
+    status: "pending_approval",
+  });
+  await doc.save();
+
+  await writeFeeNewAudit(req, {
+    action: "discount_approval_requested",
+    entityType: "FeeNewDiscountApproval",
+    entityId: doc._id,
+    summary: `Discount approval requested for ${amountPaise} paise; approver ${approver.fullName}, verifier ${verifier.fullName}`,
+  });
+  return doc;
+}
+
+export async function approveDiscountApproval(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeNewDiscountApproval.findOne({
+    _id: requireObjectId(id, "approvalId"),
+    schoolId,
+  });
+  if (!doc) throw notFound("Discount approval not found");
+  if (doc.status !== "pending_approval") {
+    throw conflict("This discount request is not awaiting approval");
+  }
+  assertDiscountApprovalActor(req, doc, "approverId");
+
+  doc.status = "pending_verification";
+  doc.approvedBy = await approvalActorFromReq(req, schoolId);
+  doc.approvedAt = new Date();
+  doc.rejectionReason = "";
+  await doc.save();
+
+  await writeFeeNewAudit(req, {
+    action: "discount_approved",
+    entityType: "FeeNewDiscountApproval",
+    entityId: doc._id,
+    summary: `Approved discount of ${doc.amountPaise} paise for student ${doc.studentId}`,
+  });
+  return doc;
+}
+
+export async function verifyDiscountApproval(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeNewDiscountApproval.findOne({
+    _id: requireObjectId(id, "approvalId"),
+    schoolId,
+  });
+  if (!doc) throw notFound("Discount approval not found");
+  if (doc.status !== "pending_verification") {
+    throw conflict("This discount request is not awaiting verification");
+  }
+  assertDiscountApprovalActor(req, doc, "verifierId");
+
+  doc.status = "verified";
+  doc.verifiedBy = await approvalActorFromReq(req, schoolId);
+  doc.verifiedAt = new Date();
+  await doc.save();
+
+  await writeFeeNewAudit(req, {
+    action: "discount_verified",
+    entityType: "FeeNewDiscountApproval",
+    entityId: doc._id,
+    summary: `Verified discount of ${doc.amountPaise} paise for student ${doc.studentId}`,
+  });
+  return doc;
+}
+
+export async function rejectDiscountApproval(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const reason = requireString(body.reason, "reason", { max: 300 });
+  const doc = await FeeNewDiscountApproval.findOne({
+    _id: requireObjectId(id, "approvalId"),
+    schoolId,
+  });
+  if (!doc) throw notFound("Discount approval not found");
+  if (!["pending_approval", "pending_verification"].includes(doc.status)) {
+    throw conflict("This discount request has already been reviewed");
+  }
+  if (req?.user?.role !== "school_admin") {
+    const actorId = String(req?.user?.staff_id || req?.user?._id || "");
+    const allowed = [String(doc.approverId), String(doc.verifierId)];
+    if (!actorId || !allowed.includes(actorId)) {
+      throw forbidden("Only the selected approver or verifier can reject this request");
+    }
+  }
+
+  doc.status = "rejected";
+  doc.rejectionReason = reason;
+  await doc.save();
+  await writeFeeNewAudit(req, {
+    action: "discount_rejected",
+    entityType: "FeeNewDiscountApproval",
+    entityId: doc._id,
+    summary: `Rejected discount request: ${reason}`,
+  });
+  return doc;
+}
+
+export async function getDiscountApproval(req, id) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeNewDiscountApproval.findOne({
+    _id: requireObjectId(id, "approvalId"),
+    schoolId,
+  }).lean();
+  if (!doc) throw notFound("Discount approval not found");
+  return doc;
+}
+
+export async function listDiscountApprovals(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const filter = { schoolId };
+  if (query.studentId) filter.studentId = requireObjectId(query.studentId, "studentId");
+  if (query.status) {
+    const status = String(query.status).trim();
+    if (!["pending_approval", "pending_verification", "verified", "applied", "rejected"].includes(status)) {
+      throw badRequest("Invalid discount approval status");
+    }
+    filter.status = status;
+  }
+  return FeeNewDiscountApproval.find(filter).sort({ createdAt: -1 }).limit(100).lean();
+}
+
 async function concessionEligibleDues({
   schoolId,
   academicYear,
@@ -2049,7 +2508,7 @@ async function applyConcessionAllocations({
     session,
   });
   const capacity = dues.reduce(
-    (total, due) => total + dueOutstandingPaise(due),
+    (total, due) => total + baseOutstandingPaise(due),
     0,
   );
   if (capacity < amountPaise) {
@@ -2064,7 +2523,7 @@ async function applyConcessionAllocations({
   let remaining = amountPaise;
   for (const due of dues) {
     if (remaining <= 0) break;
-    const available = dueOutstandingPaise(due);
+    const available = baseOutstandingPaise(due);
     if (available <= 0) continue;
 
     const amount = Math.min(remaining, available);

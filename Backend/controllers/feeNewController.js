@@ -6,6 +6,7 @@ import Class from "../models/class.js";
 import FeeNewAssignment from "../models/feeNewAssignment.js";
 import FeeNewCategory from "../models/feeNewCategory.js";
 import FeeNewConcession from "../models/feeNewConcession.js";
+import FeeNewDiscountApproval from "../models/feeNewDiscountApproval.js";
 import FeeNewDiscountRule from "../models/feeNewDiscountRule.js";
 import FeeNewDue from "../models/feeNewDue.js";
 import FeeNewGroup from "../models/feeNewGroup.js";
@@ -22,18 +23,25 @@ import Student from "../models/student.js";
 
 import {
   approveAssignment,
+  approveDiscountApproval,
   approveRefund,
   cancelConcession,
   cancelReceipt,
   collectFee,
   createAssignment,
   createConcession,
+  createDiscountApproval,
   createRefund,
   generateDues,
+  getDiscountApproval,
+  listDiscountApprovals,
   publishStructure,
+  rejectDiscountApproval,
   rejectRefund,
+  serializeDue,
   updateAssignment,
   updateConcession,
+  verifyDiscountApproval,
   writeFeeNewAudit,
 } from "../services/feeNewService.js";
 import { buildFeeNewReport } from "../services/feeNewReportService.js";
@@ -307,7 +315,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
         .lean(),
       FeeNewHead.find({ schoolId, active: true })
         .sort({ name: 1 })
-        .select("name code categoryId serviceType collectionType isRefundable active")
+        .select("name code categoryId serviceType collectionType appliesTo isRefundable active")
         .lean(),
       FeeNewStructureVersion.find({ schoolId, status: "Published" })
         .sort({ version: -1 })
@@ -326,7 +334,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
       Student.find({ schoolId })
         .sort({ firstName: 1 })
         .select(
-          "firstName lastName studentId classId sectionId rollNo category fatherMobile motherMobile guardianMobile parentCredentials.username",
+          "firstName lastName studentId classId sectionId rollNo category fatherName fatherMobile motherName motherMobile guardianMobile parentCredentials.username",
         )
         .populate("classId", "name")
         .populate("sectionId", "name")
@@ -337,7 +345,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
         .lean(),
       FeeNewServiceEnrollment.find({ schoolId, active: true })
         .sort({ startDate: -1 })
-        .select("studentId type route pickupPoint roomType messPlan startDate endDate active")
+        .select("studentId type route bus pickupPoint hostel roomType messPlan startDate endDate active")
         .lean(),
       Staff.find({ schoolId, status: "Active" })
         .sort({ fullName: 1 })
@@ -589,6 +597,12 @@ export const createHead = feeNewAsyncHandler(async (req, res) => {
       "collectionType",
       "Recurring",
     ),
+    appliesTo: validateEnum(
+      req.body?.appliesTo,
+      ["All", "New", "Old"],
+      "appliesTo",
+      "All",
+    ),
     isRefundable: Boolean(req.body?.isRefundable),
     active: req.body?.active !== false,
   });
@@ -622,6 +636,13 @@ export const updateHead = feeNewAsyncHandler(async (req, res) => {
       req.body.collectionType,
       ["Recurring", "One Time"],
       "collectionType",
+    );
+  }
+  if (req.body?.appliesTo !== undefined) {
+    doc.appliesTo = validateEnum(
+      req.body.appliesTo,
+      ["All", "New", "Old"],
+      "appliesTo",
     );
   }
   if (req.body?.isRefundable !== undefined) {
@@ -791,7 +812,7 @@ async function parseStructureLines(schoolId, lines, academicYear = "") {
       dueDay,
       dueDate: dueDate || legacyDueDate,
       lateFee,
-      appliesTo: "All",
+      appliesTo: head.appliesTo || "All",
     };
   });
 }
@@ -1252,6 +1273,38 @@ export const deleteDiscountRule = feeNewAsyncHandler(async (req, res) => {
   feeNewMessage(res, "Discount rule deleted");
 });
 
+/* ─── Discount approval / verification ─────────────────────────── */
+
+export const createFeeNewDiscountApproval = feeNewAsyncHandler(async (req, res) => {
+  const doc = await createDiscountApproval(req, req.body || {});
+  feeNewMessage(res, "Discount approval request created", doc, 201);
+});
+
+export const getFeeNewDiscountApproval = feeNewAsyncHandler(async (req, res) => {
+  const doc = await getDiscountApproval(req, req.params.id);
+  feeNewSuccess(res, doc);
+});
+
+export const listFeeNewDiscountApprovals = feeNewAsyncHandler(async (req, res) => {
+  const data = await listDiscountApprovals(req, req.query || {});
+  feeNewPaginated(res, { data, total: data.length, page: 1, limit: 100 });
+});
+
+export const approveFeeNewDiscountApproval = feeNewAsyncHandler(async (req, res) => {
+  const doc = await approveDiscountApproval(req, req.params.id, req.body || {});
+  feeNewMessage(res, "Discount approved; verification pending", doc);
+});
+
+export const verifyFeeNewDiscountApproval = feeNewAsyncHandler(async (req, res) => {
+  const doc = await verifyDiscountApproval(req, req.params.id, req.body || {});
+  feeNewMessage(res, "Discount verified", doc);
+});
+
+export const rejectFeeNewDiscountApproval = feeNewAsyncHandler(async (req, res) => {
+  const doc = await rejectDiscountApproval(req, req.params.id, req.body || {});
+  feeNewMessage(res, "Discount request rejected", doc);
+});
+
 /* ─── Student concessions ─────────────────────────────────────── */
 
 export const listConcessions = feeNewAsyncHandler(async (req, res) => {
@@ -1485,7 +1538,11 @@ export const listDues = feeNewAsyncHandler(async (req, res) => {
       .lean(),
     FeeNewDue.countDocuments(filter),
   ]);
-  feeNewPaginated(res, { data, total, ...paging });
+  feeNewPaginated(res, {
+    data: data.map((due) => serializeDue(due)),
+    total,
+    ...paging,
+  });
 });
 
 /* ─── Ledger ──────────────────────────────────────────────────── */

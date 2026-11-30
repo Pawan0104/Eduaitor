@@ -6,11 +6,13 @@ import express from "express";
 
 import {
   approveFeeNewAssignment,
+  approveFeeNewDiscountApproval,
   approveFeeNewRefund,
   cancelFeeNewConcession,
   cancelFeeNewReceipt,
   createCategory,
   createFeeNewConcession,
+  createFeeNewDiscountApproval,
   createCollection,
   createDiscountRule,
   createEnrollment,
@@ -31,6 +33,7 @@ import {
   generateFeeNewDues,
   getAssignment,
   getAudit,
+  getFeeNewDiscountApproval,
   getLedger,
   getMeta,
   getReceipt,
@@ -40,6 +43,7 @@ import {
   listCategories,
   listCollections,
   listConcessions,
+  listFeeNewDiscountApprovals,
   listDiscountRules,
   listDues,
   listEnrollments,
@@ -49,6 +53,7 @@ import {
   listRefunds,
   listStructures,
   publishFeeStructure,
+  rejectFeeNewDiscountApproval,
   rejectFeeNewRefund,
   restoreFeeStructure,
   reviseStructure,
@@ -63,6 +68,7 @@ import {
   updatePaymentModes,
   updatePlan,
   updateStructure,
+  verifyFeeNewDiscountApproval,
 } from "../controllers/feeNewController.js";
 import { authMiddleware, requireRoles } from "../auth/auth.js";
 import checkModuleAccess from "../middlewares/checkModuleAccess.js";
@@ -123,6 +129,14 @@ router.get("/discount-rules", listDiscountRules);
 router.post("/discount-rules", createDiscountRule);
 router.put("/discount-rules/:id", updateDiscountRule);
 router.delete("/discount-rules/:id", deleteDiscountRule);
+
+/** Approval trail for custom / one-off discounts used during collection. */
+router.get("/discount-approvals", listFeeNewDiscountApprovals);
+router.post("/discount-approvals", createFeeNewDiscountApproval);
+router.get("/discount-approvals/:id", getFeeNewDiscountApproval);
+router.post("/discount-approvals/:id/approve", approveFeeNewDiscountApproval);
+router.post("/discount-approvals/:id/verify", verifyFeeNewDiscountApproval);
+router.post("/discount-approvals/:id/reject", rejectFeeNewDiscountApproval);
 
 /** One-off concessions granted to an individual student. */
 router.get("/concessions", listConcessions);

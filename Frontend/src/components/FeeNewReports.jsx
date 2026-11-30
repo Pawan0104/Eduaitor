@@ -26,6 +26,9 @@ const REPORT_TYPES = [
   { key: "mode", label: "Payment Mode" },
   { key: "refund", label: "Refund / Reversal" },
   { key: "ledger", label: "Student Ledger" },
+  { key: "transport_route", label: "Transport · Route-wise" },
+  { key: "transport_bus", label: "Transport · Bus-wise" },
+  { key: "hostel", label: "Hostel-wise" },
 ];
 
 const PREFERRED_KEYS = {
@@ -38,6 +41,9 @@ const PREFERRED_KEYS = {
   mode: ["mode", "count", "amountPaise", "date"],
   refund: ["date", "paymentId", "type", "amountPaise", "reason", "approvedBy"],
   ledger: ["date", "description", "kind", "amountPaise", "creditPaise", "signedPaise", "referenceId"],
+  transport_route: ["route", "studentCount", "dueCount", "billedPaise", "collectedPaise", "outstandingPaise"],
+  transport_bus: ["bus", "studentCount", "dueCount", "billedPaise", "collectedPaise", "outstandingPaise"],
+  hostel: ["hostel", "studentCount", "dueCount", "billedPaise", "collectedPaise", "outstandingPaise"],
 };
 
 const SKIP_KEYS = new Set(["_id", "id", "__v", "studentId", "classId", "headId"]);
@@ -109,7 +115,7 @@ export default function FeeNewReports({ meta }) {
   return (
     <FeeNewCard
       title="Fee Reports"
-      description="Daily, class, head, outstanding, defaulters, discount, mode, refund and ledger reports."
+      description="Daily, class, head, outstanding, defaulters, discount, mode, refund, ledger, transport (route/bus) and hostel reports."
       actions={
         <FeeNewButton onClick={exportCsv} disabled={report.rows.length === 0}>
           <Download size={13} /> Export CSV

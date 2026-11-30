@@ -10,6 +10,25 @@ const feeNewCancellationSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const feeNewDiscountApprovalSnapshotSchema = new mongoose.Schema(
+  {
+    approvalId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "FeeNewDiscountApproval",
+      default: null,
+    },
+    source: { type: String, default: "" },
+    reason: { type: String, trim: true, default: "" },
+    requester: { type: Object, default: null },
+    approver: { type: Object, default: null },
+    verifier: { type: Object, default: null },
+    approvedAt: { type: Date, default: null },
+    verifiedAt: { type: Date, default: null },
+    status: { type: String, default: "not_required" },
+  },
+  { _id: false },
+);
+
 /** Settled fee collections only. Refunds live in FeeNewRefund. */
 const feeNewPaymentSchema = new mongoose.Schema(
   {
@@ -34,6 +53,18 @@ const feeNewPaymentSchema = new mongoose.Schema(
       default: null,
     },
     discountLabel: { type: String, trim: true, default: "" },
+    discountApprovalId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "FeeNewDiscountApproval",
+      default: null,
+    },
+    discountApproval: {
+      type: feeNewDiscountApprovalSnapshotSchema,
+      default: () => ({}),
+    },
+    /** Gross split between base dues and assessed late fee. */
+    basePaise: { type: Number, default: 0, min: 0 },
+    lateFeePaise: { type: Number, default: 0, min: 0 },
     /** Net cash actually collected; allocations always sum to this value. */
     amountPaise: { type: Number, required: true, min: 1 },
     allocatedPaise: { type: Number, required: true, min: 0 },

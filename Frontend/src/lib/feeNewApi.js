@@ -90,6 +90,16 @@ export const feeNewApi = {
   updateDiscountRule: (id, payload) => put(`/discount-rules/${id}`, payload),
   deleteDiscountRule: (id) => remove(`/discount-rules/${id}`),
 
+  listDiscountApprovals: (params) => get("/discount-approvals", params),
+  createDiscountApproval: (payload) => post("/discount-approvals", payload),
+  getDiscountApproval: (id) => get(`/discount-approvals/${id}`),
+  approveDiscountApproval: (id, payload = {}) =>
+    post(`/discount-approvals/${id}/approve`, payload),
+  verifyDiscountApproval: (id, payload = {}) =>
+    post(`/discount-approvals/${id}/verify`, payload),
+  rejectDiscountApproval: (id, payload = {}) =>
+    post(`/discount-approvals/${id}/reject`, payload),
+
   listConcessions: (params) => get("/concessions", params),
   createConcession: (payload) => post("/concessions", payload),
   updateConcession: (id, payload) => put(`/concessions/${id}`, payload),

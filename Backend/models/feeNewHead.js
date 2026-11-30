@@ -34,6 +34,12 @@ const feeNewHeadSchema = new mongoose.Schema(
       enum: ["Recurring", "One Time"],
       default: "Recurring",
     },
+    /** New / Old student batch this head is applicable to. */
+    appliesTo: {
+      type: String,
+      enum: ["All", "New", "Old"],
+      default: "All",
+    },
     isRefundable: { type: Boolean, default: false },
     active: { type: Boolean, default: true },
   },

@@ -12,6 +12,7 @@ import FeeNewHead from "../models/feeNewHead.js";
 import FeeNewPayment from "../models/feeNewPayment.js";
 import FeeNewPaymentAllocation from "../models/feeNewPaymentAllocation.js";
 import FeeNewRefund from "../models/feeNewRefund.js";
+import FeeNewServiceEnrollment from "../models/feeNewServiceEnrollment.js";
 import Student from "../models/student.js";
 
 import {
@@ -36,6 +37,9 @@ const REPORT_TYPES = [
   "refund",
   "ledger",
   "audit",
+  "transport_route",
+  "transport_bus",
+  "hostel",
 ];
 
 const pageSlice = (rows, page, limit, skip) => ({
@@ -592,6 +596,115 @@ async function ledgerReport(schoolId, query, paging) {
   return pageSlice(rows, paging.page, paging.limit, paging.skip);
 }
 
+/**
+ * Service-wise fee report. Transport can be grouped by route or bus; hostel is
+ * grouped by hostel name (falling back to room type for older enrollment rows).
+ */
+async function serviceWiseReport(schoolId, query, paging, kind) {
+  const serviceType = kind === "hostel" ? "hostel" : "transport";
+  const groupKey =
+    kind === "transport_bus" ? "bus" : kind === "hostel" ? "hostel" : "route";
+  const enrollmentFilter = {
+    schoolId,
+    type: serviceType,
+    active: true,
+    ...dateRangeFilter(query, "startDate"),
+  };
+  if (query.studentId) {
+    enrollmentFilter.studentId = requireObjectId(query.studentId, "studentId");
+  }
+
+  const enrollments = await FeeNewServiceEnrollment.find(enrollmentFilter).lean();
+  const headDocs = await FeeNewHead.find(
+    { schoolId, serviceType },
+    "_id",
+  ).lean();
+  const headIds = headDocs.map((head) => String(head._id));
+  const studentIds = [...new Set(enrollments.map((row) => String(row.studentId)))];
+
+  const groupsByStudent = new Map();
+  for (const enrollment of enrollments) {
+    const raw =
+      groupKey === "hostel"
+        ? enrollment.hostel || enrollment.roomType
+        : enrollment[groupKey] || enrollment.referenceNo;
+    const label = String(raw || "").trim() || `Unassigned ${groupKey}`;
+    if (!groupsByStudent.has(String(enrollment.studentId))) {
+      groupsByStudent.set(String(enrollment.studentId), new Set());
+    }
+    groupsByStudent.get(String(enrollment.studentId)).add(label);
+  }
+
+  const dueFilter = {
+    schoolId,
+    studentId: { $in: studentIds.map((id) => requireObjectId(id, "studentId")) },
+  };
+  if (headIds.length) dueFilter.headId = { $in: headIds.map((id) => requireObjectId(id, "headId")) };
+  const dues = headIds.length ? await FeeNewDue.find(dueFilter).lean() : [];
+  const dueIds = dues.map((due) => String(due._id));
+  const allocations = dueIds.length
+    ? await FeeNewPaymentAllocation.find({
+        schoolId,
+        dueId: { $in: dueIds.map((id) => requireObjectId(id, "dueId")) },
+      }).lean()
+    : [];
+
+  const collectedByDue = new Map();
+  for (const allocation of allocations) {
+    const key = String(allocation.dueId);
+    collectedByDue.set(
+      key,
+      (collectedByDue.get(key) || 0) + Number(allocation.netPaise || 0),
+    );
+  }
+
+  const groups = new Map();
+  const ensureGroup = (label) => {
+    if (!groups.has(label)) {
+      groups.set(label, {
+        [groupKey]: label,
+        serviceType,
+        studentIds: new Set(),
+        dueCount: 0,
+        billedPaise: 0,
+        collectedPaise: 0,
+        outstandingPaise: 0,
+      });
+    }
+    return groups.get(label);
+  };
+
+  for (const enrollment of enrollments) {
+    const raw =
+      groupKey === "hostel"
+        ? enrollment.hostel || enrollment.roomType
+        : enrollment[groupKey] || enrollment.referenceNo;
+    const label = String(raw || "").trim() || `Unassigned ${groupKey}`;
+    ensureGroup(label).studentIds.add(String(enrollment.studentId));
+  }
+  for (const due of dues) {
+    const labels = groupsByStudent.get(String(due.studentId));
+    if (!labels?.size) continue;
+    const collected = collectedByDue.get(String(due._id)) || 0;
+    for (const label of labels) {
+      const row = ensureGroup(label);
+      row.dueCount += 1;
+      row.billedPaise += Number(due.netPaise || 0);
+      row.collectedPaise += collected;
+      row.outstandingPaise += Number(due.outstandingPaise || 0);
+    }
+  }
+
+  const rows = [...groups.values()]
+    .map(({ studentIds, ...row }) => ({
+      ...row,
+      studentCount: studentIds.size,
+    }))
+    .sort((left, right) => right.collectedPaise - left.collectedPaise);
+
+  return pageSlice(rows, paging.page, paging.limit, paging.skip);
+}
+
 async function auditReport(schoolId, query, paging) {
   const filter = { schoolId, ...dateRangeFilter(query, "at") };
   const [rows, total] = await Promise.all([
@@ -654,6 +767,12 @@ export async function buildFeeNewReport(req, query = {}) {
       return ledgerReport(schoolId, query, paging);
     case "audit":
       return auditReport(schoolId, query, paging);
+    case "transport_route":
+      return serviceWiseReport(schoolId, query, paging, "transport_route");
+    case "transport_bus":
+      return serviceWiseReport(schoolId, query, paging, "transport_bus");
+    case "hostel":
+      return serviceWiseReport(schoolId, query, paging, "hostel");
     default:
       throw badRequest(`Unknown report type: ${type}`);
   }
