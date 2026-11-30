@@ -117,11 +117,12 @@ const validateEnum = (value, allowed, label, fallback) => {
 };
 
 /**
- * Every school gets the same three starting categories. They are school-scoped
- * (not academic-year scoped), so adding a category from any fee screen makes it
- * available across the whole school.
+ * Schools get Transport and Hostel by default. The old misspelled "Tution"
+ * category is never recreated; existing records are cleaned up below.
+ * Categories are school-scoped (not academic-year scoped), so adding one from
+ * any fee screen makes it available across the whole school.
  */
-const DEFAULT_CATEGORY_NAMES = ["Tution", "Transport", "Hostel"];
+const DEFAULT_CATEGORY_NAMES = ["Transport", "Hostel"];
 
 async function ensureDefaultCategories(schoolId) {
   for (const name of DEFAULT_CATEGORY_NAMES) {
@@ -142,6 +143,48 @@ async function ensureDefaultCategories(schoolId) {
       // A concurrent first request may have created the same school/category.
       if (error?.code !== 11000) throw error;
     }
+  }
+
+  // Remove the legacy misspelled default. If it is unused, delete it; if heads
+  // or rules reference it, merge those references into a correctly spelled
+  // "Tuition" category so no fee history is lost.
+  const legacy = await FeeNewCategory.findOne({
+    schoolId,
+    name: /^tution$/i,
+  }).lean();
+  if (!legacy) return;
+
+  const correct = await FeeNewCategory.findOne({
+    schoolId,
+    name: "Tuition",
+  }).lean();
+
+  if (correct && String(correct._id) !== String(legacy._id)) {
+    await Promise.all([
+      FeeNewHead.updateMany(
+        { schoolId, categoryId: legacy._id },
+        { $set: { categoryId: correct._id } },
+      ),
+      FeeNewDiscountRule.updateMany(
+        { schoolId, categoryId: legacy._id },
+        { $set: { categoryId: correct._id } },
+      ),
+    ]);
+    await FeeNewCategory.deleteOne({ _id: legacy._id, schoolId });
+    return;
+  }
+
+  const referenced = await Promise.all([
+    FeeNewHead.countDocuments({ schoolId, categoryId: legacy._id }),
+    FeeNewDiscountRule.countDocuments({ schoolId, categoryId: legacy._id }),
+  ]);
+  if (referenced.some((count) => count > 0)) {
+    await FeeNewCategory.updateOne(
+      { _id: legacy._id, schoolId },
+      { $set: { name: "Tuition" } },
+    );
+  } else {
+    await FeeNewCategory.deleteOne({ _id: legacy._id, schoolId });
   }
 }
 
@@ -170,6 +213,19 @@ const validateHeadIds = async (schoolId, values, label) => {
   });
   if (count !== ids.length) throw badRequest(`Invalid ${label}`);
   return ids;
+};
+
+/** Keep canonical paise/basis-point storage while exposing form-friendly fields. */
+const serializeDiscountRule = (rule) => {
+  const plain = rule && typeof rule.toObject === "function" ? rule.toObject() : rule;
+  const isFlat = plain?.type === "flat";
+  return {
+    ...plain,
+    value: isFlat
+      ? Number(plain?.valuePaise || 0) / 100
+      : Number(plain?.rateBasisPoints || 0) / 100,
+    headId: plain?.headId || plain?.appliesToHeadIds?.[0] || null,
+  };
 };
 
 const parsePlanLines = async (schoolId, mode, lines) => {
@@ -264,7 +320,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
       FeeNewDiscountRule.find({ schoolId, active: true })
         .sort({ name: 1 })
         .select(
-          "name description academicYear type valuePaise rateBasisPoints appliesToHeadIds studentCategory fromDate toDate active",
+          "name description academicYear type valuePaise rateBasisPoints appliesToHeadIds categoryId requiresApproval studentCategory fromDate toDate active",
         )
         .lean(),
       Student.find({ schoolId })
@@ -292,7 +348,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
     heads,
     structures,
     plans,
-    discountRules,
+    discountRules: discountRules.map(serializeDiscountRule),
     students,
     classes,
     enrollments,
@@ -1047,28 +1103,43 @@ export const listDiscountRules = feeNewAsyncHandler(async (req, res) => {
       .lean(),
     FeeNewDiscountRule.countDocuments(filter),
   ]);
-  feeNewPaginated(res, { data, total, ...paging });
+  feeNewPaginated(res, {
+    data: data.map(serializeDiscountRule),
+    total,
+    ...paging,
+  });
 });
 
+const normalizeDiscountType = (value) => {
+  const type = String(value ?? "").trim().toLowerCase();
+  if (["percent", "percentage", "%"].includes(type)) return "percent";
+  if (["flat", "fixed", "rupees", "rupee"].includes(type)) return "flat";
+  throw badRequest("Invalid discount type");
+};
+
 const parseDiscountRule = async (schoolId, body, existing = null) => {
-  const type = reqEnumType(body?.type ?? existing?.type);
+  const type = normalizeDiscountType(body?.type ?? existing?.type);
+
   const valuePaise =
     type === "flat"
-      ? parsePaiseInput(
-          body?.valuePaise !== undefined
-            ? body.valuePaise
-            : existing?.valuePaise ?? 0,
-          "discount valuePaise",
-        )
+      ? body?.valuePaise !== undefined && body?.valuePaise !== null
+        ? parsePaiseInput(body.valuePaise, "discount valuePaise")
+        : body?.value !== undefined && body?.value !== null && body?.value !== ""
+          ? parseRupeeInput(body.value, "discount value")
+          : existing?.valuePaise ?? 0
       : null;
+
   const rateBasisPoints =
     type === "percent"
-      ? Number(
-          body?.rateBasisPoints !== undefined
-            ? body.rateBasisPoints
-            : existing?.rateBasisPoints ?? 0,
-        )
+      ? body?.rateBasisPoints !== undefined &&
+        body?.rateBasisPoints !== null &&
+        body?.rateBasisPoints !== ""
+        ? Number(body.rateBasisPoints)
+        : body?.value !== undefined && body?.value !== null && body?.value !== ""
+          ? Number(body.value) * 100
+          : existing?.rateBasisPoints ?? 0
       : null;
+
   if (
     type === "percent" &&
     (!Number.isInteger(rateBasisPoints) ||
@@ -1077,10 +1148,28 @@ const parseDiscountRule = async (schoolId, body, existing = null) => {
   ) {
     throw badRequest("rateBasisPoints must be an integer between 0 and 10000");
   }
-  const appliesToHeadIds =
+
+  const headValues =
     body?.appliesToHeadIds !== undefined
-      ? await validateHeadIds(schoolId, body.appliesToHeadIds, "discount heads")
+      ? body.appliesToHeadIds
+      : body?.headId !== undefined
+        ? body.headId
+          ? [body.headId]
+          : []
+        : undefined;
+  const appliesToHeadIds =
+    headValues !== undefined
+      ? await validateHeadIds(schoolId, headValues, "discount heads")
       : existing?.appliesToHeadIds || [];
+
+  const categoryId =
+    body?.categoryId !== undefined
+      ? optionalObjectId(body.categoryId, "categoryId")
+      : existing?.categoryId || null;
+  if (categoryId) {
+    await ownedOr404(FeeNewCategory, categoryId, schoolId, "Category");
+  }
+
   const fromDate =
     body?.fromDate !== undefined
       ? optionalDate(body.fromDate, "fromDate")
@@ -1092,6 +1181,7 @@ const parseDiscountRule = async (schoolId, body, existing = null) => {
   if (fromDate && toDate && new Date(toDate) < new Date(fromDate)) {
     throw badRequest("toDate cannot be before fromDate");
   }
+
   return {
     name: body?.name !== undefined
       ? requireString(body.name, "name", { max: 120 })
@@ -1104,6 +1194,11 @@ const parseDiscountRule = async (schoolId, body, existing = null) => {
     valuePaise,
     rateBasisPoints,
     appliesToHeadIds,
+    categoryId,
+    requiresApproval:
+      body?.requiresApproval !== undefined
+        ? Boolean(body.requiresApproval)
+        : existing?.requiresApproval ?? false,
     studentCategory:
       body?.studentCategory !== undefined
         ? optionalString(body.studentCategory, { max: 80 })
@@ -1112,12 +1207,6 @@ const parseDiscountRule = async (schoolId, body, existing = null) => {
     toDate,
     active: body?.active !== undefined ? Boolean(body.active) : existing?.active ?? true,
   };
-};
-
-const reqEnumType = (value) => {
-  const type = String(value || "").trim();
-  if (!["flat", "percent"].includes(type)) throw badRequest("Invalid discount type");
-  return type;
 };
 
 export const createDiscountRule = feeNewAsyncHandler(async (req, res) => {

@@ -24,6 +24,12 @@ const feeNewDiscountRuleSchema = new mongoose.Schema(
       type: [{ type: mongoose.Schema.Types.ObjectId, ref: "FeeNewHead" }],
       default: [],
     },
+    categoryId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "FeeNewCategory",
+      default: null,
+    },
+    requiresApproval: { type: Boolean, default: false },
     studentCategory: { type: String, trim: true, default: "" },
     fromDate: { type: Date, default: null },
     toDate: { type: Date, default: null },

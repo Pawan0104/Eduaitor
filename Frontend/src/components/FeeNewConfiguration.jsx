@@ -228,7 +228,7 @@ function CategoriesScreen({ meta, refreshMeta }) {
   return (
     <FeeNewCard
       title="Fee Categories"
-      description="School-wide classification. Tution, Transport and Hostel are available by default; new categories apply to the whole school."
+      description="School-wide classification. Transport and Hostel are available by default; new categories apply to the whole school."
       actions={
         <FeeNewButton variant="primary" onClick={() => openForm(null)}>
           <Plus size={14} /> Add Category
@@ -1317,40 +1317,55 @@ function DiscountsScreen({ meta, refreshMeta }) {
   const [form, setForm] = useState(empty);
 
   const openForm = (row) => {
-    setForm(
-      row
-        ? {
-            name: row.name || "",
-            type: row.type || "percentage",
-            value: String(row.value ?? ""),
-            headId: idOf(row.headId),
-            categoryId: idOf(row.categoryId),
-            active: row.active !== false,
-            requiresApproval: Boolean(row.requiresApproval),
-          }
-        : empty,
-    );
+    if (!row) {
+      setForm(empty);
+    } else {
+      const type = row.type === "flat" ? "flat" : "percentage";
+      const value =
+        row.value !== undefined
+          ? row.value
+          : type === "flat"
+            ? Number(row.valuePaise || 0) / 100
+            : Number(row.rateBasisPoints || 0) / 100;
+      setForm({
+        name: row.name || "",
+        type,
+        value: String(value ?? ""),
+        headId: idOf(row.headId || row.appliesToHeadIds?.[0]),
+        categoryId: idOf(row.categoryId),
+        active: row.active !== false,
+        requiresApproval: Boolean(row.requiresApproval),
+      });
+    }
     crud.setEditing(row || null);
     crud.setOpen(true);
   };
 
   const submit = async (event) => {
     event.preventDefault();
-    if (!form.name.trim() || Number(form.value) <= 0) {
+    const numericValue = Number(form.value);
+    const isPercentage = form.type === "percentage";
+    if (!form.name.trim() || !Number.isFinite(numericValue) || numericValue <= 0) {
       toast.error("Discount name and a positive value are required");
       return;
     }
-    if (form.type === "percentage" && Number(form.value) > 100) {
+    if (isPercentage && numericValue > 100) {
       toast.error("Percentage cannot exceed 100");
+      return;
+    }
+    if (!Number.isInteger(numericValue * 100)) {
+      toast.error("Use at most 2 decimal places");
       return;
     }
     crud.setBusy(true);
     try {
+      const basisPoints = Math.round(numericValue * 100);
       const payload = {
         name: form.name.trim(),
-        type: form.type,
-        value: Number(form.value),
-        headId: form.headId || null,
+        type: isPercentage ? "percent" : "flat",
+        rateBasisPoints: isPercentage ? basisPoints : null,
+        valuePaise: isPercentage ? null : basisPoints,
+        appliesToHeadIds: form.headId ? [form.headId] : [],
         categoryId: form.categoryId || null,
         active: Boolean(form.active),
         requiresApproval: Boolean(form.requiresApproval),
@@ -1381,6 +1396,13 @@ function DiscountsScreen({ meta, refreshMeta }) {
     }
   };
 
+  const ruleValue = (row) => {
+    if (row?.value !== undefined && row?.value !== null) return Number(row.value);
+    return row?.type === "flat"
+      ? Number(row.valuePaise || 0) / 100
+      : Number(row.rateBasisPoints || 0) / 100;
+  };
+
   return (
     <FeeNewCard
       title="Discount Rules"
@@ -1395,9 +1417,13 @@ function DiscountsScreen({ meta, refreshMeta }) {
         {rows.map((row) => (
           <tr key={idOf(row)} className="hover:bg-slate-50/60">
             <td className="px-3 py-2.5 font-semibold text-slate-800">{row.name}</td>
-            <td className="px-3 py-2.5 capitalize">{row.type}</td>
-            <td className="px-3 py-2.5">{row.type === "flat" ? formatRupeeValue(row.value) : `${row.value}%`}</td>
-            <td className="px-3 py-2.5">{row.headId ? headLabel(meta.heads, row, "Unknown head") : "All heads"}</td>
+            <td className="px-3 py-2.5 capitalize">{row.type === "flat" ? "Flat" : "Percentage"}</td>
+            <td className="px-3 py-2.5">{row.type === "flat" ? formatRupeeValue(ruleValue(row)) : `${ruleValue(row)}%`}</td>
+            <td className="px-3 py-2.5">
+              {row.headId || row.appliesToHeadIds?.[0]
+                ? headLabel(meta.heads, row.headId || row.appliesToHeadIds[0], "Unknown head")
+                : "All heads"}
+            </td>
             <td className="px-3 py-2.5">{row.categoryId ? labelFor(meta.categories, row.categoryId) : "All categories"}</td>
             <td className="px-3 py-2.5">{row.requiresApproval ? "Required" : "No"}</td>
             <td className="px-3 py-2.5">

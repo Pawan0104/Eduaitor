@@ -118,7 +118,7 @@ For service heads, configure the head as applicable in structure, but actual cha
 
 Go to **Configuration → Fee Categories**.
 
-Create categories first because heads belong to categories. Every school starts with `Tution`, `Transport` and `Hostel`. The **Fee Category** dropdown also has a final **+ Add new category** option; type a name there and it is created for the whole school.
+Create categories first because heads belong to categories. Every school starts with `Transport` and `Hostel`. The **Fee Category** dropdown also has a final **+ Add new category** option; type a name there and it is created for the whole school.
 
 **Example of an added category:**
 
