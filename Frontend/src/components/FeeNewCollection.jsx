@@ -1185,7 +1185,6 @@ function CollectFeeScreen({ meta, session, onCollected }) {
               const isSelected = Boolean(selection[key]?.checked);
               const lateFeePaise = paiseAmount(due?.lateFeePaise);
               const title = headLabel(meta.heads, due, due.label || due.name || "Fee due");
-              const discountOpen = openDiscountRow === key;
               return (
                 <React.Fragment key={key}>
                   <tr
@@ -1222,54 +1221,112 @@ function CollectFeeScreen({ meta, session, onCollected }) {
                     <td className="border border-slate-200 px-2 py-2 text-center">
                       <FeeNewPill tone={COLLECTION_STATUS_TONES[status]}>{status}</FeeNewPill>
                     </td>
-                    <td className="border border-slate-200 px-2 py-2">
-                      {isPaid ? (
+                    <td className="border border-slate-200 px-2 py-2 text-right">
+                      {isPaid || !isSelected ? (
                         <span className="text-slate-300">—</span>
                       ) : (
-                        <div className="flex items-center justify-end gap-1">
-                          {isSelected ? (
-                            <input
-                              type="number"
-                              min="0"
-                              max={paiseToRupees(payableOf(due))}
-                              step="0.01"
-                              className={`${feeNewFieldClass} w-20 px-1.5 py-1 text-right`}
-                              value={selection[key]?.amount ?? ""}
-                              onChange={(event) => setDueAmount(due, event.target.value)}
-                              aria-label={`Amount for ${title}`}
-                            />
-                          ) : (
-                            <span className="w-20 text-right text-slate-300">—</span>
-                          )}
-                          <input
-                            type="number"
-                            className={`${feeNewFieldClass} w-20 cursor-default bg-amber-50 px-1.5 py-1 text-right`}
-                            value={Number(paiseToRupees(discountForDue(due))).toFixed(2)}
-                            readOnly
-                            aria-label={`Concession for ${title}`}
-                            title="Choose a row-wise concession"
-                          />
-                          <button
-                            type="button"
-                            title={discountOpen ? "Close concession" : "Add concession"}
-                            aria-label={`${discountOpen ? "Close" : "Add"} concession for ${title}`}
-                            aria-expanded={discountOpen}
-                            onClick={() =>
-                              setOpenDiscountRow((current) =>
-                                current === key ? "" : key,
-                              )
-                            }
-                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-indigo-200 bg-indigo-50 text-sm font-bold text-[#4834b8] hover:bg-indigo-100 cursor-pointer"
-                          >
-                            {discountOpen ? "−" : "+"}
-                          </button>
-                        </div>
+                        <input
+                          type="number"
+                          min="0"
+                          max={paiseToRupees(payableOf(due))}
+                          step="0.01"
+                          className={`${feeNewFieldClass} w-20 px-1.5 py-1 text-right`}
+                          value={selection[key]?.amount ?? ""}
+                          onChange={(event) => setDueAmount(due, event.target.value)}
+                          aria-label={`Amount for ${title}`}
+                        />
                       )}
                     </td>
                   </tr>
-                  {!isPaid && discountOpen && (
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <FeeNewState loading={dues.loading} empty={!hasStudent || (!dues.loading && dues.rows.length === 0)} emptyText={hasStudent ? "No dues found for this student." : "Select a student to see their dues."} />
+      {hasStudent && (
+        <FeeNewPager page={dues.page} limit={dues.limit} total={dues.total} totalPages={dues.totalPages} onPage={dues.goToPage} onLimit={dues.changeLimit} />
+      )}
+    </>
+  );
+
+  const selectedDuesPanel = (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-bold text-slate-700">Selected installments</span>
+        <span className="text-[10px] text-slate-500">{checkedDues.length} row(s)</span>
+      </div>
+      <div className="overflow-x-auto rounded-md border border-slate-300">
+        <table className="w-full min-w-[720px] border-collapse text-[11px]">
+          <thead className="bg-slate-100 text-slate-600">
+            <tr>
+              <th className="border border-slate-300 px-2 py-2 text-left">Title</th>
+              <th className="border border-slate-300 px-2 py-2 text-right">Payable</th>
+              <th className="border border-slate-300 px-2 py-2 text-right">Concession</th>
+              <th className="border border-slate-300 px-2 py-2 text-right">Net</th>
+              <th className="border border-slate-300 px-2 py-2 text-center">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {checkedDues.map((due) => {
+              const status = collectionDueStatus(due, paymentDate);
+              const title = headLabel(meta.heads, due, due.label || due.name || "Fee due");
+              const key = idOf(due);
+              const amountPaise = amountForDue(due);
+              const concessionPaise = discountForDue(due);
+              const discountDetail = discountByDue.get(key);
+              const discountOpen = openDiscountRow === key;
+              return (
+                <React.Fragment key={key}>
+                  <tr className="bg-indigo-50/30">
+                    <td className="border border-slate-200 px-2 py-2">
+                      <div className="font-semibold text-slate-800">{title}</div>
+                      <div className="text-[10px] text-slate-500">
+                        Due date {formatDateOnly(due.dueDate || due.due_on)} · Late fee {formatPaise(paiseAmount(due?.lateFeePaise))}
+                        {discountDetail ? ` · ${discountDetail.label}` : ""}
+                      </div>
+                    </td>
+                    <td className="border border-slate-200 px-2 py-2 text-right font-semibold">
+                      {formatPaise(amountPaise)}
+                    </td>
+                    <td className="border border-slate-200 px-2 py-2">
+                      <div className="flex items-center justify-end gap-1">
+                        <input
+                          type="number"
+                          className={`${feeNewFieldClass} w-20 cursor-default bg-amber-50 px-1.5 py-1 text-right`}
+                          value={Number(paiseToRupees(concessionPaise)).toFixed(2)}
+                          readOnly
+                          aria-label={`Concession amount for ${title}`}
+                          title="Choose a row-wise concession"
+                        />
+                        <button
+                          type="button"
+                          title={discountOpen ? "Close concession" : "Add concession"}
+                          aria-label={`${discountOpen ? "Close" : "Add"} concession for ${title}`}
+                          aria-expanded={discountOpen}
+                          onClick={() =>
+                            setOpenDiscountRow((current) =>
+                              current === key ? "" : key,
+                            )
+                          }
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-indigo-200 bg-indigo-50 text-sm font-bold text-[#4834b8] hover:bg-indigo-100 cursor-pointer"
+                        >
+                          {discountOpen ? "−" : "+"}
+                        </button>
+                      </div>
+                    </td>
+                    <td className="border border-slate-200 px-2 py-2 text-right font-semibold">
+                      {formatPaise(Math.max(0, amountPaise - concessionPaise))}
+                    </td>
+                    <td className="border border-slate-200 px-2 py-2 text-center">
+                      <FeeNewPill tone={COLLECTION_STATUS_TONES[status]}>{status}</FeeNewPill>
+                    </td>
+                  </tr>
+                  {discountOpen && (
                     <tr>
-                      <td colSpan={7} className="border border-slate-200 bg-indigo-50/30 px-3 py-2">
+                      <td colSpan={5} className="border border-slate-200 bg-indigo-50/30 px-3 py-2">
                         <div className="flex flex-wrap items-center gap-2 animate-in slide-in-from-top-2 duration-200">
                           <span className="text-[10px] font-semibold text-slate-600">
                             Concession for {title}
@@ -1334,65 +1391,6 @@ function CollectFeeScreen({ meta, session, onCollected }) {
                     </tr>
                   )}
                 </React.Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      <FeeNewState loading={dues.loading} empty={!hasStudent || (!dues.loading && dues.rows.length === 0)} emptyText={hasStudent ? "No dues found for this student." : "Select a student to see their dues."} />
-      {hasStudent && (
-        <FeeNewPager page={dues.page} limit={dues.limit} total={dues.total} totalPages={dues.totalPages} onPage={dues.goToPage} onLimit={dues.changeLimit} />
-      )}
-    </>
-  );
-
-  const selectedDuesPanel = (
-    <>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-bold text-slate-700">Selected installments</span>
-        <span className="text-[10px] text-slate-500">{checkedDues.length} row(s)</span>
-      </div>
-      <div className="overflow-x-auto rounded-md border border-slate-300">
-        <table className="w-full min-w-[620px] border-collapse text-[11px]">
-          <thead className="bg-slate-100 text-slate-600">
-            <tr>
-              <th className="border border-slate-300 px-2 py-2 text-left">Title</th>
-              <th className="border border-slate-300 px-2 py-2 text-right">Payable</th>
-              <th className="border border-slate-300 px-2 py-2 text-right">Concession</th>
-              <th className="border border-slate-300 px-2 py-2 text-right">Net</th>
-              <th className="border border-slate-300 px-2 py-2 text-center">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {checkedDues.map((due) => {
-              const status = collectionDueStatus(due, paymentDate);
-              const title = headLabel(meta.heads, due, due.label || due.name || "Fee due");
-              const amountPaise = amountForDue(due);
-              const concessionPaise = discountForDue(due);
-              const discountDetail = discountByDue.get(idOf(due));
-              return (
-                <tr key={idOf(due)} className="bg-indigo-50/30">
-                  <td className="border border-slate-200 px-2 py-2">
-                    <div className="font-semibold text-slate-800">{title}</div>
-                    <div className="text-[10px] text-slate-500">
-                      Due date {formatDateOnly(due.dueDate || due.due_on)} · Late fee {formatPaise(paiseAmount(due?.lateFeePaise))}
-                      {discountDetail ? ` · ${discountDetail.label}` : ""}
-                    </div>
-                  </td>
-                  <td className="border border-slate-200 px-2 py-2 text-right font-semibold">
-                    {formatPaise(amountPaise)}
-                  </td>
-                  <td className="border border-slate-200 px-2 py-2 text-right text-rose-600">
-                    {formatPaise(concessionPaise)}
-                  </td>
-                  <td className="border border-slate-200 px-2 py-2 text-right font-semibold">
-                    {formatPaise(Math.max(0, amountPaise - concessionPaise))}
-                  </td>
-                  <td className="border border-slate-200 px-2 py-2 text-center">
-                    <FeeNewPill tone={COLLECTION_STATUS_TONES[status]}>{status}</FeeNewPill>
-                  </td>
-                </tr>
               );
             })}
             {checkedDues.length === 0 && (
@@ -1512,7 +1510,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-indigo-100 bg-indigo-50/40 px-3 py-2">
             <span className="text-[11px] font-bold text-[#4834b8]">X Concession (row-wise)</span>
             <span className="text-[10px] text-slate-500">
-              Use the + button on each installment in the left panel.
+              Use the + button on each selected installment below.
             </span>
             <strong className="text-sm font-bold text-amber-600">{formatPaise(discountPaise)}</strong>
           </div>
