@@ -34,7 +34,7 @@ import {
 } from "../lib/feePaymentModes";
 
 export const COLLECTION_SCREENS = [
-  { key: "collect", label: "Collect Fee" },
+  { key: "collect", label: "Fee Payment" },
   { key: "payments", label: "Payment History" },
   { key: "receipts", label: "Receipts" },
   { key: "refunds", label: "Refunds & Reversals" },
@@ -117,6 +117,29 @@ const clampPaise = (value, max) => {
   const safe = Number.isFinite(value) ? value : 0;
   return Math.min(Math.max(safe, 0), Math.max(0, max));
 };
+
+/** Proportionally split a rupee discount across the selected dues. */
+function splitDiscountPaise(totalPaise, rows) {
+  const total = paiseAmount(totalPaise);
+  if (total <= 0) return new Map();
+  const weighted = rows
+    .map((row) => ({ id: row.id, paise: paiseAmount(row.paise) }))
+    .filter((row) => row.id && row.paise > 0);
+  const weight = weighted.reduce((sum, row) => sum + row.paise, 0);
+  if (weight <= 0) return new Map();
+
+  let remaining = total;
+  const result = new Map();
+  weighted.forEach((row, index) => {
+    const share =
+      index === weighted.length - 1
+        ? remaining
+        : Math.floor((total * row.paise) / weight);
+    result.set(row.id, share);
+    remaining -= share;
+  });
+  return result;
+}
 
 const studentClassName = (student, classes = []) => {
   const raw = student?.classId;
@@ -503,14 +526,18 @@ function ruleDiscountPaise(
 
 function CollectFeeScreen({ meta, session, onCollected }) {
   const [studentId, setStudentId] = useState("");
+  const [admNo, setAdmNo] = useState("");
+  const [classId, setClassId] = useState("");
   const [selection, setSelection] = useState({});
   const [discountId, setDiscountId] = useState("");
   const [customDiscount, setCustomDiscount] = useState("");
+  const [paidInput, setPaidInput] = useState("");
   const [paymentMode, setPaymentMode] = useState("Cash");
   const [paymentDate, setPaymentDate] = useState(todayISO());
   const [referenceNo, setReferenceNo] = useState("");
   const [utrs, setUtrs] = useState([""]);
   const [remarks, setRemarks] = useState("");
+  const [preservePaymentDetails, setPreservePaymentDetails] = useState(false);
   const [busy, setBusy] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [approvalReason, setApprovalReason] = useState("");
@@ -519,6 +546,8 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   const [approval, setApproval] = useState(null);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [successPayment, setSuccessPayment] = useState(null);
+  const [historyDetail, setHistoryDetail] = useState(null);
+  const paidInputTouched = useRef(false);
 
   const paymentModes = useMemo(
     () => normalizeFeePaymentModes(meta.paymentModes),
@@ -528,6 +557,34 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     () => (Array.isArray(meta.employees) ? meta.employees : []),
     [meta.employees],
   );
+  const classes = useMemo(
+    () => (Array.isArray(meta.classes) ? meta.classes : []),
+    [meta.classes],
+  );
+  const filteredStudents = useMemo(() => {
+    const students = Array.isArray(meta.students) ? meta.students : [];
+    const term = admNo.trim().toLowerCase();
+    const selectedClass =
+      classId && typeof classId === "object" ? String(idOf(classId)) : String(classId || "");
+    return students.filter((student) => {
+      if (term) {
+        const fields = [
+          student?.studentId,
+          student?.rollNo,
+          student?.admissionNo,
+          student?.parentCredentials?.username,
+        ]
+          .map((value) => String(value || "").toLowerCase())
+          .filter(Boolean);
+        if (!fields.some((value) => value.includes(term))) return false;
+      }
+      if (selectedClass) {
+        const studentClass = idOf(student?.classId);
+        if (!studentClass || String(studentClass) !== selectedClass) return false;
+      }
+      return true;
+    });
+  }, [admNo, classId, meta.students]);
   const employeeLabel = (employee) =>
     [
       employee?.fullName || employee?.name,
@@ -551,6 +608,13 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   );
   const hasStudent = Boolean(studentId);
   const dues = useFeeNewPagedList(loader, { enabled: hasStudent });
+  const historyLoader = useCallback(
+    ({ page, limit }) => feeNewApi.listCollections({ studentId, page, limit }),
+    [studentId],
+  );
+  const history = useFeeNewPagedList(historyLoader, { enabled: hasStudent });
+  const goToDuesPage = dues.goToPage;
+  const goToHistoryPage = history.goToPage;
 
   useEffect(() => {
     setSelection({});
@@ -558,8 +622,10 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     setCustomDiscount("");
     setApproval(null);
     setApprovalReason("");
-    dues.goToPage(1);
-  }, [studentId, dues.goToPage]);
+    paidInputTouched.current = false;
+    goToDuesPage(1);
+    goToHistoryPage(1);
+  }, [goToDuesPage, goToHistoryPage, studentId]);
 
   const amountForDue = useCallback(
     (due) => {
@@ -672,6 +738,41 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     (isCustomDiscount || Boolean(matchedRule?.rule?.requiresApproval));
   const discountApprovalVerified = approval?.status === "verified";
 
+  const ruleHeadIds = matchedRule
+    ? new Set(
+        (Array.isArray(matchedRule.rule?.appliesToHeadIds)
+          ? matchedRule.rule.appliesToHeadIds
+          : []
+        ).map(idOf),
+      )
+    : null;
+  const discountEligibleDues = ruleHeadIds?.size
+    ? selectedDues.filter((due) => ruleHeadIds.has(idOf(due.headId)))
+    : selectedDues;
+  const discountAllocations = useMemo(
+    () =>
+      splitDiscountPaise(
+        discountPaise,
+        discountEligibleDues.map((due) => ({
+          id: idOf(due),
+          paise: amountForDue(due),
+        })),
+      ),
+    [amountForDue, discountEligibleDues, discountPaise],
+  );
+  const discountForDue = (due) => discountAllocations.get(idOf(due)) || 0;
+  const selectedLateFeePaise = selectedDues.reduce(
+    (total, due) => total + paiseAmount(due?.lateFeePaise),
+    0,
+  );
+
+  // Mirror the reference "Paid" field: it tracks the net payable unless the
+  // user has explicitly entered an adjustment amount with the "=" button.
+  useEffect(() => {
+    if (paidInputTouched.current) return;
+    setPaidInput(netPaise > 0 ? Number(paiseToRupees(netPaise)).toFixed(2) : "");
+  }, [netPaise]);
+
   // Any change to the discount request invalidates a previously verified approval.
   // This effect must stay below `grossPaise` because that value is part of the
   // request fingerprint and is declared from the selected dues above.
@@ -765,6 +866,83 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     }
   };
 
+  const adjustPaid = () => {
+    if (checkedDues.length === 0) {
+      toast.error("Select at least one due first");
+      return;
+    }
+    const enteredPaise = rupeesToPaise(paidInput);
+    if (!Number.isFinite(enteredPaise) || enteredPaise <= 0) {
+      toast.error("Enter the paid amount first");
+      return;
+    }
+    // Re-derive the concession for the reduced gross so the reference Paid
+    // field stays equal to Payable - Concession after allocation.
+    let targetDiscount = discountPaise;
+    if (isCustomDiscount) {
+      targetDiscount = requestedCustomPaise;
+    } else if (matchedRule?.rule?.type === "flat") {
+      targetDiscount = paiseAmount(matchedRule.rule.valuePaise);
+    } else if (Number(matchedRule?.rule?.rateBasisPoints) > 0) {
+      const rate = Number(matchedRule.rule.rateBasisPoints) / 10000;
+      if (rate < 1) {
+        targetDiscount = Math.round((enteredPaise * rate) / (1 - rate));
+      }
+    }
+    targetDiscount = Math.min(targetDiscount, grossPaise);
+    const targetGross = Math.min(enteredPaise + targetDiscount, grossPaise);
+    const allocation = new Map();
+    let remaining = targetGross;
+    checkedDues.forEach((due) => {
+      const share = Math.min(remaining, payableOf(due));
+      allocation.set(idOf(due), share);
+      remaining -= share;
+    });
+    if (remaining > 0) {
+      toast.error("Paid amount exceeds the outstanding dues");
+      return;
+    }
+    setSelection((current) => {
+      const next = { ...current };
+      checkedDues.forEach((due) => {
+        const key = idOf(due);
+        const gross = allocation.get(key) || 0;
+        next[key] = {
+          checked: true,
+          amount: gross > 0 ? Number(paiseToRupees(gross)).toFixed(2) : "",
+        };
+      });
+      return next;
+    });
+    paidInputTouched.current = true;
+    setPaidInput(Number(paiseToRupees(enteredPaise)).toFixed(2));
+  };
+
+  const resetForm = () => {
+    setSelection({});
+    setDiscountId("");
+    setCustomDiscount("");
+    setApproval(null);
+    setApprovalReason("");
+    paidInputTouched.current = false;
+    setPaidInput("");
+    if (!preservePaymentDetails) {
+      setReferenceNo("");
+      setUtrs([""]);
+      setRemarks("");
+    }
+    history.reload();
+  };
+
+  const viewHistoryReceipt = async (row) => {
+    try {
+      const body = await feeNewApi.getReceipt(idOf(row));
+      setHistoryDetail(body?.data ?? body ?? row);
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
   const submit = async (event) => {
     event.preventDefault();
     if (!studentId) {
@@ -851,10 +1029,14 @@ function CollectFeeScreen({ meta, session, onCollected }) {
       setCustomDiscount("");
       setApproval(null);
       setApprovalReason("");
-      setReferenceNo("");
-      setUtrs([""]);
-      setRemarks("");
-      await Promise.all([dues.reload(), onCollected?.()]);
+      paidInputTouched.current = false;
+      setPaidInput("");
+      if (!preservePaymentDetails) {
+        setReferenceNo("");
+        setUtrs([""]);
+        setRemarks("");
+      }
+      await Promise.all([dues.reload(), history.reload(), onCollected?.()]);
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -874,6 +1056,8 @@ function CollectFeeScreen({ meta, session, onCollected }) {
       `Payment date: ${formatDateOnly(receipt.paymentDate)}`,
       `Receipt date: ${formatDateOnly(receipt.createdAt)}`,
       `Mode: ${receipt.paymentMode || ""}`,
+      `School Receipt No: ${receipt.referenceNo || "—"}`,
+      `Payment Note: ${receipt.remarks || "—"}`,
       `Gross: ${formatPaise(receipt.grossPaise || 0)}`,
       `Late fee: ${formatPaise(receipt.lateFeePaise || 0)}`,
       `Discount: ${formatPaise(receipt.discountPaise || 0)}`,
@@ -935,6 +1119,8 @@ function CollectFeeScreen({ meta, session, onCollected }) {
           <ReceiptField label="Payment date" value={formatDateOnly(successPayment.paymentDate)} />
           <ReceiptField label="Receipt date" value={formatDateOnly(successPayment.createdAt)} />
           <ReceiptField label="Mode" value={successPayment.paymentMode} />
+          <ReceiptField label="School Receipt No" value={successPayment.referenceNo || "—"} />
+          <ReceiptField label="Payment Note" value={successPayment.remarks || "—"} />
           <ReceiptField label="Reference / UTR" value={(successPayment.utrs || []).join(", ") || successPayment.referenceNo || successPayment.utr} />
           <ReceiptField label="Gross" value={formatPaise(successPayment.grossPaise || 0)} />
           <ReceiptField label="Late fee" value={formatPaise(successPayment.lateFeePaise || 0)} />
@@ -968,31 +1154,66 @@ function CollectFeeScreen({ meta, session, onCollected }) {
 
   return (
     <div className="space-y-4">
-      <FeeNewCard title="Collect Fee" description="Select dues — gross total, discount, approval and payable amount are calculated automatically.">
-        <div className="flex flex-wrap items-end gap-3 mb-4">
-          <FeeNewField
-            label="Student"
-            required
-            hint="Type a name, mobile number, class, section, roll number or admission number."
+      <FeeNewCard title="Fee Payment" description="Select a student, confirm dues and record the payment in the fee desk.">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+            <span className="text-base leading-none text-amber-500">₹</span> Fee Payment
+          </div>
+          <FeeNewButton
+            size="sm"
+            variant="primary"
+            onClick={() => setSearchOpen(true)}
+            title="Select student by search"
+            aria-label="Select student by search"
           >
-            <StudentSearchSelect
-              students={meta.students}
-              classes={meta.classes}
-              value={studentId}
-              onChange={setStudentId}
-              placeholder="Search student by name / mobile / class…"
+            <Search size={13} /> Student
+          </FeeNewButton>
+        </div>
+
+        <div className="grid sm:grid-cols-3 gap-3 mb-4 rounded-lg border border-slate-200 bg-slate-50/40 p-3">
+          <FeeNewField label="Adm No.">
+            <input
+              className={feeNewFieldClass}
+              placeholder="Adm No."
+              value={admNo}
+              onChange={(event) => {
+                setAdmNo(event.target.value);
+                setStudentId("");
+              }}
             />
           </FeeNewField>
-          <FeeNewButton size="sm" onClick={() => setSearchOpen(true)}>
-            <Search size={13} /> Select student by search
-          </FeeNewButton>
-          <FeeNewButton size="sm" onClick={dues.reload} disabled={!hasStudent}><Search size={13} /> Refresh dues</FeeNewButton>
+          <FeeNewField label="Class">
+            <select
+              className={feeNewFieldClass}
+              value={classId}
+              onChange={(event) => {
+                setClassId(event.target.value);
+                setStudentId("");
+              }}
+            >
+              <option value="">Class</option>
+              {classes.map((item) => (
+                <option key={idOf(item)} value={idOf(item)}>
+                  {item?.name || `Class ${idOf(item)}`}
+                </option>
+              ))}
+            </select>
+          </FeeNewField>
+          <FeeNewField label="Student" required>
+            <StudentSearchSelect
+              students={filteredStudents}
+              classes={classes}
+              value={studentId}
+              onChange={setStudentId}
+              placeholder="Select Student"
+            />
+          </FeeNewField>
         </div>
 
         <StudentSearchModal
           open={searchOpen}
           students={meta.students}
-          classes={meta.classes}
+          classes={classes}
           onClose={() => setSearchOpen(false)}
           onSelect={(id) => {
             setStudentId(id);
@@ -1001,86 +1222,263 @@ function CollectFeeScreen({ meta, session, onCollected }) {
         />
 
         <form id="fee-new-collection-form" onSubmit={submit} className="space-y-4">
-          <div className="border border-slate-200 rounded-lg overflow-hidden">
-            <div className="px-3 py-2 bg-slate-50 text-[11px] font-bold text-slate-700">
-              Outstanding dues {hasStudent ? `· ${dues.rows.length} loaded` : "· no student selected"}
-            </div>
-            {hasStudent ? (
-              <>
-                <FeeNewTable
-                  headers={[
-                    "Select",
-                    "Head / Label",
-                    "Due date",
-                    "Total amount",
-                    "Outstanding",
-                    "Late fee",
-                    "Status",
-                    "Selected amount (editable)",
-                  ]}
-                  minWidth="min-w-[1020px]"
-                >
-                  {dues.rows.map((due) => {
-                    const status = collectionDueStatus(due, paymentDate);
-                    const isPaid = status === "paid";
-                    const isSelected = Boolean(selection[idOf(due)]?.checked);
-                    const lateFeePaise = paiseAmount(due?.lateFeePaise);
-                    return (
-                      <tr key={idOf(due)} className={isSelected ? "bg-indigo-50/40" : "hover:bg-slate-50/60"}>
-                        <td className="px-3 py-2.5">
-                          {isPaid ? (
-                            <span className="text-[10px] text-slate-300" title="Fully paid">—</span>
-                          ) : (
-                            <input type="checkbox" className="accent-[#4834b8] cursor-pointer" checked={isSelected} onChange={() => toggleDue(due)} />
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          {headLabel(meta.heads, due, due.label || due.name || "Fee due")}
-                        </td>
-                        <td className="px-3 py-2.5">{formatDateOnly(due.dueDate || due.due_on)}</td>
-                        <td className="px-3 py-2.5">{formatPaise(totalAmountOf(due))}</td>
-                        <td className="px-3 py-2.5 font-semibold">{formatPaise(outstandingOf(due))}</td>
-                        <td className={`px-3 py-2.5 ${lateFeePaise > 0 ? "font-semibold text-rose-600" : "text-slate-400"}`}>
-                          {formatPaise(lateFeePaise)}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <FeeNewPill tone={COLLECTION_STATUS_TONES[status]}>{status}</FeeNewPill>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          {isSelected && !isPaid ? (
-                            <div className="flex flex-col gap-1">
-                              <input
-                                type="number"
-                                min="0"
-                                max={paiseToRupees(payableOf(due))}
-                                step="0.01"
-                                className={`${feeNewFieldClass} w-28`}
-                                value={selection[idOf(due)]?.amount ?? ""}
-                                onChange={(event) => setDueAmount(due, event.target.value)}
-                                aria-label={`Payable amount for ${headLabel(meta.heads, due, due.label || due.name || "fee due")}`}
-                              />
-                              <span className="text-[10px] text-slate-400">
-                                Max {formatPaise(payableOf(due))}
-                              </span>
-                            </div>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </FeeNewTable>
-                <FeeNewState loading={dues.loading} empty={!dues.loading && dues.rows.length === 0} emptyText="No dues found for this student." />
-                <FeeNewPager page={dues.page} limit={dues.limit} total={dues.total} totalPages={dues.totalPages} onPage={dues.goToPage} onLimit={dues.changeLimit} />
-              </>
-            ) : (
-              <FeeNewState empty emptyText="Select a student to see their dues." />
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold text-rose-600">X Discount</span>
+            <select
+              aria-label="Select Concession"
+              className={`${feeNewFieldClass} w-56`}
+              value={discountId}
+              onChange={(event) => setDiscountId(event.target.value)}
+              disabled={grossPaise <= 0}
+            >
+              <option value="">Select Concession</option>
+              {availableDiscounts.map(({ rule, amountPaise }) => (
+                <option key={idOf(rule)} value={idOf(rule)}>
+                  {rule.name} · {formatPaise(amountPaise)}
+                </option>
+              ))}
+              <option value="custom">Custom discount</option>
+            </select>
+            <span className="text-sm font-bold text-slate-500">=</span>
+            <strong className="text-sm font-bold text-amber-600">{formatPaise(discountPaise)}</strong>
+            {isCustomDiscount && (
+              <input
+                type="number"
+                min="0"
+                max={maxCustomDiscountRupees}
+                step="0.01"
+                className={`${feeNewFieldClass} w-36`}
+                value={customDiscount}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  if (next === "") {
+                    setCustomDiscount("");
+                    return;
+                  }
+                  const entered = Number(next);
+                  if (!Number.isFinite(entered)) return;
+                  setCustomDiscount(
+                    entered > maxCustomDiscountRupees
+                      ? maxCustomDiscountRupees.toFixed(2)
+                      : next,
+                  );
+                }}
+                placeholder="Custom discount ₹"
+                aria-label="Custom discount amount"
+              />
             )}
           </div>
 
-          <div className="grid sm:grid-cols-3 gap-3">
-            <FeeNewField label="Payment mode">
+          <div className="overflow-hidden rounded-md border border-slate-300">
+            <table className="w-full min-w-[980px] border-collapse text-[11px]">
+              <thead className="bg-slate-100 text-slate-600">
+                <tr>
+                  <th className="w-10 border border-slate-300 px-2 py-2" />
+                  <th className="border border-slate-300 px-2 py-2 text-left">Title</th>
+                  <th className="border border-slate-300 px-2 py-2 text-right">Payable</th>
+                  <th className="border border-slate-300 px-2 py-2 text-right">Paid</th>
+                  <th className="border border-slate-300 px-2 py-2 text-right">Due</th>
+                  <th className="border border-slate-300 px-2 py-2 text-center" />
+                  <th className="border border-slate-300 px-2 py-2 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dues.rows.map((due) => {
+                  const status = collectionDueStatus(due, paymentDate);
+                  const isPaid = status === "paid";
+                  const isSelected = Boolean(selection[idOf(due)]?.checked);
+                  const lateFeePaise = paiseAmount(due?.lateFeePaise);
+                  const title = headLabel(meta.heads, due, due.label || due.name || "Fee due");
+                  return (
+                    <tr
+                      key={idOf(due)}
+                      className={isSelected ? "bg-indigo-50/50" : "hover:bg-slate-50/70"}
+                    >
+                      <td className="border border-slate-200 px-2 py-2 text-center">
+                        {isPaid ? (
+                          <span className="text-slate-300" title="Fully paid">—</span>
+                        ) : (
+                          <input
+                            type="checkbox"
+                            className="accent-[#4834b8] cursor-pointer"
+                            checked={isSelected}
+                            onChange={() => toggleDue(due)}
+                            aria-label={`Select ${title}`}
+                          />
+                        )}
+                      </td>
+                      <td className="border border-slate-200 px-2 py-2">
+                        <div className="font-semibold text-slate-800">{title}</div>
+                        <div className="text-[10px] text-slate-500">
+                          Due date {formatDateOnly(due.dueDate || due.due_on)} · Total amount {formatPaise(totalAmountOf(due))} · Outstanding {formatPaise(outstandingOf(due))} · Late fee {formatPaise(lateFeePaise)}
+                        </div>
+                      </td>
+                      <td className="border border-slate-200 px-2 py-2 text-right font-semibold">
+                        {formatPaise(outstandingOf(due))}
+                      </td>
+                      <td className="border border-slate-200 px-2 py-2 text-right">
+                        {formatPaise(paiseAmount(due?.paidPaise) + paiseAmount(due?.lateFeePaidPaise))}
+                      </td>
+                      <td className="border border-slate-200 px-2 py-2 text-right">
+                        {formatPaise(outstandingOf(due))}
+                      </td>
+                      <td className="border border-slate-200 px-2 py-2 text-center">
+                        <FeeNewPill tone={COLLECTION_STATUS_TONES[status]}>{status}</FeeNewPill>
+                      </td>
+                      <td className="border border-slate-200 px-2 py-2">
+                        {isPaid || !isSelected ? (
+                          <span className="text-slate-300">—</span>
+                        ) : (
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min="0"
+                              max={paiseToRupees(payableOf(due))}
+                              step="0.01"
+                              className={`${feeNewFieldClass} w-20 px-1.5 py-1 text-right`}
+                              value={selection[idOf(due)]?.amount ?? ""}
+                              onChange={(event) => setDueAmount(due, event.target.value)}
+                              aria-label={`Amount for ${title}`}
+                            />
+                            <input
+                              type="number"
+                              className={`${feeNewFieldClass} w-20 cursor-default bg-amber-50 px-1.5 py-1 text-right`}
+                              value={Number(paiseToRupees(discountForDue(due))).toFixed(2)}
+                              readOnly
+                              aria-label={`Concession for ${title}`}
+                              title="Choose the concession above"
+                            />
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot className="bg-white">
+                <tr>
+                  <td colSpan={5} className="border border-slate-300 px-2 py-1.5 text-right">Amount</td>
+                  <td className="border border-slate-300 px-2 py-1.5 text-center"><strong className="text-base">{formatPaise(grossPaise)}</strong></td>
+                  <td className="border border-slate-300" />
+                </tr>
+                <tr>
+                  <td colSpan={5} className="border border-slate-300 px-2 py-1.5 text-right">Concession</td>
+                  <td className="border border-slate-300 px-2 py-1.5 text-center"><strong className="text-base">{formatPaise(discountPaise)}</strong></td>
+                  <td className="border border-slate-300" />
+                </tr>
+                <tr>
+                  <td colSpan={5} className="border border-slate-300 px-2 py-1.5 text-right">Payable(Amount - Concession)</td>
+                  <td className="border border-slate-300 px-2 py-1.5 text-center"><strong className="text-base">{formatPaise(netPaise)}</strong></td>
+                  <td className="border border-slate-300" />
+                </tr>
+                <tr>
+                  <td colSpan={4} className="border border-slate-300 px-2 py-1.5 text-left text-indigo-600">
+                    Hit "ENTER" or Equal(=) button after entering "Paid" amount / "भुगतान" राशि दर्ज करने के बाद एंटर या समान (=) बटन दबाएं
+                  </td>
+                  <td className="border border-slate-300 px-2 py-1.5 text-right">Paid</td>
+                  <td className="border border-slate-300 px-1.5 py-1.5">
+                    <div className="flex items-center gap-1">
+                      <input
+                        className={`${feeNewFieldClass} w-20 px-1.5 py-1 text-right`}
+                        value={paidInput}
+                        inputMode="decimal"
+                        onChange={(event) => {
+                          paidInputTouched.current = true;
+                          setPaidInput(event.target.value);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            adjustPaid();
+                          }
+                        }}
+                        aria-label="Paid amount"
+                      />
+                      <button
+                        type="button"
+                        title="Adjust Fee"
+                        onClick={adjustPaid}
+                        className="rounded border border-emerald-600 bg-emerald-600 px-2 py-1 text-xs font-bold text-white hover:bg-emerald-700"
+                      >
+                        =
+                      </button>
+                    </div>
+                  </td>
+                  <td className="border border-slate-300" />
+                </tr>
+                <tr>
+                  <td colSpan={2} className="border border-slate-300 px-2 py-1.5 text-center">
+                    <button
+                      type="button"
+                      disabled
+                      title="Wallet adjustment is not available for manual collections"
+                      className="rounded border border-slate-200 bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-400"
+                    >
+                      Adjust from Wallet
+                    </button>
+                  </td>
+                  <td colSpan={3} className="border border-slate-300 px-2 py-1.5 text-right">Due (Payable - Paid)</td>
+                  <td className="border border-slate-300 px-2 py-1.5 text-center font-bold text-rose-600">
+                    {formatPaise(Math.max(0, netPaise - rupeesToPaise(paidInput)))}
+                  </td>
+                  <td className="border border-slate-300" />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <FeeNewState loading={dues.loading} empty={!hasStudent || (!dues.loading && dues.rows.length === 0)} emptyText={hasStudent ? "No dues found for this student." : "Select a student to see their dues."} />
+          {hasStudent && (
+            <FeeNewPager page={dues.page} limit={dues.limit} total={dues.total} totalPages={dues.totalPages} onPage={dues.goToPage} onLimit={dues.changeLimit} />
+          )}
+
+          <div className="overflow-hidden rounded-md border border-slate-300">
+            <table className="w-full text-[11px]">
+              <thead className="bg-slate-100 text-slate-600">
+                <tr>
+                  <th className="border border-slate-300 px-2 py-1.5" />
+                  <th className="border border-slate-300 px-2 py-1.5 text-left">Name</th>
+                  <th className="border border-slate-300 px-2 py-1.5 text-right">Amount</th>
+                  <th className="border border-slate-300 px-2 py-1.5 text-right">Concession</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="border border-slate-200 px-2 py-1.5" />
+                  <td className="border border-slate-200 px-2 py-1.5 font-semibold">Late Fee</td>
+                  <td className="border border-slate-200 px-2 py-1.5 text-right">
+                    <input className={`${feeNewFieldClass} w-24 px-1.5 py-1 text-right`} value={Number(paiseToRupees(selectedLateFeePaise)).toFixed(2)} readOnly aria-label="Late fee amount" />
+                  </td>
+                  <td className="border border-slate-200 px-2 py-1.5 text-right">
+                    <input className={`${feeNewFieldClass} w-24 bg-slate-50 px-1.5 py-1 text-right`} value="0.00" readOnly aria-label="Late fee concession" />
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-slate-200 px-2 py-1.5" />
+                  <td className="border border-slate-200 px-2 py-1.5 font-semibold">Wallet Amount</td>
+                  <td className="border border-slate-200 px-2 py-1.5 text-right">
+                    <input className={`${feeNewFieldClass} w-24 bg-slate-50 px-1.5 py-1 text-right`} value="0.00" readOnly aria-label="Wallet amount" />
+                  </td>
+                  <td className="border border-slate-200 px-2 py-1.5 text-right">
+                    <input className={`${feeNewFieldClass} w-24 bg-slate-50 px-1.5 py-1 text-right`} value="0.00" readOnly aria-label="Wallet concession" />
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-slate-200 px-2 py-1.5" />
+                  <td className="border border-slate-200 px-2 py-1.5 font-semibold">Other Fee</td>
+                  <td className="border border-slate-200 px-2 py-1.5 text-right">
+                    <input className={`${feeNewFieldClass} w-24 bg-slate-50 px-1.5 py-1 text-right`} value="0.00" readOnly aria-label="Other fee amount" />
+                  </td>
+                  <td className="border border-slate-200 px-2 py-1.5 text-right">
+                    <input className={`${feeNewFieldClass} w-24 bg-slate-50 px-1.5 py-1 text-right`} value="0.00" readOnly aria-label="Other fee concession" />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="grid sm:grid-cols-4 gap-3">
+            <FeeNewField label="Payment Mode" required>
               <select className={feeNewFieldClass} value={paymentMode} onChange={(event) => setPaymentMode(event.target.value)}>
                 {paymentModes.map((value) => (
                   <option key={value} value={value}>
@@ -1089,116 +1487,66 @@ function CollectFeeScreen({ meta, session, onCollected }) {
                 ))}
               </select>
             </FeeNewField>
-            <FeeNewField label="Payment date" required>
+            <FeeNewField label="Payment Date" required>
               <input type="date" className={feeNewFieldClass} value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} />
             </FeeNewField>
             <FeeNewField
-              label="Discount"
-              hint={availableDiscounts.length ? "Applicable rules for this selection" : "No configured rule matches this selection"}
+              label="School Receipt No"
+              hint={["Cheque", "Bank Transfer"].includes(paymentMode) ? "Required for this mode" : "Optional"}
             >
-              <select
-                className={feeNewFieldClass}
-                value={discountId}
-                onChange={(event) => setDiscountId(event.target.value)}
-                disabled={grossPaise <= 0}
-              >
-                <option value="">No discount</option>
-                {availableDiscounts.map(({ rule, amountPaise }) => (
-                  <option key={idOf(rule)} value={idOf(rule)}>
-                    {rule.name} · {formatPaise(amountPaise)}
-                  </option>
-                ))}
-                <option value="custom">Custom discount</option>
-              </select>
+              <input className={feeNewFieldClass} value={referenceNo} onChange={(event) => setReferenceNo(event.target.value)} placeholder="School Receipt No" />
             </FeeNewField>
-            {isCustomDiscount && (
-              <FeeNewField
-                label="Custom discount (₹)"
-                required
-                hint={`Maximum ${formatPaise(grossPaise)} — higher amounts are capped automatically`}
-              >
-                <input
-                  type="number"
-                  min="0"
-                  max={maxCustomDiscountRupees}
-                  step="0.01"
-                  className={feeNewFieldClass}
-                  value={customDiscount}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    if (next === "") {
-                      setCustomDiscount("");
-                      return;
-                    }
-                    const entered = Number(next);
-                    if (!Number.isFinite(entered)) return;
-                    setCustomDiscount(
-                      entered > maxCustomDiscountRupees
-                        ? maxCustomDiscountRupees.toFixed(2)
-                        : next,
-                    );
-                  }}
-                  placeholder="Enter discount amount"
-                />
-              </FeeNewField>
-            )}
-            <FeeNewField label="Reference no." hint={["Cheque", "Bank Transfer"].includes(paymentMode) ? "Required for this mode" : "Optional"}>
-              <input className={feeNewFieldClass} value={referenceNo} onChange={(event) => setReferenceNo(event.target.value)} />
-            </FeeNewField>
-            {paymentModeRequiresUtr(paymentMode) ? (
-              <div className="sm:col-span-2 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
-                <FeeNewField
-                  label="UPI UTR"
-                  required
-                  hint="Enter one UTR per UPI transaction"
-                >
-                  <div className="space-y-2">
-                    {utrs.map((value, index) => (
-                      <div key={index} className="flex items-center gap-2">
-                        <input
-                          className={feeNewFieldClass}
-                          value={value}
-                          placeholder={`UTR ${index + 1}`}
-                          onChange={(event) =>
-                            setUtrs((current) =>
-                              current.map((item, itemIndex) =>
-                                itemIndex === index ? event.target.value : item,
-                              ),
-                            )
-                          }
-                        />
-                        {utrs.length > 1 ? (
-                          <button
-                            type="button"
-                            className="rounded-lg border border-slate-200 bg-white p-2 text-slate-500 transition hover:text-rose-600"
-                            title="Remove UTR"
-                            onClick={() =>
-                              setUtrs((current) =>
-                                current.filter((_, itemIndex) => itemIndex !== index),
-                              )
-                            }
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                </FeeNewField>
-                <FeeNewButton
-                  type="button"
-                  size="sm"
-                  className="mt-2"
-                  onClick={() => setUtrs((current) => [...current, ""])}
-                >
-                  <Plus size={13} /> Add another UTR
-                </FeeNewButton>
-              </div>
-            ) : null}
-            <FeeNewField label="Remarks">
-              <input className={feeNewFieldClass} value={remarks} onChange={(event) => setRemarks(event.target.value)} />
+            <FeeNewField label="Payment Note">
+              <input className={feeNewFieldClass} value={remarks} onChange={(event) => setRemarks(event.target.value)} placeholder="Payment Note" />
             </FeeNewField>
           </div>
+
+          {paymentModeRequiresUtr(paymentMode) ? (
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
+              <FeeNewField label="UPI UTR" required hint="Enter one UTR per UPI transaction">
+                <div className="space-y-2">
+                  {utrs.map((value, index) => (
+                    <div key={index} className="flex items-center gap-2">
+                      <input
+                        className={feeNewFieldClass}
+                        value={value}
+                        placeholder={`UTR ${index + 1}`}
+                        onChange={(event) =>
+                          setUtrs((current) =>
+                            current.map((item, itemIndex) =>
+                              itemIndex === index ? event.target.value : item,
+                            ),
+                          )
+                        }
+                      />
+                      {utrs.length > 1 ? (
+                        <button
+                          type="button"
+                          className="rounded-lg border border-slate-200 bg-white p-2 text-slate-500 transition hover:text-rose-600"
+                          title="Remove UTR"
+                          onClick={() =>
+                            setUtrs((current) =>
+                              current.filter((_, itemIndex) => itemIndex !== index),
+                            )
+                          }
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </FeeNewField>
+              <FeeNewButton
+                type="button"
+                size="sm"
+                className="mt-2"
+                onClick={() => setUtrs((current) => [...current, ""])}
+              >
+                <Plus size={13} /> Add another UTR
+              </FeeNewButton>
+            </div>
+          ) : null}
 
           {discountApprovalRequired && (
             <section className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 space-y-3">
@@ -1286,18 +1634,115 @@ function CollectFeeScreen({ meta, session, onCollected }) {
             </section>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
               <span>{selectedDues.length} due(s) selected</span>
-              <span>Gross <span className="font-bold text-slate-900">{formatPaise(grossPaise)}</span></span>
-              <span>Discount <span className="font-bold text-rose-600">−{formatPaise(discountPaise)}</span></span>
-              <span>To collect <span className="font-bold text-slate-900">{formatPaise(netPaise)}</span></span>
+              <span>Amount <span className="font-bold text-slate-900">{formatPaise(grossPaise)}</span></span>
+              <span>Concession <span className="font-bold text-rose-600">−{formatPaise(discountPaise)}</span></span>
+              <span>Payable <span className="font-bold text-slate-900">{formatPaise(netPaise)}</span></span>
             </div>
-            <FeeNewButton type="submit" variant="primary" disabled={busy || netPaise <= 0}>
-              {busy ? "Recording…" : "Record Collection"}
-            </FeeNewButton>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                <input
+                  type="checkbox"
+                  className="accent-[#4834b8]"
+                  checked={preservePaymentDetails}
+                  onChange={(event) => setPreservePaymentDetails(event.target.checked)}
+                />
+                Keep same payment detail for the next fee payment
+              </label>
+              <FeeNewButton type="submit" variant="primary" disabled={busy || netPaise <= 0}>
+                {busy ? "Taking Fee…" : "Take Fee"}
+              </FeeNewButton>
+              <FeeNewButton type="button" onClick={resetForm}>
+                <RotateCcw size={13} /> Reset
+              </FeeNewButton>
+            </div>
           </div>
         </form>
+
+        <div className="mt-5 border-t border-slate-200 pt-4">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-bold text-slate-800">Payment History</h3>
+            <span className="text-[10px] text-slate-400">Receipts recorded for this student</span>
+          </div>
+          <FeeNewTable
+            headers={[
+              "Receipt No.",
+              "Title",
+              "Amount",
+              "Con.",
+              "Payable",
+              "Paid",
+              "Due",
+              "PaidDate",
+              "Mode",
+              "School Rc.No.",
+              "Payment Note",
+              "Action",
+            ]}
+            minWidth="min-w-[1200px]"
+          >
+            {history.rows.map((row, index) => {
+              const rowAllocations = Array.isArray(row.allocations) ? row.allocations : [];
+              const title = rowAllocations.length
+                ? rowAllocations.map((item) => headLabel(meta.heads, item, item.label || "Fee")).join(", ")
+                : "Fee Payment";
+              const rowAmount = row.grossPaise !== undefined
+                ? paiseAmount(row.grossPaise)
+                : row.amountPaise !== undefined
+                  ? paiseAmount(row.amountPaise)
+                  : rupeesToPaise(row.amount);
+              const concession = paiseAmount(row.discountPaise);
+              const payable = Math.max(0, rowAmount - concession);
+              const paid = row.amountPaise !== undefined
+                ? paiseAmount(row.amountPaise)
+                : row.allocatedPaise !== undefined
+                  ? paiseAmount(row.allocatedPaise)
+                  : rupeesToPaise(row.amount);
+              const due = row.dueAfterPaise !== undefined
+                ? paiseAmount(row.dueAfterPaise)
+                : Math.max(0, payable - paid);
+              return (
+                <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
+                  <td className="px-3 py-2.5 font-semibold text-slate-800">{row.receiptNo || row.receiptNumber || "—"}</td>
+                  <td className="px-3 py-2.5">{title}</td>
+                  <td className="px-3 py-2.5">{formatPaise(rowAmount)}</td>
+                  <td className="px-3 py-2.5">{formatPaise(concession)}</td>
+                  <td className="px-3 py-2.5">{formatPaise(payable)}</td>
+                  <td className="px-3 py-2.5">{formatPaise(paid)}</td>
+                  <td className="px-3 py-2.5">{formatPaise(due)}</td>
+                  <td className="px-3 py-2.5">
+                    <div>{formatDateOnly(row.paymentDate)}</div>
+                    <div className="text-[10px] text-slate-400">Receipt {formatDateOnly(row.createdAt)}</div>
+                  </td>
+                  <td className="px-3 py-2.5">{row.paymentMode || row.mode || "—"}</td>
+                  <td className="px-3 py-2.5">{row.schoolReceiptNo || row.referenceNo || "—"}</td>
+                  <td className="px-3 py-2.5">{row.remarks || row.paymentNote || "—"}</td>
+                  <td className="px-3 py-2.5">
+                    <FeeNewButton size="sm" title="View receipt" onClick={() => viewHistoryReceipt(row)}>
+                      <Eye size={13} />
+                    </FeeNewButton>
+                  </td>
+                </tr>
+              );
+            })}
+          </FeeNewTable>
+          <FeeNewState loading={history.loading} empty={!history.loading && history.rows.length === 0} emptyText="No payment history for this student." />
+          {hasStudent && (
+            <FeeNewPager page={history.page} limit={history.limit} total={history.total} totalPages={history.totalPages} onPage={history.goToPage} onLimit={history.changeLimit} />
+          )}
+        </div>
+
+        <FeeNewModal
+          open={Boolean(historyDetail)}
+          title={`Receipt ${historyDetail?.receiptNo || historyDetail?.receiptNumber || ""}`}
+          onClose={() => setHistoryDetail(null)}
+          width="max-w-3xl"
+          footer={<FeeNewButton onClick={() => setHistoryDetail(null)}>Close</FeeNewButton>}
+        >
+          <ReceiptDetail detail={historyDetail} students={meta.students} heads={meta.heads} />
+        </FeeNewModal>
       </FeeNewCard>
     </div>
   );
@@ -1392,24 +1837,63 @@ function PaymentsScreen({ meta }) {
         setTo={setTo}
       />
       <FeeNewTable
-        headers={["Payment date", "Receipt date", "Receipt", "Student", "Mode", "Amount", "Late fee", "Reference", "Status"]}
-        minWidth="min-w-[1050px]"
+        headers={[
+          "Receipt No.",
+          "Title",
+          "Student",
+          "Amount",
+          "Con.",
+          "Payable",
+          "Paid",
+          "Due",
+          "Payment date",
+          "Receipt date",
+          "Mode",
+          "School Rc.No.",
+          "Payment Note",
+          "Status",
+        ]}
+        minWidth="min-w-[1500px]"
       >
-        {payments.rows.map((row, index) => (
-          <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
-            <td className="px-3 py-2.5">{formatDateOnly(row.paymentDate)}</td>
-            <td className="px-3 py-2.5">{formatDateOnly(row.createdAt)}</td>
-            <td className="px-3 py-2.5 font-semibold text-slate-800">{row.receiptNo || row.receiptNumber || idOf(row)}</td>
-            <td className="px-3 py-2.5">{studentLabel(findById(meta.students, row.studentId) || row.studentId)}</td>
-            <td className="px-3 py-2.5">{row.paymentMode || row.mode || "—"}</td>
-            <td className="px-3 py-2.5">
-              {row.amountPaise !== undefined ? formatPaise(row.amountPaise) : `₹${Number(row.amount || 0).toLocaleString("en-IN")}`}
-            </td>
-            <td className="px-3 py-2.5">{formatPaise(paiseAmount(row.lateFeePaise))}</td>
-            <td className="px-3 py-2.5 text-slate-500">{row.referenceNo || row.utr || "—"}</td>
-            <td className="px-3 py-2.5"><FeeNewPill tone={statusTone(row.status || (row.cancelledAt ? "cancelled" : "paid"))}>{row.status || (row.cancelledAt ? "Cancelled" : "Paid")}</FeeNewPill></td>
-          </tr>
-        ))}
+        {payments.rows.map((row, index) => {
+          const rowAllocations = Array.isArray(row.allocations) ? row.allocations : [];
+          const title = rowAllocations.length
+            ? rowAllocations.map((item) => headLabel(meta.heads, item, item.label || "Fee")).join(", ")
+            : "Fee Payment";
+          const rowAmount = row.grossPaise !== undefined
+            ? paiseAmount(row.grossPaise)
+            : row.amountPaise !== undefined
+              ? paiseAmount(row.amountPaise)
+              : rupeesToPaise(row.amount);
+          const concession = paiseAmount(row.discountPaise);
+          const payable = Math.max(0, rowAmount - concession);
+          const paid = row.amountPaise !== undefined
+            ? paiseAmount(row.amountPaise)
+            : row.allocatedPaise !== undefined
+              ? paiseAmount(row.allocatedPaise)
+              : rupeesToPaise(row.amount);
+          const due = row.dueAfterPaise !== undefined
+            ? paiseAmount(row.dueAfterPaise)
+            : Math.max(0, payable - paid);
+          return (
+            <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
+              <td className="px-3 py-2.5 font-semibold text-slate-800">{row.receiptNo || row.receiptNumber || idOf(row)}</td>
+              <td className="px-3 py-2.5">{title}</td>
+              <td className="px-3 py-2.5">{studentLabel(findById(meta.students, row.studentId) || row.studentId)}</td>
+              <td className="px-3 py-2.5">{formatPaise(rowAmount)}</td>
+              <td className="px-3 py-2.5">{formatPaise(concession)}</td>
+              <td className="px-3 py-2.5">{formatPaise(payable)}</td>
+              <td className="px-3 py-2.5">{formatPaise(paid)}</td>
+              <td className="px-3 py-2.5">{formatPaise(due)}</td>
+              <td className="px-3 py-2.5">{formatDateOnly(row.paymentDate)}</td>
+              <td className="px-3 py-2.5">{formatDateOnly(row.createdAt)}</td>
+              <td className="px-3 py-2.5">{row.paymentMode || row.mode || "—"}</td>
+              <td className="px-3 py-2.5 text-slate-500">{row.schoolReceiptNo || row.referenceNo || "—"}</td>
+              <td className="px-3 py-2.5">{row.remarks || row.paymentNote || "—"}</td>
+              <td className="px-3 py-2.5"><FeeNewPill tone={statusTone(row.status || (row.cancelledAt ? "cancelled" : "paid"))}>{row.status || (row.cancelledAt ? "Cancelled" : "Paid")}</FeeNewPill></td>
+            </tr>
+          );
+        })}
       </FeeNewTable>
       <FeeNewState loading={payments.loading} empty={!payments.loading && payments.rows.length === 0} emptyText="No collections found." />
       <FeeNewPager page={payments.page} limit={payments.limit} total={payments.total} totalPages={payments.totalPages} onPage={payments.goToPage} onLimit={payments.changeLimit} />
