@@ -37,7 +37,6 @@ const EMPTY_META = {
   discountRules: [],
   students: [],
   classes: [],
-  enrollments: [],
   paymentModes: [],
 };
 
@@ -52,7 +51,6 @@ function normaliseMeta(body) {
     discountRules: pick("discountRules"),
     students: pick("students"),
     classes: pick("classes"),
-    enrollments: pick("enrollments"),
     paymentModes: pick("paymentModes"),
   };
 }

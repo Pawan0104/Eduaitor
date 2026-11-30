@@ -146,6 +146,7 @@ export const SUB_MODULES = [
 
   // ── Gate pass ──────────────────────────────────────────────────────────
   { id: "gatepass.view", label: "Gate Pass", module: "gatepass", routes: ["/school/gatepass", "/teacher/gatepass", "/staff/gatepass", "/parent/gatepass"], api: ["/gatepass/*"] },
+  { id: "gatepass.studentPickup", label: "Student Pickup & Handover", module: "gatepass", routes: ["/school/gatepass", "/teacher/gatepass", "/staff/gatepass", "/parent/gatepass"], api: ["/student-pickup/*"] },
 
   // ── Assignments ────────────────────────────────────────────────────────
   { id: "assignments.create", label: "Create Assignment", module: "assignments", routes: ["/teacher/assignment"], api: ["/assignment/*"] },

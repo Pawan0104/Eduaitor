@@ -95,11 +95,6 @@ export const feeNewApi = {
   updateConcession: (id, payload) => put(`/concessions/${id}`, payload),
   cancelConcession: (id, payload) => post(`/concessions/${id}/cancel`, payload),
 
-  listEnrollments: (params) => get("/enrollments", params),
-  createEnrollment: (payload) => post("/enrollments", payload),
-  updateEnrollment: (id, payload) => put(`/enrollments/${id}`, payload),
-  deleteEnrollment: (id) => remove(`/enrollments/${id}`),
-
   listAssignments: (params) => get("/assignments", params),
   getAssignment: (id) => get(`/assignments/${id}`),
   createAssignment: (payload) => post("/assignments", payload),

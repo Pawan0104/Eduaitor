@@ -3,12 +3,13 @@ import axios from "axios";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "react-toastify";
 import PassBarcode from "../components/PassBarcode";
+import StaffStudentPickup from "../components/StaffStudentPickup";
 import {
   FaSearch, FaFilter, FaTimes, FaEye,
   FaCheckCircle, FaTimesCircle, FaClock,
   FaBan, FaArrowLeft, FaUser, FaPhone,
   FaInfoCircle, FaCalendarAlt, FaChalkboardTeacher,
-  FaIdCard, FaBarcode,
+  FaIdCard, FaBarcode, FaShieldAlt,
 } from "react-icons/fa";
 
 const API = import.meta.env.VITE_API_URL;
@@ -30,6 +31,28 @@ const GOVT_ID_LABELS = {
 
 const govtIdLabel = (type) => GOVT_ID_LABELS[type] || type || "—";
 
+const WorkflowTabs = ({ active, onChange }) => (
+  <div className="flex gap-2 flex-wrap mb-5">
+    {[
+      { id: "requests", label: "Gate Pass Requests", icon: <FaBarcode size={11} /> },
+      { id: "pickup", label: "Student Pickup", icon: <FaShieldAlt size={11} /> },
+    ].map((tab) => (
+      <button
+        key={tab.id}
+        onClick={() => onChange(tab.id)}
+        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg
+          text-xs font-semibold transition
+          ${active === tab.id
+            ? "bg-[rgb(var(--primary))] text-white"
+            : "bg-[rgb(var(--bg))] text-[rgb(var(--text-muted))] border border-[rgb(var(--border))] hover:border-[rgb(var(--border-strong))]"
+          }`}
+      >
+        {tab.icon} {tab.label}
+      </button>
+    ))}
+  </div>
+);
+
 /* ══════════════════════════════════════════════════
    MAIN COMPONENT
 ══════════════════════════════════════════════════ */
@@ -38,6 +61,11 @@ const TeacherGatepass = () => {
   const isMobile = window.innerWidth <= 768;
 
   /* ── STATE ──────────────────────────────────────── */
+  const [activeTab, setActiveTab]           = useState(() =>
+    new URLSearchParams(window.location.search).get("tab") === "pickup"
+      ? "pickup"
+      : "requests"
+  );
   const [gatepasses, setGatepasses]         = useState([]);
   const [loading, setLoading]               = useState(true);
   const [notClassTeacher, setNotClassTeacher] = useState(false);
@@ -260,6 +288,25 @@ const TeacherGatepass = () => {
   /* ══════════════════════════════════════════════════
      RENDER
   ══════════════════════════════════════════════════ */
+  if (activeTab === "pickup") {
+    return (
+      <div className="p-4 md:p-6 min-h-screen bg-[rgb(var(--bg))]">
+        {isMobile && (
+          <button
+            onClick={() => window.history.back()}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-xl mb-4
+              bg-[rgb(var(--surface))] border border-[rgb(var(--border))]
+              text-sm font-bold text-[rgb(var(--text))]"
+          >
+            <FaArrowLeft size={13} /> Back
+          </button>
+        )}
+        <WorkflowTabs active={activeTab} onChange={setActiveTab} />
+        <StaffStudentPickup />
+      </div>
+    );
+  }
+
   return (
     <div className="p-4 md:p-6 min-h-screen bg-[rgb(var(--bg))]">
 
@@ -286,6 +333,8 @@ const TeacherGatepass = () => {
           Manage gate pass requests from your class students
         </p>
       </div>
+
+      <WorkflowTabs active={activeTab} onChange={setActiveTab} />
 
       {/* ── PICKUP CODE VERIFICATION ─────────────── */}
       {!notClassTeacher && (

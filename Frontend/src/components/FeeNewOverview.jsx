@@ -3,7 +3,6 @@ import {
   ArrowRight,
   BadgePercent,
   BookOpen,
-  Bus,
   CircleDollarSign,
   Clock3,
   GraduationCap,
@@ -58,7 +57,6 @@ export default function FeeNewOverview({ meta, session, onNavigate }) {
         <FeeNewStat label="Structure versions" value={count(meta.structures)} icon={BookOpen} />
         <FeeNewStat label="Installment plans" value={count(meta.plans)} icon={Clock3} tone="amber" />
         <FeeNewStat label="Discount rules" value={count(meta.discountRules)} icon={BadgePercent} tone="slate" />
-        <FeeNewStat label="Service enrollments" value={count(meta.enrollments)} icon={Bus} tone="indigo" />
         <FeeNewStat label="Collections" value={counts.collections ?? "—"} icon={CircleDollarSign} tone="green" />
         <FeeNewStat label="Pending dues" value={counts.pending ?? "—"} icon={GraduationCap} tone="amber" />
         <FeeNewStat label="Overdue dues" value={counts.overdue ?? "—"} icon={Clock3} tone="red" />

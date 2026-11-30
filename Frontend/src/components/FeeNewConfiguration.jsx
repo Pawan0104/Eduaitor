@@ -19,12 +19,10 @@ import {
   formatPaise,
   headLabel,
   idOf,
-  isValidDateOrder,
   labelFor,
   paiseToRupees,
   rupeesToPaise,
   statusTone,
-  studentLabel,
 } from "../lib/feeNewUtils";
 import {
   DEFAULT_FEE_PAYMENT_MODES,
@@ -39,7 +37,6 @@ export const CONFIG_SCREENS = [
   { key: "heads", label: "Fee Heads" },
   { key: "structure", label: "Fee Structure" },
   { key: "discounts", label: "Discount Rules" },
-  { key: "enrollments", label: "Transport/Hostel Enrollment" },
 ];
 
 function RowActions({ onView, onEdit, onDelete }) {
@@ -1510,225 +1507,6 @@ function DiscountsScreen({ meta, refreshMeta }) {
 
 const formatRupeeValue = (value) => `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
-function EnrollmentsScreen({ meta, refreshMeta }) {
-  const [studentFilter, setStudentFilter] = useState("");
-  const loader = useCallback(
-    () => feeNewApi.listEnrollments({ studentId: studentFilter }),
-    [studentFilter],
-  );
-  const { rows, loading, reload } = useFeeNewList(loader);
-  const crud = useCrudState();
-  const empty = {
-    studentId: "",
-    type: "transport",
-    route: "",
-    pickupPoint: "",
-    roomType: "",
-    messPlan: "",
-    startDate: "",
-    endDate: "",
-    active: true,
-    remarks: "",
-  };
-  const [form, setForm] = useState(empty);
-
-  const openForm = (row) => {
-    setForm(
-      row
-        ? {
-            studentId: idOf(row.studentId),
-            type: row.type || "transport",
-            route: row.route || "",
-            pickupPoint: row.pickupPoint || "",
-            roomType: row.roomType || "",
-            messPlan: row.messPlan || "",
-            startDate: row.startDate ? String(row.startDate).slice(0, 10) : "",
-            endDate: row.endDate ? String(row.endDate).slice(0, 10) : "",
-            active: row.active !== false,
-            remarks: row.remarks || "",
-          }
-        : empty,
-    );
-    crud.setEditing(row || null);
-    crud.setOpen(true);
-  };
-
-  const submit = async (event) => {
-    event.preventDefault();
-    if (!form.studentId || !form.startDate || !form.endDate) {
-      toast.error("Student, start date and end date are required");
-      return;
-    }
-    if (!isValidDateOrder(form.startDate, form.endDate)) {
-      toast.error("End date must be on or after the start date");
-      return;
-    }
-    if (form.type === "transport" && !form.route.trim()) {
-      toast.error("Route is required for transport enrollment");
-      return;
-    }
-    if (form.type === "hostel" && !form.roomType.trim()) {
-      toast.error("Room type is required for hostel enrollment");
-      return;
-    }
-    crud.setBusy(true);
-    try {
-      const payload = {
-        studentId: form.studentId,
-        type: form.type,
-        route: form.type === "transport" ? form.route.trim() : null,
-        pickupPoint: form.type === "transport" ? form.pickupPoint.trim() : null,
-        roomType: form.type === "hostel" ? form.roomType.trim() : null,
-        messPlan: form.type === "hostel" ? form.messPlan.trim() : null,
-        startDate: form.startDate,
-        endDate: form.endDate,
-        active: Boolean(form.active),
-        remarks: form.remarks.trim(),
-      };
-      if (crud.editing) await feeNewApi.updateEnrollment(idOf(crud.editing), payload);
-      else await feeNewApi.createEnrollment(payload);
-      toast.success(crud.editing ? "Enrollment updated" : "Enrollment created");
-      crud.setOpen(false);
-      await Promise.all([reload(), refreshMeta?.()]);
-    } catch (error) {
-      toast.error(error.message);
-    } finally {
-      crud.setBusy(false);
-    }
-  };
-
-  const remove = async () => {
-    crud.setBusy(true);
-    try {
-      await feeNewApi.deleteEnrollment(idOf(crud.confirmRow));
-      toast.success("Enrollment deleted");
-      crud.setConfirmRow(null);
-      await Promise.all([reload(), refreshMeta?.()]);
-    } catch (error) {
-      toast.error(error.message);
-    } finally {
-      crud.setBusy(false);
-    }
-  };
-
-  return (
-    <FeeNewCard
-      title="Transport / Hostel Enrollment"
-      description="Service enrollments with route/pickup or room/mess details and validity dates."
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <select className={`${feeNewFieldClass} w-auto min-w-[180px]`} value={studentFilter} onChange={(event) => setStudentFilter(event.target.value)}>
-            <option value="">All students</option>
-            {meta.students.map((student) => (
-              <option key={idOf(student)} value={idOf(student)}>{studentLabel(student)}</option>
-            ))}
-          </select>
-          <FeeNewButton variant="primary" onClick={() => openForm(null)}>
-            <Plus size={14} /> Add Enrollment
-          </FeeNewButton>
-        </div>
-      }
-    >
-      <FeeNewTable headers={["Student", "Type", "Route / Room", "Pickup / Mess", "Period", "Status", "Actions"]}>
-        {rows.map((row) => (
-          <tr key={idOf(row)} className="hover:bg-slate-50/60">
-            <td className="px-3 py-2.5 font-semibold text-slate-800">
-              {studentLabel(findById(meta.students, row.studentId) || row.studentId)}
-            </td>
-            <td className="px-3 py-2.5 capitalize">{row.type}</td>
-            <td className="px-3 py-2.5">{row.type === "hostel" ? row.roomType || "—" : row.route || "—"}</td>
-            <td className="px-3 py-2.5">{row.type === "hostel" ? row.messPlan || "—" : row.pickupPoint || "—"}</td>
-            <td className="px-3 py-2.5 text-slate-500">{[row.startDate, row.endDate].filter(Boolean).join(" → ") || "—"}</td>
-            <td className="px-3 py-2.5">
-              <FeeNewPill tone={row.active === false ? "slate" : "green"}>
-                {row.active === false ? "Inactive" : "Active"}
-              </FeeNewPill>
-            </td>
-            <td className="px-3 py-2.5">
-              <RowActions onEdit={() => openForm(row)} onDelete={() => crud.setConfirmRow(row)} />
-            </td>
-          </tr>
-        ))}
-      </FeeNewTable>
-      <FeeNewState loading={loading} empty={!loading && rows.length === 0} />
-
-      <FeeNewModal
-        open={crud.open}
-        title={crud.editing ? "Edit Enrollment" : "New Transport / Hostel Enrollment"}
-        onClose={() => crud.setOpen(false)}
-        width="max-w-3xl"
-        footer={
-          <>
-            <FeeNewButton onClick={() => crud.setOpen(false)}>Cancel</FeeNewButton>
-            <FeeNewButton type="submit" variant="primary" disabled={crud.busy} form="fee-new-enrollment-form">
-              {crud.busy ? "Saving…" : "Save"}
-            </FeeNewButton>
-          </>
-        }
-      >
-        <form id="fee-new-enrollment-form" onSubmit={submit} className="grid sm:grid-cols-2 gap-3">
-          <FeeNewField label="Student" required>
-            <select className={feeNewFieldClass} value={form.studentId} onChange={(event) => setForm({ ...form, studentId: event.target.value })}>
-              <option value="">Select student</option>
-              {meta.students.map((student) => (
-                <option key={idOf(student)} value={idOf(student)}>{studentLabel(student)}</option>
-              ))}
-            </select>
-          </FeeNewField>
-          <FeeNewField label="Type">
-            <select className={feeNewFieldClass} value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value })}>
-              <option value="transport">Transport</option>
-              <option value="hostel">Hostel</option>
-            </select>
-          </FeeNewField>
-          {form.type === "transport" ? (
-            <>
-              <FeeNewField label="Route" required>
-                <input className={feeNewFieldClass} value={form.route} onChange={(event) => setForm({ ...form, route: event.target.value })} placeholder="e.g. Route A" />
-              </FeeNewField>
-              <FeeNewField label="Pickup point">
-                <input className={feeNewFieldClass} value={form.pickupPoint} onChange={(event) => setForm({ ...form, pickupPoint: event.target.value })} />
-              </FeeNewField>
-            </>
-          ) : (
-            <>
-              <FeeNewField label="Room type" required>
-                <input className={feeNewFieldClass} value={form.roomType} onChange={(event) => setForm({ ...form, roomType: event.target.value })} placeholder="e.g. Double occupancy" />
-              </FeeNewField>
-              <FeeNewField label="Mess plan">
-                <input className={feeNewFieldClass} value={form.messPlan} onChange={(event) => setForm({ ...form, messPlan: event.target.value })} placeholder="e.g. Non-veg / Veg" />
-              </FeeNewField>
-            </>
-          )}
-          <FeeNewField label="Start date" required>
-            <input type="date" className={feeNewFieldClass} value={form.startDate} onChange={(event) => setForm({ ...form, startDate: event.target.value })} />
-          </FeeNewField>
-          <FeeNewField label="End date" required>
-            <input type="date" className={feeNewFieldClass} value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} />
-          </FeeNewField>
-          <FeeNewField label="Remarks" className="sm:col-span-2">
-            <textarea rows={2} className={feeNewFieldClass} value={form.remarks} onChange={(event) => setForm({ ...form, remarks: event.target.value })} />
-          </FeeNewField>
-          <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
-            <input type="checkbox" className="accent-[#4834b8]" checked={form.active} onChange={(event) => setForm({ ...form, active: event.target.checked })} />
-            Active
-          </label>
-        </form>
-      </FeeNewModal>
-
-      <FeeNewConfirm
-        open={Boolean(crud.confirmRow)}
-        title="Delete enrollment?"
-        message="This enrollment record will be removed."
-        confirmLabel="Delete"
-        busy={crud.busy}
-        onClose={() => crud.setConfirmRow(null)}
-        onConfirm={remove}
-      />
-    </FeeNewCard>
-  );
-}
-
 function PaymentModesScreen({ meta, refreshMeta }) {
   const [selected, setSelected] = useState(() =>
     normalizeFeePaymentModes(meta?.paymentModes),
@@ -1831,8 +1609,6 @@ export default function FeeNewConfiguration({ screen, meta, session, refreshMeta
       return <StructureScreen meta={meta} session={session} refreshMeta={refreshMeta} />;
     case "discounts":
       return <DiscountsScreen meta={meta} refreshMeta={refreshMeta} />;
-    case "enrollments":
-      return <EnrollmentsScreen meta={meta} refreshMeta={refreshMeta} />;
     case "categories":
     default:
       return <CategoriesScreen meta={meta} refreshMeta={refreshMeta} />;
