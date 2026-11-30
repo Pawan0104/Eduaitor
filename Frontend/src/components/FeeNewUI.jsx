@@ -51,17 +51,8 @@ export function FeeNewShell({
   if (focus) {
     return (
       <div className="w-full min-h-full bg-[#f4f6f9] text-slate-800">
-        <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5 shadow-sm">
-          <button
-            type="button"
-            onClick={() => navigate("/school/menu")}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
-            title="Back to Home"
-            aria-label="Back to Home"
-          >
-            <ArrowLeft size={13} /> <span className="hidden sm:inline">Back</span>
-          </button>
-          <nav className="flex flex-1 flex-wrap items-center justify-end gap-1">
+        <div className="sticky top-0 z-20 flex flex-wrap items-center border-b border-slate-200 bg-white px-3 py-1.5 shadow-sm">
+          <nav className="flex w-full flex-wrap items-center gap-1">
             {tabs.map((tab) => {
               const Icon = TAB_ICONS[tab.key] || Wallet;
               const isActive = active === tab.key;

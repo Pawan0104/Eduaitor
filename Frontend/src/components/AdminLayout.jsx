@@ -1,7 +1,9 @@
 import { useState, useEffect } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
 import {
+  FaArrowLeft,
+  FaBars,
   FaThLarge,
   FaUserGraduate,
   FaChalkboardTeacher,
@@ -148,9 +150,14 @@ const AdminLayout = () => {
   const { user } = useAuth();
   const { tn } = useLanguage();
   const location = useLocation();
+  const navigate = useNavigate();
   const feeDeskFocus = location.pathname.startsWith("/school/fee-management-new");
 
   const menuPath = getMenuPath(user?.role, user?.loginAs);
+  const goBack = () => {
+    if (location.key !== "default") navigate(-1);
+    else navigate(menuPath || "/school/menu");
+  };
   const navItems = getNavItems(user?.role, user?.loginAs, () =>
     setShowProfile(true), tn
   ).map((item) =>
@@ -200,7 +207,28 @@ const AdminLayout = () => {
   return (
     <DashboardRoleProvider>
       <div className="app-shell h-screen bg-[rgb(var(--bg))] overflow-hidden flex flex-col">
-        {!feeDeskFocus && (
+        {feeDeskFocus ? (
+          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 print:hidden">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+              title="Open menu"
+              aria-label="Open menu"
+            >
+              <FaBars size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={goBack}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+              title="Back to previous screen"
+              aria-label="Back to previous screen"
+            >
+              <FaArrowLeft size={16} />
+            </button>
+          </header>
+        ) : (
           <Topbar
             menuPath={menuPath}
             onMenuClick={() => setSidebarOpen(true)}
@@ -208,32 +236,30 @@ const AdminLayout = () => {
         )}
 
         <div className="flex flex-1 overflow-hidden min-h-0 relative">
-          {!feeDeskFocus && (
-            <>
-              {/* Slide-in sidebar drawer (all breakpoints) */}
-              <div
-                className={`fixed inset-0 z-40 transition-opacity duration-300 ${
-                  sidebarOpen ? "opacity-100" : "pointer-events-none opacity-0"
-                }`}
-              >
-                <div
-                  className="absolute inset-0 bg-black/45"
-                  onClick={closeSidebar}
-                />
-                <aside
-                  className={`absolute left-0 top-0 h-full w-[236px] max-w-[85vw] bg-white shadow-2xl transform transition-transform duration-300 ease-out ${
-                    sidebarOpen ? "translate-x-0" : "-translate-x-full"
-                  }`}
-                >
-                  <Sidebar closeSidebar={closeSidebar} unreadMessages={unreadMessages} />
-                </aside>
-              </div>
+          {/* Slide-in sidebar drawer (also opened by the focus header hamburger) */}
+          <div
+            className={`fixed inset-0 z-40 transition-opacity duration-300 ${
+              sidebarOpen ? "opacity-100" : "pointer-events-none opacity-0"
+            }`}
+          >
+            <div
+              className="absolute inset-0 bg-black/45"
+              onClick={closeSidebar}
+            />
+            <aside
+              className={`absolute left-0 top-0 h-full w-[236px] max-w-[85vw] bg-white shadow-2xl transform transition-transform duration-300 ease-out ${
+                sidebarOpen ? "translate-x-0" : "-translate-x-full"
+              }`}
+            >
+              <Sidebar closeSidebar={closeSidebar} unreadMessages={unreadMessages} />
+            </aside>
+          </div>
 
-              {/* Persistent reference-style sidebar on desktop */}
-              <div className="hidden lg:block lg:fixed lg:left-0 lg:top-16 lg:bottom-0 lg:z-30 lg:w-[236px] print:hidden">
-                <Sidebar closeSidebar={closeSidebar} unreadMessages={unreadMessages} />
-              </div>
-            </>
+          {/* Persistent reference-style sidebar on desktop */}
+          {!feeDeskFocus && (
+            <div className="hidden lg:block lg:fixed lg:left-0 lg:top-16 lg:bottom-0 lg:z-30 lg:w-[236px] print:hidden">
+              <Sidebar closeSidebar={closeSidebar} unreadMessages={unreadMessages} />
+            </div>
           )}
 
           <main
@@ -256,9 +282,7 @@ const AdminLayout = () => {
         </div>
 
         {!feeDeskFocus && <BottomNav items={navItems} className="lg:hidden" />}
-        {!feeDeskFocus && showProfile && (
-          <ProfileSheet onClose={() => setShowProfile(false)} />
-        )}
+        {showProfile && <ProfileSheet onClose={() => setShowProfile(false)} />}
       </div>
     </DashboardRoleProvider>
   );
