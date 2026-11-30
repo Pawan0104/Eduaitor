@@ -36,7 +36,7 @@ const gatepassSchema = new mongoose.Schema(
       // legacy gate passes can still be viewed, verified and actioned.
       idProofType: {
         type: String,
-        enum: ["Aadhaar", "PAN", "DL"],
+        enum: ["Aadhaar", "PAN", "DL", "VoterID"],
         trim: true,
       },
       idProofNumber: { type: String, trim: true },

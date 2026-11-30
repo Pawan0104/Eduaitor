@@ -21,6 +21,15 @@ const STATUS = {
   cancelled: { label: "Cancelled", color: "bg-gray-100 text-gray-500",     icon: <FaBan size={11}/>     },
 };
 
+const GOVT_ID_LABELS = {
+  Aadhaar: "Aadhaar",
+  PAN: "PAN card",
+  DL: "Driving license",
+  VoterID: "Voter ID",
+};
+
+const govtIdLabel = (type) => GOVT_ID_LABELS[type] || type || "—";
+
 /* ══════════════════════════════════════════════════
    MAIN COMPONENT
 ══════════════════════════════════════════════════ */
@@ -174,12 +183,19 @@ const ParentGatepass = () => {
                                   return "PAN number is invalid";
     if (idProofType === "DL" &&
         !/^[A-Za-z0-9/-]{5,20}$/.test(idProofNumber.replace(/\s/g, "")))
-                                  return "Driving licence number is invalid";
+                                  return "Driving license number is invalid";
+    if (idProofType === "VoterID" &&
+        !/^[A-Za-z0-9/-]{6,20}$/.test(idProofNumber.replace(/\s/g, "")))
+                                  return "Voter ID number is invalid";
+    if (pickupRelation === "Other" && !photoFile)
+                                  return "Photograph is required when someone other than family picks up";
     if (!exitDate)                return "Exit date is required";
     if (!exitTime)                return "Exit time is required";
     if (!reason.trim())           return "Reason is required";
     return null;
   };
+
+  const formError = validate();
 
   /* ── SUBMIT ─────────────────────────────────────── */
   const handleSubmit = async () => {
@@ -615,12 +631,13 @@ const ParentGatepass = () => {
                         >
                           <option value="">Select ID</option>
                           <option value="Aadhaar">Aadhaar</option>
-                          <option value="PAN">PAN</option>
-                          <option value="DL">Driving Licence</option>
+                          <option value="PAN">PAN card</option>
+                          <option value="DL">Driving license</option>
+                          <option value="VoterID">Voter ID</option>
                         </select>
                       </div>
                       <FInput
-                        label="ID Number"
+                        label="Enter 🆔 Number"
                         value={idProofNumber}
                         onChange={(e) => setIdProofNumber(e.target.value)}
                         placeholder={
@@ -629,8 +646,10 @@ const ParentGatepass = () => {
                             : idProofType === "PAN"
                               ? "e.g. ABCDE1234F"
                               : idProofType === "DL"
-                                ? "Driving licence number"
-                                : "Enter ID number"
+                                ? "Driving license number"
+                                : idProofType === "VoterID"
+                                  ? "e.g. ABC1234567"
+                                  : "Enter ID number"
                         }
                         required
                       />
@@ -688,14 +707,24 @@ const ParentGatepass = () => {
                 />
               </div>
 
-              {/* ── PHOTO — optional ── */}
+              {/* ── PHOTO — required for Other ── */}
               <div>
                 <p className="text-sm font-semibold mb-2">
                   Photo
-                  <span className="text-[rgb(var(--text-muted))]
-                    font-normal text-xs ml-1">
-                    (optional, max 2MB)
-                  </span>
+                  {pickupRelation === "Other" ? (
+                    <>
+                      <span className="text-red-500 ml-1">*</span>
+                      <span className="text-[rgb(var(--text-muted))]
+                        font-normal text-xs ml-1">
+                        (required, max 2MB)
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-[rgb(var(--text-muted))]
+                      font-normal text-xs ml-1">
+                      (optional, max 2MB)
+                    </span>
+                  )}
                 </p>
                 <div className="flex items-center gap-4">
                   <div className="w-14 h-14 rounded-xl overflow-hidden
@@ -753,7 +782,8 @@ const ParentGatepass = () => {
               </button>
               <button
                 onClick={handleSubmit}
-                disabled={saving}
+                disabled={saving || Boolean(formError)}
+                title={formError || "Submit Request"}
                 className="px-5 py-2 bg-[rgb(var(--primary))] text-white
                   rounded-lg text-sm font-medium shadow-sm
                   hover:opacity-90 transition disabled:opacity-50">
@@ -804,7 +834,7 @@ const ParentGatepass = () => {
                 <ViewRow icon={<FaUser/>} label="Person"
                   value={createdPass.pickupPerson?.name}/>
                 <ViewRow icon={<FaIdCard/>} label="Govt ID"
-                  value={`${createdPass.pickupPerson?.idProofType} — ${createdPass.pickupPerson?.idProofNumber}`}/>
+                  value={`${govtIdLabel(createdPass.pickupPerson?.idProofType)} — ${createdPass.pickupPerson?.idProofNumber || "—"}`}/>
                 <ViewRow icon={<FaCalendarAlt/>} label="Pickup"
                   value={`${new Date(createdPass.exitDate).toLocaleDateString()} at ${createdPass.exitTime}`}/>
               </ViewSection>
@@ -872,7 +902,7 @@ const ParentGatepass = () => {
                 <ViewRow icon={<FaPhone/>} label="Mobile"
                   value={viewItem.pickupPerson.mobile}/>
                 <ViewRow icon={<FaIdCard/>} label="Govt ID"
-                  value={`${viewItem.pickupPerson.idProofType || "—"} — ${viewItem.pickupPerson.idProofNumber || "—"}`}/>
+                  value={`${govtIdLabel(viewItem.pickupPerson.idProofType)} — ${viewItem.pickupPerson.idProofNumber || "—"}`}/>
               </ViewSection>
 
               {/* barcode / code */}

@@ -21,6 +21,15 @@ const STATUS = {
   cancelled: { label: "Cancelled", color: "bg-gray-100 text-gray-500",     icon: <FaBan size={11}/>         },
 };
 
+const GOVT_ID_LABELS = {
+  Aadhaar: "Aadhaar",
+  PAN: "PAN card",
+  DL: "Driving license",
+  VoterID: "Voter ID",
+};
+
+const govtIdLabel = (type) => GOVT_ID_LABELS[type] || type || "—";
+
 /* ══════════════════════════════════════════════════
    MAIN COMPONENT
 ══════════════════════════════════════════════════ */
@@ -617,7 +626,7 @@ const TeacherGatepass = () => {
                 <ViewRow icon={<FaPhone/>} label="Mobile"
                   value={viewItem.pickupPerson.mobile}/>
                 <ViewRow icon={<FaIdCard/>} label="Govt ID"
-                  value={`${viewItem.pickupPerson.idProofType || "—"} — ${viewItem.pickupPerson.idProofNumber || "—"}`}/>
+                  value={`${govtIdLabel(viewItem.pickupPerson.idProofType)} — ${viewItem.pickupPerson.idProofNumber || "—"}`}/>
               </ViewSection>
 
               {/* barcode / code */}
@@ -785,7 +794,7 @@ const TeacherGatepass = () => {
                 </p>
                 <p className="text-xs text-[rgb(var(--text-muted))] mt-1">
                   Pickup: {actionItem.pickupPerson?.name} · {" "}
-                  {actionItem.pickupPerson?.idProofType} {" "}
+                  {govtIdLabel(actionItem.pickupPerson?.idProofType)} {" "}
                   {actionItem.pickupPerson?.idProofNumber}
                 </p>
               </div>

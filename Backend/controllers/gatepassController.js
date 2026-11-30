@@ -13,6 +13,10 @@ const GOVT_ID_TYPES = {
   DRIVINGLICENCE: "DL",
   "DRIVING LICENCE": "DL",
   "DRIVING LICENSE": "DL",
+  VOTERID: "VoterID",
+  "VOTER ID": "VoterID",
+  VOTERCARD: "VoterID",
+  "VOTER ID CARD": "VoterID",
 };
 
 const readablePassCode = (value) =>
@@ -52,7 +56,11 @@ const validateGovtId = (rawType, rawNumber) => {
   }
 
   if (type === "DL" && !/^[A-Z0-9/-]{5,20}$/.test(number.toUpperCase())) {
-    return { ok: false, message: "Driving licence number is invalid" };
+    return { ok: false, message: "Driving license number is invalid" };
+  }
+
+  if (type === "VoterID" && !/^[A-Z0-9/-]{6,20}$/.test(number.toUpperCase())) {
+    return { ok: false, message: "Voter ID number is invalid" };
   }
 
   return {
@@ -151,6 +159,13 @@ export const createGatePass = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: govtId.message,
+      });
+    }
+
+    if (pickupRelation === "Other" && !req.file) {
+      return res.status(400).json({
+        success: false,
+        message: "Photograph is required when someone other than family picks up",
       });
     }
 
