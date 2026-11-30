@@ -246,7 +246,7 @@ export default function FeeReceipt() {
           </div>
 
           <div className="px-6 py-5">
-            <table className="w-full text-sm">
+            <table className="erp-raw-table w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
                   <th className="pb-2 font-bold">Description</th>

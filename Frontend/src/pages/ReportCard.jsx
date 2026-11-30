@@ -302,7 +302,7 @@ function ReportCardPrint({ card, includedLabel }) {
                 {section.termName} — exam marks
               </h3>
               <div className="overflow-x-auto">
-                <table className="w-full text-sm border mb-2">
+                <table className="erp-raw-table w-full text-sm border mb-2">
                   <thead className="bg-slate-50">
                     <tr>
                       <th className="p-2 text-left border">Subject</th>
@@ -360,7 +360,7 @@ function ReportCardPrint({ card, includedLabel }) {
             Cumulative subject totals
           </h3>
           <div className="overflow-x-auto mb-6">
-            <table className="w-full text-sm border">
+            <table className="erp-raw-table w-full text-sm border">
               <thead className="bg-slate-50">
                 <tr>
                   <th className="p-2 text-left border">Subject</th>

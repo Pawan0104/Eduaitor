@@ -229,7 +229,7 @@ const AdminLayout = () => {
         </div>
 
         <main className="app-main flex-1 overflow-y-auto overscroll-y-contain lg:ml-[236px]">
-          <div className="app-main-pad px-3 sm:px-4 md:px-6 lg:px-8 py-3 lg:py-6 pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pb-8">
+          <div className="app-main-pad erp-design px-3 sm:px-4 md:px-6 lg:px-8 py-3 lg:py-6 pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pb-8">
             <DomI18n className="max-w-400 mx-auto">
               <Outlet />
             </DomI18n>

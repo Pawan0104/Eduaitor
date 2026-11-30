@@ -554,7 +554,7 @@ function ShiftsTab({ shifts, refreshShifts, askConfirm }) {
           <p className="text-xs opacity-60">No Records</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
+            <table className="erp-raw-table w-full text-xs border-collapse">
               <thead>
                 <tr className="text-left border-b border-gray-200">
                   {["Shift Name", "Start Time", "End Time", "Notes", "Show Timings", "Tools"].map((h) => (
@@ -722,7 +722,7 @@ function SchoolPeriodsTab({ shifts, askConfirm }) {
             }
           >
             <div className="overflow-x-auto">
-              <table className="w-full text-xs border-collapse">
+              <table className="erp-raw-table w-full text-xs border-collapse">
                 <thead>
                   <tr className="text-left border-b border-gray-200">
                     {["S.No", "Start Time", "End Time", "Action"].map((h) => (
@@ -1035,7 +1035,7 @@ function ClassPeriodsTab({ classes, shifts, askConfirm }) {
             }
           >
             <div className="overflow-x-auto">
-              <table className="w-full text-xs border-collapse">
+              <table className="erp-raw-table w-full text-xs border-collapse">
                 <thead>
                   <tr className="text-left border-b border-gray-200">
                     {["S.No", "Start Time", "End Time", "Half"].map((h) => (
@@ -1322,7 +1322,7 @@ function CreateTimetableTab({ classes, teachers, shifts, askConfirm }) {
       ) : (
         <SectionCard>
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-xs min-w-[1100px]">
+            <table className="erp-raw-table w-full border-collapse text-xs min-w-[1100px]">
               <thead>
                 <tr>
                   <th className="border border-gray-200 p-2 w-28 text-left font-bold">Day</th>
@@ -1486,7 +1486,7 @@ function ClassReportTab({ classes, teachers, shifts }) {
           subtitle={`${(data.periodConfigs || []).length} period(s)`}
         >
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-xs min-w-[1000px]">
+            <table className="erp-raw-table w-full border-collapse text-xs min-w-[1000px]">
               <thead>
                 <tr>
                   <th className="border border-gray-200 p-2 text-left">Period</th>
@@ -1548,7 +1548,7 @@ function TeacherWeeklyGrid({ periodConfigs, timeSheet }) {
       : (timeSheet || []).flatMap((d) => d.periods || []).slice(0, 8);
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-xs min-w-[1000px]">
+      <table className="erp-raw-table w-full border-collapse text-xs min-w-[1000px]">
         <thead>
           <tr>
             <th className="border border-gray-200 p-2 text-left">Period</th>
@@ -1730,7 +1730,7 @@ function AllocationReportTab({ teachers, shifts }) {
           )}
           <SectionCard title="Teacher workload" subtitle="Assigned periods across all classes">
             <div className="overflow-x-auto">
-              <table className="w-full text-xs border-collapse">
+              <table className="erp-raw-table w-full text-xs border-collapse">
                 <thead>
                   <tr className="text-left border-b border-gray-200">
                     {["Teacher Name", ...DAYS, "Total", "Classes"].map((h) => (
@@ -1803,7 +1803,7 @@ function VacantTeachersTab({ shifts }) {
           {DAYS.map((day) => (
             <SectionCard key={day} title={day}>
               <div className="overflow-x-auto">
-                <table className="w-full text-xs border-collapse">
+                <table className="erp-raw-table w-full text-xs border-collapse">
                   <thead>
                     <tr className="text-left border-b border-gray-200">
                       <th className="py-2 pr-3 font-bold">Period</th>
@@ -1982,7 +1982,7 @@ function DailyAllotmentTab({ classes, teachers, shifts, askConfirm }) {
             <p className="text-xs opacity-60">No classes scheduled on Sunday.</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-xs border-collapse min-w-[1000px]">
+              <table className="erp-raw-table w-full text-xs border-collapse min-w-[1000px]">
                 <thead>
                   <tr className="text-left border-b border-gray-200">
                     {[

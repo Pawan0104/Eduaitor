@@ -241,7 +241,7 @@ export default function ReadTimetable({
       {/* ── Timetable View ── */}
       {classId && !loading && timetableExists && (
         <div className=" rounded-2xl border border-gray-100 shadow-sm overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
+          <table className="erp-raw-table w-full border-collapse text-sm">
             <thead>
               <tr className="bg-[rgb(var(--surface))]  text-[rgb(var(--text))]">
                 <th className="px-5 py-4 text-left font-semibold text-xs uppercase tracking-wider border-r  min-w-[130px]">

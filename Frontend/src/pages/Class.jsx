@@ -1557,7 +1557,7 @@ export default function ClassPage() {
                   No classes scheduled for this day.
                 </div>
               ) : (
-                <table className="w-full text-sm">
+                <table className="erp-raw-table w-full text-sm">
                   <thead className="bg-[rgb(var(--surface))] sticky top-0">
                     <tr className="text-left text-xs font-semibold text-[rgb(var(--text))]">
                       <th className="px-6 py-3">Time</th>
@@ -1682,7 +1682,7 @@ export default function ClassPage() {
                         : "bg-[rgb(var(--surface))] text-[rgb(var(--text))] border-[rgb(var(--border))]";
 
                 return (
-                  <table className="w-full text-sm min-w-[680px]">
+                  <table className="erp-raw-table w-full text-sm min-w-[680px]">
                     <thead className="bg-[rgb(var(--surface))] sticky top-0">
                       <tr className="text-left text-xs font-semibold text-[rgb(var(--text))]">
                         <th className="px-4 py-3 w-24">Day</th>

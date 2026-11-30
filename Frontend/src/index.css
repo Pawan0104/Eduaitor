@@ -117,6 +117,151 @@ textarea {
   border-radius: 0.5rem !important;
 }
 
+/* ---------- ERP FORM + TABLE PARITY WITH STUDENT SECTION ----------
+   All authenticated ERP screens share the Student Directory / Admission
+   Form language: compact surface controls, white data cards, a plum table
+   header, thin slate row dividers and a soft indigo hover. Specialised
+   grids (timetables, printable receipts/report cards) opt out with
+   `.erp-raw-table` so their own layout stays intact. */
+.erp-design {
+  --erp-table-head: #5c5987;
+  --erp-table-border: #e2e8f0;
+  --erp-row-hover: rgba(79, 70, 229, 0.06);
+}
+
+.erp-design :where(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]):not([type="hidden"]),
+    select,
+    textarea
+  ) {
+  border: 1px solid rgb(var(--border)) !important;
+  background-color: rgb(var(--surface)) !important;
+  color: rgb(var(--text)) !important;
+  border-radius: 0.5rem !important;
+  box-shadow: none !important;
+}
+
+.erp-design :where(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]):not([type="hidden"]),
+    select,
+    textarea
+  ):focus {
+  outline: none !important;
+  border-color: rgb(var(--primary)) !important;
+  box-shadow: 0 0 0 2px rgba(var(--primary), 0.16) !important;
+}
+
+.erp-design :where(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]):not([type="hidden"]),
+    select,
+    textarea
+  ):disabled {
+  background-color: rgb(var(--bg)) !important;
+  color: rgb(var(--text-muted)) !important;
+  opacity: 0.9;
+}
+
+.erp-design :where(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]):not([type="hidden"])::placeholder,
+    textarea::placeholder
+  ) {
+  color: #94a3b8;
+  opacity: 1;
+}
+
+/* Primary-filled buttons with theme text looked washed out in several old
+   modals; the student form always uses the theme's on-primary colour. */
+.erp-design button:where(
+    [class*="bg-[rgb(var(--primary))]"],
+    [class*="bg-[#4834b8]"]
+  ) {
+  color: rgb(var(--on-primary)) !important;
+}
+
+/* The student form uses normal-case, 12px field labels. Several older ERP
+   forms used 10px uppercase eyebrow labels; bring those back in line without
+   touching semantic colours used by status/validation labels. */
+.erp-design label:where([class*="uppercase"]) {
+  text-transform: none !important;
+  letter-spacing: normal !important;
+}
+
+.erp-design label:where([class*="text-[10px]"], [class*="font-black"]) {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+}
+
+.erp-design table:not(.erp-raw-table) {
+  width: 100%;
+  border-collapse: collapse;
+  background-color: rgb(var(--surface));
+  color: rgb(var(--text));
+  font-size: 12px;
+}
+
+.erp-design table:not(.erp-raw-table) thead,
+.erp-design table:not(.erp-raw-table) thead tr {
+  background-color: var(--erp-table-head) !important;
+  color: #ffffff !important;
+}
+
+.erp-design table:not(.erp-raw-table) thead th {
+  padding: 0.625rem 0.75rem !important;
+  border: 0 !important;
+  background-color: transparent !important;
+  color: #ffffff !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  line-height: 1.25rem !important;
+  letter-spacing: 0.025em !important;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.erp-design table:not(.erp-raw-table) tbody td {
+  padding: 0.5rem 0.75rem !important;
+  border: 0 !important;
+  border-top: 1px solid var(--erp-table-border) !important;
+  font-size: 12px !important;
+  line-height: 1.25rem !important;
+  vertical-align: middle;
+}
+
+.erp-design table:not(.erp-raw-table) tbody tr:hover {
+  background-color: var(--erp-row-hover) !important;
+}
+
+/* Give plain table wrappers the same white card shell as the student list. */
+.erp-design :where(.overflow-x-auto, .overflow-hidden, .table-x-scroll):has(> table:not(.erp-raw-table)) {
+  background-color: rgb(var(--surface));
+  border-radius: 0.75rem;
+}
+
+/* Oversized wizard/confirmation shells are pulled back to the student
+   form's compact 12px radius when they contain form controls. */
+.erp-design :where(
+    [class*="rounded-3xl"],
+    [class*="rounded-4xl"],
+    [class*="rounded-[2.5rem]"]
+  ):has(:where(input, select, textarea, form)) {
+  border-radius: 0.75rem !important;
+  background-color: rgb(var(--surface)) !important;
+  color: rgb(var(--text)) !important;
+  border: 1px solid rgb(var(--border)) !important;
+}
+
+.erp-design :where(
+    [class*="rounded-3xl"],
+    [class*="rounded-4xl"],
+    [class*="rounded-[2.5rem]"]
+  ):has(:where(input, select, textarea, form)) label {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  letter-spacing: normal !important;
+  text-transform: none !important;
+  color: rgb(var(--text)) !important;
+}
+
 /* ---------- SCROLLBAR ---------- */
 
 ::-webkit-scrollbar {
