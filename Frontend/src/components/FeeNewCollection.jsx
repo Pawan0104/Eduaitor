@@ -1317,7 +1317,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   }
 
   return (
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(300px,360px)_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
       <StudentFilterPanel
         students={meta.students}
         classes={classes}
