@@ -485,15 +485,28 @@ export const listHeads = feeNewAsyncHandler(async (req, res) => {
   if (req.query.search) {
     filter.name = { $regex: String(req.query.search).trim(), $options: "i" };
   }
-  const [data, total] = await Promise.all([
+  const [data, total, categories] = await Promise.all([
     FeeNewHead.find(filter)
       .sort({ name: 1 })
       .skip(paging.skip)
       .limit(paging.limit)
       .lean(),
     FeeNewHead.countDocuments(filter),
+    // Include inactive categories too: old heads can still reference a
+    // category that was later disabled, and the table must show its name.
+    FeeNewCategory.find({ schoolId }).select("name").lean(),
   ]);
-  feeNewPaginated(res, { data, total, ...paging });
+  const categoryNames = new Map(
+    categories.map((category) => [String(category._id), category.name]),
+  );
+  feeNewPaginated(res, {
+    data: data.map((head) => ({
+      ...head,
+      categoryName: categoryNames.get(String(head.categoryId)) || "",
+    })),
+    total,
+    ...paging,
+  });
 });
 
 export const createHead = feeNewAsyncHandler(async (req, res) => {

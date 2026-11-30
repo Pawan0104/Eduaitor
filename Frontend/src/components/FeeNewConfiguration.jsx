@@ -401,7 +401,7 @@ function HeadsScreen({ meta, refreshMeta }) {
           <tr key={idOf(row)} className="hover:bg-slate-50/60">
             <td className="px-3 py-2.5 font-semibold text-slate-800">{row.name}</td>
             <td className="px-3 py-2.5 text-slate-600">
-              {labelFor(meta.categories, row.categoryId)}
+              {row.categoryName || labelFor(meta.categories, row.categoryId)}
             </td>
             <td className="px-3 py-2.5">{row.appliesTo || "All"}</td>
             <td className="px-3 py-2.5">
