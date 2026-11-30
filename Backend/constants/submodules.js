@@ -12,6 +12,7 @@ export const SUB_MODULES = [
   // ── General utilities ──────────────────────────────────────────────────
   { id: "home.hub", label: "Home / Menu Hub", module: null, routes: ["/menu", "/dashboard", "/school/menu", "/school/dashboard", "/teacher/menu", "/teacher/dashboard", "/staff/menu", "/staff/dashboard", "/parent/menu", "/parent/dashboard", "/student/menu", "/student/dashboard"], api: [] },
   { id: "notifications.alerts", label: "Notifications", module: null, routes: ["/school/notification", "/teacher/notification", "/staff/notification", "/parent/notification", "/student/notification"], api: ["/notifications/*"] },
+  { id: "settings.school", label: "School Settings", module: null, routes: ["/school/settings"], api: ["/schools/me/branding", "/schools/me/profile"] },
   // ── Finance & Office (reference desk) ──────────────────────────────────
   { id: "finance.feeManagement", label: "Fee Management", module: "fees", routes: ["/school/fee-management", "/school/fees"], api: ["/fees/*", "/fee-collect/*", "/fee-history/*", "/fee-structure/*"] },
   { id: "finance.feeManagementNew", label: "Fee Management (New)", module: "fees", routes: ["/school/fee-management-new"], api: ["/fee-new/*"] },

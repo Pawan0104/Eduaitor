@@ -131,6 +131,7 @@ import StaffManagement from "./pages/StaffManagement";
 import StaffAndTeachers from "./pages/StaffAndTeachers";
 import AccessControlRbac from "./pages/AccessControlRbac";
 import SchoolStaffRoles from "./pages/SchoolStaffRoles";
+import SchoolSettings from "./pages/SchoolSettings";
 import ParentGatepass from "./pages/ParentGatepass";
 import ParentHostelVisit from "./pages/ParentHostelVisit";
 import TeacherGatepass from "./pages/TeacherGatepass";
@@ -292,6 +293,7 @@ const App = () => {
           <Route path="hostel-outing" element={<HostelOuting />} />
           <Route path="access-control" element={<AccessControlRbac />} />
           <Route path="staff-roles" element={<SchoolStaffRoles />} />
+          <Route path="settings" element={<SchoolSettings />} />
           <Route path="timetable" element={<TimeTable />} />
           <Route path="fee-management" element={<FeeManagement />} />
           <Route path="fees" element={<FeeManagement />} />

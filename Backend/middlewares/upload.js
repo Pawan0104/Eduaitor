@@ -32,6 +32,16 @@ const fileFilter = (req, file, cb) => {
     );
   }
 
+  if (name === "school_logo") {
+    if (PHOTO_MIMES.has(mime)) {
+      return cb(null, true);
+    }
+    return cb(
+      new Error("School logo must be a JPG, PNG, or WEBP image."),
+      false,
+    );
+  }
+
   if (DOC_MIMES.has(mime) || mime.startsWith("video/")) {
     return cb(null, true);
   }

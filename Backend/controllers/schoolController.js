@@ -423,6 +423,108 @@ export const getMySchoolBranding = async (req, res, next) => {
   }
 };
 
+/** School-admin self-service profile update. Super-admin-only fields stay hidden. */
+export const updateMySchoolProfile = async (req, res, next) => {
+  try {
+    const schoolId = req.user?.school_id;
+    if (!schoolId) {
+      return res.status(400).json({
+        success: false,
+        message: "School context required",
+      });
+    }
+
+    const updateData = {};
+    const text = (value, field, max) => {
+      if (value === undefined || value === null) return undefined;
+      const cleaned = String(value).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+      if (cleaned.length > max) {
+        throw Object.assign(new Error(`${field} is too long (max ${max} characters)`), {
+          statusCode: 400,
+        });
+      }
+      return cleaned;
+    };
+
+    if (req.body?.school_name !== undefined) {
+      const name = text(req.body.school_name, "School name", 200);
+      if (!name) {
+        return res.status(400).json({
+          success: false,
+          message: "School name is required",
+        });
+      }
+      updateData.school_name = name;
+    }
+
+    if (req.body?.address !== undefined) {
+      updateData.address = text(req.body.address, "Address", 1000) || "";
+    }
+
+    if (req.body?.contact_email !== undefined) {
+      const email = text(req.body.contact_email, "Email", 200) || "";
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({
+          success: false,
+          message: "Enter a valid contact email",
+        });
+      }
+      updateData.contact_email = email;
+    }
+
+    if (req.body?.contact_phone !== undefined) {
+      updateData.contact_phone = text(req.body.contact_phone, "Phone", 40) || "";
+    }
+
+    if (req.file) {
+      const uploaded = await uploadToCloudinary(req.file, "schools");
+      updateData.school_logo = uploaded.url;
+    } else if (parseBoolean(req.body?.removeLogo, false)) {
+      updateData.school_logo = null;
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "No profile fields provided to update",
+      });
+    }
+
+    const school = await School.findByIdAndUpdate(
+      schoolId,
+      { $set: updateData },
+      { new: true, runValidators: true },
+    ).select("school_name school_logo address contact_phone contact_email");
+
+    if (!school) {
+      return res.status(404).json({
+        success: false,
+        message: "School not found",
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "School profile updated successfully",
+      data: {
+        name: school.school_name || "",
+        logo: school.school_logo || "",
+        address: school.address || "",
+        phone: school.contact_phone || "",
+        email: school.contact_email || "",
+      },
+    });
+  } catch (error) {
+    if (error?.statusCode) {
+      return res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+    }
+    next(error);
+  }
+};
+
 export const getMySchoolRazorpay = async (req, res, next) => {
   try {
     const schoolId = req.user?.school_id;

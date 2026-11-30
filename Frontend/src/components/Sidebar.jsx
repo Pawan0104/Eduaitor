@@ -42,6 +42,7 @@ import {
   Receipt,
   Route,
   School,
+  Settings,
   ShieldCheck,
   Store,
   Truck,
@@ -172,6 +173,7 @@ const MENU_ICONS = {
   "School Commerce": Store,
   "School Commerce Suite": Store,
   "School Diary": NotebookPen,
+  "School Settings": Settings,
   "School Settings & Audit": ShieldCheck,
   "School Store": Store,
   "School Subscription Plan": BadgeCheck,
@@ -285,6 +287,7 @@ const REFERENCE_MENU_ORDER = {
   communication: [
     "Notices & Messages",
     "Reports & Analytics",
+    "School Settings",
     "School Settings & Audit",
   ],
 };
@@ -425,6 +428,7 @@ const ITEM_GROUP_KEYS = {
   Reports: "communication",
   "All Reports": "communication",
   "Admission Reports": "communication",
+  "School Settings": "communication",
   "School Settings & Audit": "communication",
   School: "communication",
 };
@@ -1006,6 +1010,12 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
         { name: "Fee Defaulters", path: "/school/defaulters" },
         { name: "Attendance Report", path: "/school/attendance" },
       ],
+    },
+    {
+      name: "School Settings",
+      path: "/school/settings",
+      group: "communication",
+      testId: "sidebar-nav-school_settings",
     },
     {
       name: "School Settings & Audit",

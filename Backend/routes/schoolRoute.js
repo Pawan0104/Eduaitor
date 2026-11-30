@@ -8,6 +8,7 @@ import {
   deleteSchool,
   getMySchoolBranding,
   getMySchoolRazorpay,
+  updateMySchoolProfile,
   updateMySchoolRazorpay,
   testMySchoolRazorpay,
 } from "../controllers/schoolController.js";
@@ -31,6 +32,13 @@ router.post(
 router.get("/", ...superAdminOnly, getSchools);
 
 router.get("/me/branding", authMiddleware, getMySchoolBranding);
+router.put(
+  "/me/profile",
+  authMiddleware,
+  requireRoles("school_admin"),
+  upload.single("school_logo"),
+  updateMySchoolProfile,
+);
 router.get("/me/razorpay", authMiddleware, getMySchoolRazorpay);
 router.put("/me/razorpay", authMiddleware, updateMySchoolRazorpay);
 router.post("/me/razorpay/test", authMiddleware, testMySchoolRazorpay);
