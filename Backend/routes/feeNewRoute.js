@@ -19,10 +19,12 @@ import {
   createGroup,
   createHead,
   createPlan,
+  archiveFeeStructure,
   createStructure,
   deleteCategory,
   deleteDiscountRule,
   deleteEnrollment,
+  deleteFeeStructure,
   deleteGroup,
   deleteHead,
   deletePlan,
@@ -48,6 +50,7 @@ import {
   listStructures,
   publishFeeStructure,
   rejectFeeNewRefund,
+  restoreFeeStructure,
   reviseStructure,
   seedFeeNewDemoData,
   updateFeeNewAssignment,
@@ -105,6 +108,9 @@ router.get("/structures/:id", getStructure);
 router.put("/structures/:id", updateStructure);
 router.post("/structures/:id/revise", reviseStructure);
 router.post("/structures/:id/publish", publishFeeStructure);
+router.post("/structures/:id/archive", archiveFeeStructure);
+router.post("/structures/:id/restore", restoreFeeStructure);
+router.delete("/structures/:id", deleteFeeStructure);
 
 /** Installment plans. */
 router.get("/plans", listPlans);

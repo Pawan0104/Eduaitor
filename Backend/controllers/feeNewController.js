@@ -878,6 +878,71 @@ export const publishFeeStructure = feeNewAsyncHandler(async (req, res) => {
   feeNewMessage(res, "Fee structure published", doc);
 });
 
+/** Make a structure inactive without breaking assignments that still reference it. */
+export const archiveFeeStructure = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(
+    FeeNewStructureVersion,
+    req.params.id,
+    schoolId,
+    "Fee structure version",
+  );
+  if (String(doc.status) === "Archived") {
+    feeNewMessage(res, "Fee structure is already archived", doc);
+    return;
+  }
+  await FeeNewStructureVersion.updateOne(
+    { _id: doc._id, schoolId },
+    { $set: { status: "Archived" } },
+  );
+  await audit(req, "structure_archived", "FeeNewStructureVersion", doc._id, doc.name);
+  feeNewMessage(res, "Fee structure archived", { ...doc.toObject(), status: "Archived" });
+});
+
+/** Archived versions return as editable drafts; published versions stay frozen. */
+export const restoreFeeStructure = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(
+    FeeNewStructureVersion,
+    req.params.id,
+    schoolId,
+    "Fee structure version",
+  );
+  if (String(doc.status) !== "Archived") {
+    throw badRequest("Only archived fee structures can be restored");
+  }
+  await FeeNewStructureVersion.updateOne(
+    { _id: doc._id, schoolId },
+    { $set: { status: "Draft" } },
+  );
+  await audit(req, "structure_restored", "FeeNewStructureVersion", doc._id, doc.name);
+  feeNewMessage(res, "Fee structure restored as draft", { ...doc.toObject(), status: "Draft" });
+});
+
+/** Hard-delete is only safe for unused drafts and archived versions. */
+export const deleteFeeStructure = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await ownedOr404(
+    FeeNewStructureVersion,
+    req.params.id,
+    schoolId,
+    "Fee structure version",
+  );
+  if (String(doc.status) === "Published") {
+    throw badRequest("Published fee structures cannot be deleted. Archive it instead.");
+  }
+  const assignmentCount = await FeeNewAssignment.countDocuments({
+    schoolId,
+    structureVersionId: doc._id,
+  });
+  if (assignmentCount > 0) {
+    throw conflict("This fee structure has student assignments. Archive it instead.");
+  }
+  await FeeNewStructureVersion.deleteOne({ _id: doc._id, schoolId });
+  await audit(req, "structure_deleted", "FeeNewStructureVersion", doc._id, doc.name);
+  feeNewMessage(res, "Fee structure deleted");
+});
+
 /* ─── Installment plans ───────────────────────────────────────── */
 
 export const listPlans = feeNewAsyncHandler(async (req, res) => {

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { Eye, Pencil, Plus, Send, Trash2 } from "lucide-react";
+import { Archive, Eye, Pencil, Plus, RotateCcw, Send, Trash2 } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
 import { useFeeNewList } from "../lib/feeNewHooks";
 import {
@@ -38,7 +38,6 @@ export const CONFIG_SCREENS = [
   { key: "payment-modes", label: "Payment Modes" },
   { key: "heads", label: "Fee Heads" },
   { key: "structure", label: "Fee Structure" },
-  { key: "plans", label: "Installment Plans" },
   { key: "discounts", label: "Discount Rules" },
   { key: "enrollments", label: "Transport/Hostel Enrollment" },
 ];
@@ -992,6 +991,40 @@ function StructureScreen({ meta, session, refreshMeta }) {
     }
   };
 
+  const restore = async (row) => {
+    crud.setBusy(true);
+    try {
+      await feeNewApi.restoreStructure(idOf(row));
+      toast.success("Fee structure restored as draft");
+      await Promise.all([reload(), refreshMeta?.()]);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      crud.setBusy(false);
+    }
+  };
+
+  const applyStructureAction = async () => {
+    const target = crud.confirmRow;
+    if (!target?.row) return;
+    crud.setBusy(true);
+    try {
+      if (target.mode === "archive") {
+        await feeNewApi.archiveStructure(idOf(target.row));
+        toast.success("Fee structure archived");
+      } else {
+        await feeNewApi.deleteStructure(idOf(target.row));
+        toast.success("Fee structure deleted");
+      }
+      crud.setConfirmRow(null);
+      await Promise.all([reload(), refreshMeta?.()]);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      crud.setBusy(false);
+    }
+  };
+
   const view = async (row) => {
     try {
       const body = await feeNewApi.getStructure(idOf(row));
@@ -1042,8 +1075,14 @@ function StructureScreen({ meta, session, refreshMeta }) {
                 <FeeNewButton size="sm" title="View lines" onClick={() => view(row)}><Eye size={13} /></FeeNewButton>
                 <FeeNewButton
                   size="sm"
-                  title={String(row.status || "").toLowerCase() === "published" ? "Edit as new draft revision" : "Edit"}
-                  disabled={crud.busy}
+                  title={
+                    String(row.status || "").toLowerCase() === "archived"
+                      ? "Restore as draft to edit"
+                      : String(row.status || "").toLowerCase() === "published"
+                        ? "Edit as new draft revision"
+                        : "Edit"
+                  }
+                  disabled={crud.busy || String(row.status || "").toLowerCase() === "archived"}
                   onClick={() => edit(row)}
                 >
                   <Pencil size={13} />
@@ -1051,10 +1090,41 @@ function StructureScreen({ meta, session, refreshMeta }) {
                 <FeeNewButton
                   size="sm"
                   title="Publish"
-                  disabled={crud.busy || String(row.status || "").toLowerCase() === "published"}
+                  disabled={
+                    crud.busy ||
+                    ["published", "archived"].includes(String(row.status || "").toLowerCase())
+                  }
                   onClick={() => publish(row)}
                 >
                   <Send size={13} />
+                </FeeNewButton>
+                {String(row.status || "").toLowerCase() === "archived" ? (
+                  <FeeNewButton
+                    size="sm"
+                    title="Restore as draft"
+                    disabled={crud.busy}
+                    onClick={() => restore(row)}
+                  >
+                    <RotateCcw size={13} />
+                  </FeeNewButton>
+                ) : (
+                  <FeeNewButton
+                    size="sm"
+                    title="Archive (inactive)"
+                    disabled={crud.busy}
+                    onClick={() => crud.setConfirmRow({ mode: "archive", row })}
+                  >
+                    <Archive size={13} />
+                  </FeeNewButton>
+                )}
+                <FeeNewButton
+                  size="sm"
+                  variant="danger"
+                  title="Delete"
+                  disabled={crud.busy}
+                  onClick={() => crud.setConfirmRow({ mode: "delete", row })}
+                >
+                  <Trash2 size={13} />
                 </FeeNewButton>
               </div>
             </td>
@@ -1221,247 +1291,19 @@ function StructureScreen({ meta, session, refreshMeta }) {
         </FeeNewTable>
         {detailLines.length === 0 && <p className="text-xs text-slate-400 py-4">No lines on this structure.</p>}
       </FeeNewModal>
-    </FeeNewCard>
-  );
-}
-
-const emptyPlanLine = { headId: "", label: "", dueDate: "", amountRupees: "", serviceStart: "", serviceEnd: "", prorate: false, installmentNo: "" };
-
-function PlansScreen({ meta, session, refreshMeta }) {
-  const loader = useCallback(() => feeNewApi.listPlans(), []);
-  const { rows, loading, reload } = useFeeNewList(loader);
-  const crud = useCrudState();
-  const [form, setForm] = useState(null);
-
-  const openForm = (row) => {
-    setForm(
-      row
-        ? {
-            name: row.name || "",
-            academicYear: row.academicYear || session || "",
-            mode: row.mode || "overall",
-            lines: Array.isArray(row.lines) && row.lines.length
-              ? row.lines.map((line) => ({
-                  headId: idOf(line.headId),
-                  label: line.label || "",
-                  dueDate: line.dueDate ? String(line.dueDate).slice(0, 10) : "",
-                  amountRupees: String(Number(line.amountPaise || 0) / 100 || ""),
-                  serviceStart: line.serviceStart ? String(line.serviceStart).slice(0, 10) : "",
-                  serviceEnd: line.serviceEnd ? String(line.serviceEnd).slice(0, 10) : "",
-                  prorate: Boolean(line.prorate),
-                  installmentNo: line.installmentNo ?? "",
-                }))
-              : [{ ...emptyPlanLine }],
-          }
-        : {
-            name: "",
-            academicYear: session || "",
-            mode: "overall",
-            lines: [{ ...emptyPlanLine }],
-          },
-    );
-    crud.setEditing(row || null);
-    crud.setOpen(true);
-  };
-
-  const updateLine = (index, patch) =>
-    setForm((current) => ({
-      ...current,
-      lines: current.lines.map((line, lineIndex) =>
-        lineIndex === index ? { ...line, ...patch } : line,
-      ),
-    }));
-
-  const submit = async (event) => {
-    event.preventDefault();
-    if (!form.name.trim() || !form.academicYear || !form.lines.length) {
-      toast.error("Plan name, academic year and at least one line are required");
-      return;
-    }
-    const badLine = form.lines.find(
-      (line) =>
-        !line.label.trim() ||
-        !line.dueDate ||
-        Number(line.amountRupees) <= 0 ||
-        (form.mode === "head-wise" && !line.headId) ||
-        !isValidDateOrder(line.serviceStart, line.serviceEnd),
-    );
-    if (badLine) {
-      toast.error("Each line needs a label, due date, positive amount and valid service dates");
-      return;
-    }
-    crud.setBusy(true);
-    try {
-      const payload = {
-        name: form.name.trim(),
-        academicYear: form.academicYear,
-        mode: form.mode,
-        lines: form.lines.map((line) => ({
-          headId: form.mode === "head-wise" ? line.headId : null,
-          label: line.label.trim(),
-          dueDate: line.dueDate,
-          amountPaise: rupeesToPaise(line.amountRupees),
-          serviceStart: line.serviceStart || null,
-          serviceEnd: line.serviceEnd || null,
-          prorate: Boolean(line.prorate),
-          installmentNo: line.installmentNo === "" ? null : Number(line.installmentNo),
-        })),
-      };
-      if (crud.editing) await feeNewApi.updatePlan(idOf(crud.editing), payload);
-      else await feeNewApi.createPlan(payload);
-      toast.success(crud.editing ? "Installment plan updated" : "Installment plan created");
-      crud.setOpen(false);
-      await Promise.all([reload(), refreshMeta?.()]);
-    } catch (error) {
-      toast.error(error.message);
-    } finally {
-      crud.setBusy(false);
-    }
-  };
-
-  const remove = async () => {
-    crud.setBusy(true);
-    try {
-      await feeNewApi.deletePlan(idOf(crud.confirmRow));
-      toast.success("Installment plan deleted");
-      crud.setConfirmRow(null);
-      await Promise.all([reload(), refreshMeta?.()]);
-    } catch (error) {
-      toast.error(error.message);
-    } finally {
-      crud.setBusy(false);
-    }
-  };
-
-  return (
-    <FeeNewCard
-      title="Installment Plans"
-      description="Overall or head-wise schedules with due dates and installment numbers. Heads marked One Time are collected in installment 1 only."
-      actions={
-        <FeeNewButton variant="primary" onClick={() => openForm(null)}>
-          <Plus size={14} /> Add Plan
-        </FeeNewButton>
-      }
-    >
-      <FeeNewTable headers={["Plan", "Academic year", "Mode", "Installments", "Actions"]}>
-        {rows.map((row) => (
-          <tr key={idOf(row)} className="hover:bg-slate-50/60">
-            <td className="px-3 py-2.5 font-semibold text-slate-800">{row.name}</td>
-            <td className="px-3 py-2.5">{row.academicYear || "—"}</td>
-            <td className="px-3 py-2.5 capitalize">{row.mode || "overall"}</td>
-            <td className="px-3 py-2.5">{Array.isArray(row.lines) ? row.lines.length : 0}</td>
-            <td className="px-3 py-2.5">
-              <RowActions
-                onEdit={() => openForm(row)}
-                onDelete={() => crud.setConfirmRow(row)}
-              />
-            </td>
-          </tr>
-        ))}
-      </FeeNewTable>
-      <FeeNewState loading={loading} empty={!loading && rows.length === 0} />
-
-      <FeeNewModal
-        open={crud.open}
-        title={crud.editing ? "Edit Installment Plan" : "New Installment Plan"}
-        onClose={() => crud.setOpen(false)}
-        width="max-w-5xl"
-        footer={
-          <>
-            <FeeNewButton onClick={() => crud.setOpen(false)}>Cancel</FeeNewButton>
-            <FeeNewButton type="submit" variant="primary" disabled={crud.busy} form="fee-new-plan-form">
-              {crud.busy ? "Saving…" : "Save Plan"}
-            </FeeNewButton>
-          </>
-        }
-      >
-        {form && (
-          <form id="fee-new-plan-form" onSubmit={submit} className="space-y-4">
-            <div className="grid sm:grid-cols-3 gap-3">
-              <FeeNewField label="Plan name" required>
-                <input className={feeNewFieldClass} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
-              </FeeNewField>
-              <FeeNewField label="Academic year" required>
-                <input className={feeNewFieldClass} value={form.academicYear} onChange={(event) => setForm({ ...form, academicYear: event.target.value })} placeholder="YYYY-YY" />
-              </FeeNewField>
-              <FeeNewField label="Mode">
-                <select className={feeNewFieldClass} value={form.mode} onChange={(event) => setForm({ ...form, mode: event.target.value })}>
-                  <option value="overall">Overall</option>
-                  <option value="head-wise">Head-wise</option>
-                </select>
-              </FeeNewField>
-            </div>
-            <div className="border border-slate-200 rounded-lg overflow-hidden">
-              <div className="px-3 py-2 bg-slate-50 flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-700">
-                  Installment lines
-                  <span className="ml-2 font-normal text-slate-500">
-                    Use installment no. 1 for the first collection; leave blank to use the earliest due date.
-                  </span>
-                </span>
-                <FeeNewButton size="sm" onClick={() => setForm({ ...form, lines: [...form.lines, { ...emptyPlanLine }] })}>
-                  <Plus size={12} /> Add installment
-                </FeeNewButton>
-              </div>
-              <div className="divide-y divide-slate-100">
-                {form.lines.map((line, index) => (
-                  <div key={index} className="p-3 grid sm:grid-cols-4 gap-2 items-end">
-                    {form.mode === "head-wise" && (
-                      <FeeNewField label="Head" required>
-                        <select className={feeNewFieldClass} value={line.headId} onChange={(event) => updateLine(index, { headId: event.target.value })}>
-                          <option value="">Select head</option>
-                          {meta.heads.map((head) => (
-                            <option key={idOf(head)} value={idOf(head)}>
-                              {head.name}
-                              {head.collectionType === "One Time" ? " · One Time" : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </FeeNewField>
-                    )}
-                    <FeeNewField label="Label" required>
-                      <input className={feeNewFieldClass} value={line.label} onChange={(event) => updateLine(index, { label: event.target.value })} placeholder="e.g. Q1" />
-                    </FeeNewField>
-                    <FeeNewField label="Due date" required>
-                      <input type="date" className={feeNewFieldClass} value={line.dueDate} onChange={(event) => updateLine(index, { dueDate: event.target.value })} />
-                    </FeeNewField>
-                    <FeeNewField label="Amount (₹)" required>
-                      <input type="number" min="0" step="0.01" className={feeNewFieldClass} value={line.amountRupees} onChange={(event) => updateLine(index, { amountRupees: event.target.value })} />
-                    </FeeNewField>
-                    <FeeNewField label="Installment no.">
-                      <input type="number" min="1" className={feeNewFieldClass} value={line.installmentNo} onChange={(event) => updateLine(index, { installmentNo: event.target.value })} />
-                    </FeeNewField>
-                    <FeeNewField label="Service start">
-                      <input type="date" className={feeNewFieldClass} value={line.serviceStart} onChange={(event) => updateLine(index, { serviceStart: event.target.value })} />
-                    </FeeNewField>
-                    <FeeNewField label="Service end">
-                      <input type="date" className={feeNewFieldClass} value={line.serviceEnd} onChange={(event) => updateLine(index, { serviceEnd: event.target.value })} />
-                    </FeeNewField>
-                    <div className="flex items-center gap-2 pb-2">
-                      <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer whitespace-nowrap">
-                        <input type="checkbox" className="accent-[#4834b8]" checked={line.prorate} onChange={(event) => updateLine(index, { prorate: event.target.checked })} />
-                        Prorate
-                      </label>
-                      <FeeNewButton size="sm" variant="danger" disabled={form.lines.length === 1} onClick={() => setForm({ ...form, lines: form.lines.filter((_, itemIndex) => itemIndex !== index) })}>
-                        <Trash2 size={12} />
-                      </FeeNewButton>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </form>
-        )}
-      </FeeNewModal>
 
       <FeeNewConfirm
         open={Boolean(crud.confirmRow)}
-        title="Delete installment plan?"
-        message={`Delete “${crud.confirmRow?.name || ""}”?`}
-        confirmLabel="Delete"
+        title={crud.confirmRow?.mode === "archive" ? "Archive fee structure?" : "Delete fee structure?"}
+        message={
+          crud.confirmRow?.mode === "archive"
+            ? `Archive “${crud.confirmRow?.row?.name || ""}”? It will no longer be selectable for new assignments.`
+            : `Delete “${crud.confirmRow?.row?.name || ""}”? This cannot be undone.`
+        }
+        confirmLabel={crud.confirmRow?.mode === "archive" ? "Archive" : "Delete"}
         busy={crud.busy}
         onClose={() => crud.setConfirmRow(null)}
-        onConfirm={remove}
+        onConfirm={applyStructureAction}
       />
     </FeeNewCard>
   );
@@ -1961,8 +1803,6 @@ export default function FeeNewConfiguration({ screen, meta, session, refreshMeta
       return <HeadsScreen meta={meta} refreshMeta={refreshMeta} />;
     case "structure":
       return <StructureScreen meta={meta} session={session} refreshMeta={refreshMeta} />;
-    case "plans":
-      return <PlansScreen meta={meta} session={session} refreshMeta={refreshMeta} />;
     case "discounts":
       return <DiscountsScreen meta={meta} refreshMeta={refreshMeta} />;
     case "enrollments":
