@@ -51,6 +51,8 @@ const remove = (path) => request("delete", path);
 
 export const feeNewApi = {
   getMeta: () => get("/meta"),
+  updatePaymentModes: (paymentModes) =>
+    put("/settings/payment-modes", { paymentModes }),
   seedDemoData: () => post("/demo/seed"),
 
   listCategories: () => get("/categories"),

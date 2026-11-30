@@ -57,6 +57,7 @@ import {
   updateEnrollment,
   updateGroup,
   updateHead,
+  updatePaymentModes,
   updatePlan,
   updateStructure,
 } from "../controllers/feeNewController.js";
@@ -77,6 +78,7 @@ router.post("/demo/seed", seedFeeNewDemoData);
 
 /** Meta / dropdowns (school scoped, sanitized). */
 router.get("/meta", getMeta);
+router.put("/settings/payment-modes", updatePaymentModes);
 
 /** Masters: categories. */
 router.get("/categories", listCategories);

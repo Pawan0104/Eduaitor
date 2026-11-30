@@ -26,9 +26,16 @@ import {
   statusTone,
   studentLabel,
 } from "../lib/feeNewUtils";
+import {
+  DEFAULT_FEE_PAYMENT_MODES,
+  SUPPORTED_FEE_PAYMENT_MODES,
+  feePaymentModeLabel,
+  normalizeFeePaymentModes,
+} from "../lib/feePaymentModes";
 
 export const CONFIG_SCREENS = [
   { key: "categories", label: "Fee Categories" },
+  { key: "payment-modes", label: "Payment Modes" },
   { key: "heads", label: "Fee Heads" },
   { key: "structure", label: "Fee Structure" },
   { key: "plans", label: "Installment Plans" },
@@ -1854,8 +1861,102 @@ function EnrollmentsScreen({ meta, refreshMeta }) {
   );
 }
 
+function PaymentModesScreen({ meta, refreshMeta }) {
+  const [selected, setSelected] = useState(() =>
+    normalizeFeePaymentModes(meta?.paymentModes),
+  );
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setSelected(normalizeFeePaymentModes(meta?.paymentModes));
+  }, [meta?.paymentModes]);
+
+  const toggle = (mode) => {
+    setSelected((current) =>
+      current.includes(mode)
+        ? current.filter((item) => item !== mode)
+        : [...current, mode],
+    );
+  };
+
+  const save = async () => {
+    if (!selected.length) {
+      toast.error("Select at least one payment mode");
+      return;
+    }
+    setSaving(true);
+    try {
+      await feeNewApi.updatePaymentModes(selected);
+      toast.success("Payment modes updated");
+      await refreshMeta?.();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <FeeNewCard
+      title="Payment Modes"
+      description="Choose the modes your counters may use when recording fee collections. These options appear in the Collect Fee form."
+      actions={
+        <FeeNewButton
+          variant="primary"
+          size="sm"
+          disabled={saving || selected.length === 0}
+          onClick={save}
+        >
+          {saving ? "Saving…" : "Save modes"}
+        </FeeNewButton>
+      }
+    >
+      <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+        Default for new schools:{" "}
+        <span className="font-semibold text-slate-800">
+          {DEFAULT_FEE_PAYMENT_MODES.map(feePaymentModeLabel).join(", ")}
+        </span>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {SUPPORTED_FEE_PAYMENT_MODES.map((mode) => {
+          const checked = selected.includes(mode);
+          return (
+            <label
+              key={mode}
+              className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-sm transition ${
+                checked
+                  ? "border-[#4834b8]/40 bg-[#4834b8]/5 text-slate-900"
+                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <input
+                type="checkbox"
+                className="accent-[#4834b8]"
+                checked={checked}
+                onChange={() => toggle(mode)}
+              />
+              <span className="font-medium">{feePaymentModeLabel(mode)}</span>
+              {DEFAULT_FEE_PAYMENT_MODES.includes(mode) ? (
+                <span className="ml-auto text-[10px] uppercase tracking-wide text-slate-400">
+                  Default
+                </span>
+              ) : null}
+            </label>
+          );
+        })}
+      </div>
+      <p className="mt-3 text-[11px] text-slate-500">
+        At least one mode must stay enabled. Changes apply immediately to new
+        collections; saved receipts keep their original mode.
+      </p>
+    </FeeNewCard>
+  );
+}
+
 export default function FeeNewConfiguration({ screen, meta, session, refreshMeta }) {
   switch (screen) {
+    case "payment-modes":
+      return <PaymentModesScreen meta={meta} refreshMeta={refreshMeta} />;
     case "heads":
       return <HeadsScreen meta={meta} refreshMeta={refreshMeta} />;
     case "structure":

@@ -21,6 +21,7 @@ import FeeNewRefund from "../models/feeNewRefund.js";
 import FeeNewServiceEnrollment from "../models/feeNewServiceEnrollment.js";
 import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
 import Class from "../models/class.js";
+import School from "../models/school.js";
 import Staff from "../models/staff.js";
 import Student from "../models/student.js";
 
@@ -52,6 +53,10 @@ import {
   feeFrequencyMeta,
 } from "../utils/feeInstallments.js";
 import { withFeeNewTransaction } from "./feeNewTransaction.js";
+import {
+  paymentModeRequiresUtr,
+  readFeePaymentModes,
+} from "../utils/feePaymentModes.js";
 
 // Local convenience: Mongo options always carry the active transaction.
 const opts = (session) => (session ? { session } : {});
@@ -118,8 +123,10 @@ export function dueOutstandingPaise(due) {
 
 /** Persist the derived balance and status for one due. */
 async function syncDueAmounts(due, session = null) {
-  const outstandingPaise = dueOutstandingPaise(due);
-  const status = deriveDueStatus({ ...due, outstandingPaise });
+  const plain =
+    typeof due.toObject === "function" ? due.toObject() : { ...due };
+  const outstandingPaise = dueOutstandingPaise(plain);
+  const status = deriveDueStatus({ ...plain, outstandingPaise });
   await FeeNewDue.updateOne(
     { _id: due._id, schoolId: due.schoolId },
     { $set: { outstandingPaise, status } },
@@ -130,6 +137,26 @@ async function syncDueAmounts(due, session = null) {
 
 const hasMoneyValue = (value) =>
   value !== undefined && value !== null && value !== "";
+
+/** Accept both one UTR and the multi-UTR array sent by the collection form. */
+function parseUtrList(body = {}) {
+  const raw = Array.isArray(body.utrs)
+    ? body.utrs
+    : body.utr
+      ? [body.utr]
+      : [];
+  const list = [
+    ...new Set(
+      raw
+        .map((item) => String(item ?? "").trim())
+        .filter((item) => Boolean(item)),
+    ),
+  ];
+  if (list.some((item) => item.length > 120)) {
+    throw badRequest("UTR cannot be longer than 120 characters");
+  }
+  return list;
+}
 
 /**
  * Money parsers used at API boundaries. The money helpers throw plain Errors
@@ -1353,19 +1380,18 @@ export async function collectFee(req, body = {}) {
     max: 180,
   });
   const paymentMode = String(body.mode || body.paymentMode || "").trim();
-  if (
-    ![
-      "Cash",
-      "UPI",
-      "Cheque",
-      "Bank Transfer",
-      "Online",
-      "NetBanking",
-      "DD",
-      "Other",
-    ].includes(paymentMode)
-  ) {
-    throw badRequest("Invalid payment mode");
+  const school = await School.findById(schoolId)
+    .select("feeSettings.paymentModes")
+    .lean();
+  const allowedPaymentModes = readFeePaymentModes(school);
+  if (!allowedPaymentModes.includes(paymentMode)) {
+    throw badRequest(
+      `Payment mode must be one of: ${allowedPaymentModes.join(", ")}.`,
+    );
+  }
+  const utrs = parseUtrList(body);
+  if (paymentModeRequiresUtr(paymentMode) && utrs.length === 0) {
+    throw badRequest("UTR is required for UPI payments.");
   }
   const paymentDate = body.paymentDate
     ? new Date(requireString(body.paymentDate, "paymentDate"))
@@ -1555,7 +1581,8 @@ export async function collectFee(req, body = {}) {
       paymentMode,
       paymentDate,
       referenceNo: String(body.referenceNo || "").trim(),
-      utr: String(body.utr || "").trim(),
+      utr: utrs[0] || "",
+      utrs,
       gatewayReference: body.gatewayReference
         ? String(body.gatewayReference).trim()
         : undefined,

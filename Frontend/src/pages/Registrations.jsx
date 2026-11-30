@@ -44,6 +44,15 @@ import {
   mergeRegistrationSteps,
 } from "../lib/registrationFormDefaults";
 import { INDIA_STATES, districtsForState } from "../lib/indiaLocations";
+import {
+  PROSPECTUS_FEE_MODES,
+  draftFromRegistrationFee,
+  emptyProspectusFeeDraft,
+  formatINR,
+  normalizeFeeConfig,
+  referenceLabel,
+  validateFeeDraft,
+} from "../lib/prospectusFee";
 import { ACADEMIC_DATA_CHANGED } from "../utils/academicDataEvents";
 
 const STATUS_META = {
@@ -131,6 +140,7 @@ const emptyRegistration = () => ({
   notes: "",
   nextFollowUpDate: "",
   optionalSubjectIds: [],
+  prospectusFee: emptyProspectusFeeDraft(),
 });
 
 const normalizeFieldLabel = (value) =>
@@ -782,6 +792,7 @@ const Registrations = () => {
         optionalSubjectIds: Array.isArray(registration.optionalSubjectIds)
           ? registration.optionalSubjectIds.map(String)
           : [],
+        prospectusFee: draftFromRegistrationFee(registration.prospectusFee),
       });
       setCustomValues(
         hydrateCustomValues(formSteps, registration.customFields || []),
@@ -862,6 +873,7 @@ const Registrations = () => {
   }, [sourceLead, formSteps]);
 
   const activeFormSteps = modalSteps || formSteps;
+  const feeConfig = useMemo(() => normalizeFeeConfig(applyLink), [applyLink]);
 
   /* ------------------------------- helpers ------------------------------- */
   const classSections = useMemo(() => {
@@ -1156,15 +1168,25 @@ const Registrations = () => {
     if (configError) return toast.error(configError);
     if (String(regForm.parentMobile || "").replace(/\D/g, "").length !== 10)
       return toast.error("Parent mobile must be 10 digits.");
+    const feeError = validateFeeDraft(feeConfig, regForm.prospectusFee);
+    if (feeError) return toast.error(feeError);
 
     setRegSaving(true);
     try {
+      const feeDraft = regForm.prospectusFee || emptyProspectusFeeDraft();
       const payload = {
         ...regForm,
         sectionId: regForm.sectionId || null,
         dob: regForm.dob || null,
         nextFollowUpDate: regForm.nextFollowUpDate || null,
         leadId: regModal.leadId || undefined,
+        prospectusFee: {
+          collected: Boolean(feeDraft.collected),
+          collectedAmount: Number(feeDraft.collectedAmount || 0),
+          paymentMode: feeDraft.paymentMode || "Cash",
+          referenceNo: feeDraft.referenceNo || "",
+          remarks: feeDraft.remarks || "",
+        },
         customFields: buildCustomFieldsPayload(activeFormSteps, customValues),
       };
       if (regModal.mode === "edit") {
@@ -3304,7 +3326,9 @@ const Registrations = () => {
             <button
               type="button"
               onClick={submitRegistration}
-              disabled={regSaving}
+              disabled={
+                regSaving || (feeConfig.enabled && !regForm.prospectusFee?.collected)
+              }
               className={btnPrimary}
             >
               {regSaving
@@ -3567,6 +3591,161 @@ const Registrations = () => {
             />
           </div>
 
+          {feeConfig.enabled ? (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    {feeConfig.label}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Collect {formatINR(feeConfig.amount)} before saving this
+                    registration.
+                  </p>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                    regForm.prospectusFee?.collected
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-amber-200 bg-amber-50 text-amber-700"
+                  }`}
+                >
+                  <FiCheckCircle size={11} />
+                  {regForm.prospectusFee?.collected
+                    ? "Collected"
+                    : "Awaiting collection"}
+                </span>
+              </div>
+
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <Field label="Amount collected (₹)">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={regForm.prospectusFee?.collectedAmount ?? ""}
+                    onChange={(event) =>
+                      setRegForm((prev) => ({
+                        ...prev,
+                        prospectusFee: {
+                          ...prev.prospectusFee,
+                          collected: false,
+                          collectedAmount: event.target.value,
+                        },
+                      }))
+                    }
+                    className={inputClass}
+                  />
+                </Field>
+                <Field label="Payment mode">
+                  <select
+                    value={regForm.prospectusFee?.paymentMode || "Cash"}
+                    onChange={(event) =>
+                      setRegForm((prev) => ({
+                        ...prev,
+                        prospectusFee: {
+                          ...prev.prospectusFee,
+                          collected: false,
+                          paymentMode: event.target.value,
+                        },
+                      }))
+                    }
+                    className={inputClass}
+                  >
+                    {PROSPECTUS_FEE_MODES.map((mode) => (
+                      <option key={mode} value={mode}>
+                        {mode}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field
+                  label={`${referenceLabel(
+                    regForm.prospectusFee?.paymentMode || "Cash",
+                  )}${regForm.prospectusFee?.paymentMode === "Cash" ? "" : " *"}`}
+                >
+                  <input
+                    value={regForm.prospectusFee?.referenceNo || ""}
+                    onChange={(event) =>
+                      setRegForm((prev) => ({
+                        ...prev,
+                        prospectusFee: {
+                          ...prev.prospectusFee,
+                          collected: false,
+                          referenceNo: event.target.value,
+                        },
+                      }))
+                    }
+                    className={inputClass}
+                    placeholder={
+                      regForm.prospectusFee?.paymentMode === "Cash"
+                        ? "Optional"
+                        : "Enter reference"
+                    }
+                  />
+                </Field>
+                <Field label="Remarks (optional)">
+                  <input
+                    value={regForm.prospectusFee?.remarks || ""}
+                    onChange={(event) =>
+                      setRegForm((prev) => ({
+                        ...prev,
+                        prospectusFee: {
+                          ...prev.prospectusFee,
+                          collected: false,
+                          remarks: event.target.value,
+                        },
+                      }))
+                    }
+                    className={inputClass}
+                    placeholder="Counter / receipt note"
+                  />
+                </Field>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextDraft = {
+                      ...regForm.prospectusFee,
+                      collected: true,
+                    };
+                    const error = validateFeeDraft(feeConfig, nextDraft);
+                    if (error) return toast.error(error);
+                    setRegForm((prev) => ({
+                      ...prev,
+                      prospectusFee: nextDraft,
+                    }));
+                    toast.success(`${feeConfig.label} marked as collected.`);
+                  }}
+                  className={btnSecondary}
+                >
+                  <FiCheckCircle size={13} />
+                  {regForm.prospectusFee?.collected
+                    ? "Fee collected"
+                    : "Mark fee as collected"}
+                </button>
+                {regForm.prospectusFee?.collected ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRegForm((prev) => ({
+                        ...prev,
+                        prospectusFee: {
+                          ...prev.prospectusFee,
+                          collected: false,
+                        },
+                      }))
+                    }
+                    className="text-[11px] font-semibold text-blue-600 hover:underline"
+                  >
+                    Edit collection
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
         </div>
       </Modal>
 
@@ -3664,6 +3843,80 @@ const Registrations = () => {
               />
             </Field>
 
+            <div className="rounded-xl border border-slate-200 p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-800">
+                    Prospectus / form fee
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    When on, parents must record this fee before the form can
+                    be submitted.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    saveLink({
+                      prospectusFeeEnabled: !linkModal.data.prospectusFeeEnabled,
+                    })
+                  }
+                  disabled={linkModal.saving}
+                  className={`relative h-7 w-12 shrink-0 rounded-full transition ${
+                    linkModal.data.prospectusFeeEnabled
+                      ? "bg-blue-600"
+                      : "bg-slate-300"
+                  }`}
+                  aria-label="Toggle prospectus fee"
+                >
+                  <span
+                    className={`absolute top-1 h-5 w-5 rounded-full bg-white transition ${
+                      linkModal.data.prospectusFeeEnabled ? "left-6" : "left-1"
+                    }`}
+                  />
+                </button>
+              </div>
+              {linkModal.data.prospectusFeeEnabled ? (
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <Field label="Fee label">
+                    <input
+                      value={linkModal.data.prospectusFeeLabel || ""}
+                      onChange={(event) =>
+                        setLinkModal((prev) => ({
+                          ...prev,
+                          data: {
+                            ...prev.data,
+                            prospectusFeeLabel: event.target.value,
+                          },
+                        }))
+                      }
+                      className={inputClass}
+                      placeholder="Prospectus / Form Fee"
+                    />
+                  </Field>
+                  <Field label="Amount (₹)">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={linkModal.data.prospectusFeeAmount ?? ""}
+                      onChange={(event) =>
+                        setLinkModal((prev) => ({
+                          ...prev,
+                          data: {
+                            ...prev.data,
+                            prospectusFeeAmount: event.target.value,
+                          },
+                        }))
+                      }
+                      className={inputClass}
+                      placeholder="0.00"
+                    />
+                  </Field>
+                </div>
+              ) : null}
+            </div>
+
             <div>
               <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 Classes open for registration
@@ -3728,6 +3981,13 @@ const Registrations = () => {
                   saveLink({
                     instructions: linkModal.data.instructions || "",
                     openClassIds: linkModal.data.openClassIds || [],
+                    prospectusFeeEnabled: Boolean(
+                      linkModal.data.prospectusFeeEnabled,
+                    ),
+                    prospectusFeeLabel:
+                      linkModal.data.prospectusFeeLabel || "Prospectus / Form Fee",
+                    prospectusFeeAmount:
+                      linkModal.data.prospectusFeeAmount ?? 0,
                   })
                 }
                 disabled={linkModal.saving}
@@ -4467,6 +4727,47 @@ const Registrations = () => {
                 </div>
               );
             })}
+
+            {viewModal.data.prospectusFee?.status &&
+            viewModal.data.prospectusFee.status !== "not_required" ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-4">
+                <h4 className="mb-3 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  {viewModal.data.prospectusFee.label || "Prospectus / Form Fee"}
+                </h4>
+                <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+                  <div>
+                    <span className="block text-slate-400">Amount</span>
+                    <span className="font-semibold text-slate-800">
+                      {formatINR(viewModal.data.prospectusFee.collectedAmount)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-slate-400">Payment mode</span>
+                    <span className="font-semibold text-slate-800">
+                      {viewModal.data.prospectusFee.paymentMode || "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-slate-400">Reference</span>
+                    <span className="font-semibold text-slate-800">
+                      {viewModal.data.prospectusFee.referenceNo || "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-slate-400">Collected by</span>
+                    <span className="font-semibold text-slate-800">
+                      {viewModal.data.prospectusFee.collectedBy || "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-slate-400">Status</span>
+                    <span className="font-semibold text-slate-800 capitalize">
+                      {viewModal.data.prospectusFee.status}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : null}
 
             {Array.isArray(viewModal.data.customFields) &&
             viewModal.data.customFields.length > 0 ? (

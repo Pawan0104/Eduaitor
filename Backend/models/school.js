@@ -1,5 +1,9 @@
 import mongoose from "mongoose";
 import { MODULE_KEYS } from "../constants/module.js";
+import {
+  DEFAULT_FEE_PAYMENT_MODES,
+  SUPPORTED_FEE_PAYMENT_MODES,
+} from "../utils/feePaymentModes.js";
 const schoolSchema = new mongoose.Schema(
   {
     school_name: {
@@ -122,6 +126,26 @@ const schoolSchema = new mongoose.Schema(
     },
 
     /**
+     * Manual fee-collection settings shared by fee management screens. Schools
+     * created before this setting fall back to the same defaults at read time.
+     */
+    feeSettings: {
+      paymentModes: {
+        type: [String],
+        default: () => [...DEFAULT_FEE_PAYMENT_MODES],
+        validate: {
+          validator: (modes) =>
+            Array.isArray(modes) &&
+            modes.length > 0 &&
+            modes.every((mode) =>
+              SUPPORTED_FEE_PAYMENT_MODES.includes(mode),
+            ),
+          message: "Select at least one valid payment mode.",
+        },
+      },
+    },
+
+    /**
      * Public admission registration form. `token` is the unguessable slug used
      * by the shareable link (/register/<token>); it is created lazily when an
      * admin opens the Registration page.
@@ -134,6 +158,14 @@ const schoolSchema = new mongoose.Schema(
       openClassIds: [
         { type: mongoose.Schema.Types.ObjectId, ref: "Class" },
       ],
+      /** Optional prospectus / application form fee collected before submit. */
+      prospectusFeeEnabled: { type: Boolean, default: false },
+      prospectusFeeLabel: {
+        type: String,
+        default: "Prospectus / Form Fee",
+        trim: true,
+      },
+      prospectusFeeAmount: { type: Number, default: 0 },
     },
   },
   { timestamps: true },

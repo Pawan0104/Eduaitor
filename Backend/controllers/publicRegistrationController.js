@@ -13,6 +13,7 @@ import {
   linkExam,
   nextRegistrationNumber,
 } from "../utils/registration.js";
+import { readFeeConfig, validateFeeSubmission } from "../utils/prospectusFee.js";
 
 /**
  * In-memory rate limit for the public form. A parent should not be able to
@@ -127,6 +128,7 @@ export const getPublicRegistrationForm = async (req, res) => {
         },
         academicYear: activeYear,
         instructions: school.registrationForm?.instructions || "",
+        prospectusFee: readFeeConfig(school),
         formSteps: formConfig?.steps || null,
         classes: classes.map((cls) => ({
           _id: cls._id,
@@ -210,6 +212,16 @@ export const submitPublicRegistration = async (req, res) => {
         message: "Please enter a valid 10-digit mobile number.",
       });
     }
+
+    const feeCheck = validateFeeSubmission(
+      body.prospectusFee,
+      readFeeConfig(school),
+      parentName || "Applicant",
+    );
+    if (feeCheck.error) {
+      return res.status(400).json({ success: false, message: feeCheck.error });
+    }
+
     if (!body.classId || !mongoose.Types.ObjectId.isValid(body.classId)) {
       return res
         .status(400)
@@ -300,6 +312,7 @@ export const submitPublicRegistration = async (req, res) => {
       pincode: sanitize(body.pincode, 10),
       previousSchoolName: sanitize(body.previousSchoolName, 160),
       notes: sanitize(body.notes, 600),
+      prospectusFee: feeCheck.fee,
       customFields: Array.isArray(body.customFields) ? body.customFields : [],
       source: "public",
       createdByName: "Website",
@@ -324,6 +337,7 @@ export const submitPublicRegistration = async (req, res) => {
         className: registration.className,
         status: registration.status,
         entrance: registration.entrance,
+        prospectusFee: registration.prospectusFee,
       },
     });
   } catch (error) {

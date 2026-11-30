@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
-import { Ban, Eye, RotateCcw, Search } from "lucide-react";
+import { Ban, Eye, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
 import { useFeeNewList, useFeeNewPagedList } from "../lib/feeNewHooks";
 import {
@@ -28,6 +28,11 @@ import {
   studentLabel,
 } from "../lib/feeNewUtils";
 import { todayISO } from "../lib/financeHelpers";
+import {
+  feePaymentModeLabel,
+  normalizeFeePaymentModes,
+  paymentModeRequiresUtr,
+} from "../lib/feePaymentModes";
 
 export const COLLECTION_SCREENS = [
   { key: "collect", label: "Collect Fee" },
@@ -36,12 +41,22 @@ export const COLLECTION_SCREENS = [
   { key: "refunds", label: "Refunds & Reversals" },
 ];
 
-const PAYMENT_MODES = ["Cash", "UPI", "Cheque", "Bank Transfer", "Online"];
-
 const dateKey = (value) => (value ? String(value).slice(0, 10) : "");
 
+const clampPaise = (value, max) => {
+  const safe = Number.isFinite(value) ? value : 0;
+  return Math.min(Math.max(safe, 0), Math.max(0, max));
+};
+
 /** Amount of a configured rule that is usable for the currently selected dues. */
-function ruleDiscountPaise(rule, dues, student, session, paymentDate) {
+function ruleDiscountPaise(
+  rule,
+  dues,
+  student,
+  session,
+  paymentDate,
+  amountOf = outstandingOf,
+) {
   if (!rule || rule.active === false) return 0;
   if (rule.academicYear && session && rule.academicYear !== session) return 0;
 
@@ -67,7 +82,7 @@ function ruleDiscountPaise(rule, dues, student, session, paymentDate) {
   if (!eligible.length) return 0;
 
   const eligiblePaise = eligible.reduce(
-    (total, due) => total + outstandingOf(due),
+    (total, due) => total + amountOf(due),
     0,
   );
   if (eligiblePaise <= 0) return 0;
@@ -90,9 +105,22 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   const [paymentMode, setPaymentMode] = useState("Cash");
   const [paymentDate, setPaymentDate] = useState(todayISO());
   const [referenceNo, setReferenceNo] = useState("");
-  const [utr, setUtr] = useState("");
+  const [utrs, setUtrs] = useState([""]);
   const [remarks, setRemarks] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const paymentModes = useMemo(
+    () => normalizeFeePaymentModes(meta.paymentModes),
+    [meta.paymentModes],
+  );
+
+  useEffect(() => {
+    if (!paymentModes.includes(paymentMode)) {
+      setPaymentMode(paymentModes[0] || "Cash");
+      setUtrs([""]);
+      setReferenceNo("");
+    }
+  }, [paymentModes, paymentMode]);
 
   const loader = useCallback(
     ({ page, limit }) => feeNewApi.listDues({ studentId, page, limit }),
@@ -108,23 +136,61 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     dues.goToPage(1);
   }, [studentId, dues.goToPage]);
 
+  const amountForDue = useCallback(
+    (due) => {
+      const entry = selection[idOf(due)];
+      if (!entry?.checked) return 0;
+      const entered = entry.amount === "" ? 0 : rupeesToPaise(entry.amount);
+      return clampPaise(entered, outstandingOf(due));
+    },
+    [selection],
+  );
+
   const toggleDue = (due) => {
     const key = idOf(due);
     setSelection((current) => {
       const next = { ...current };
       if (next[key]?.checked) delete next[key];
-      else next[key] = { checked: true };
+      else {
+        next[key] = {
+          checked: true,
+          amount: paiseToRupees(outstandingOf(due)),
+        };
+      }
       return next;
     });
   };
 
-  const selectedDues = useMemo(
+  const setDueAmount = (due, raw) => {
+    const key = idOf(due);
+    const numeric = Number(raw);
+    const maxRupees = Number(paiseToRupees(outstandingOf(due)));
+    const amount =
+      raw === ""
+        ? ""
+        : Number.isFinite(numeric) && numeric > maxRupees
+          ? maxRupees.toFixed(2)
+          : raw;
+    setSelection((current) => ({
+      ...current,
+      [key]: {
+        checked: true,
+        amount,
+      },
+    }));
+  };
+
+  const checkedDues = useMemo(
     () => dues.rows.filter((due) => selection[idOf(due)]?.checked),
     [dues.rows, selection],
   );
+  const selectedDues = useMemo(
+    () => checkedDues.filter((due) => amountForDue(due) > 0),
+    [checkedDues, amountForDue],
+  );
 
   const grossPaise = selectedDues.reduce(
-    (total, due) => total + outstandingOf(due),
+    (total, due) => total + amountForDue(due),
     0,
   );
   const selectedStudent = findById(meta.students, studentId);
@@ -139,10 +205,18 @@ function CollectFeeScreen({ meta, session, onCollected }) {
             selectedStudent,
             session,
             paymentDate,
+            amountForDue,
           ),
         }))
         .filter((item) => item.amountPaise > 0),
-    [meta.discountRules, selectedDues, selectedStudent, session, paymentDate],
+    [
+      meta.discountRules,
+      selectedDues,
+      selectedStudent,
+      session,
+      paymentDate,
+      amountForDue,
+    ],
   );
 
   const matchedRule = availableDiscounts.find(
@@ -173,7 +247,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
 
   const buildAllocation = () =>
     selectedDues
-      .map((due) => ({ dueId: idOf(due), amountPaise: outstandingOf(due) }))
+      .map((due) => ({ dueId: idOf(due), amountPaise: amountForDue(due) }))
       .filter((item) => item.amountPaise > 0);
 
   const submit = async (event) => {
@@ -182,8 +256,12 @@ function CollectFeeScreen({ meta, session, onCollected }) {
       toast.error("Select a student first");
       return;
     }
-    if (selectedDues.length === 0) {
+    if (checkedDues.length === 0) {
       toast.error("Select at least one due");
+      return;
+    }
+    if (selectedDues.length !== checkedDues.length) {
+      toast.error("Enter a payable amount for every selected due");
       return;
     }
     if (!paymentDate) {
@@ -206,6 +284,16 @@ function CollectFeeScreen({ meta, session, onCollected }) {
       toast.error("Reference number is required for this payment mode");
       return;
     }
+    const needsUtr = paymentModeRequiresUtr(paymentMode);
+    const cleanedUtrs = utrs.map((item) => item.trim()).filter(Boolean);
+    if (needsUtr && cleanedUtrs.length === 0) {
+      toast.error("UTR is required for UPI payments");
+      return;
+    }
+    if (needsUtr && cleanedUtrs.length !== utrs.length) {
+      toast.error("Enter a UTR for every UPI transaction");
+      return;
+    }
     setBusy(true);
     try {
       const allocation = buildAllocation();
@@ -223,7 +311,8 @@ function CollectFeeScreen({ meta, session, onCollected }) {
         mode: paymentMode,
         paymentDate,
         referenceNo: referenceNo.trim() || null,
-        utr: paymentMode === "UPI" ? utr.trim() || null : null,
+        utr: needsUtr ? cleanedUtrs[0] : null,
+        utrs: needsUtr ? cleanedUtrs : [],
         idempotencyKey: newIdempotencyKey(),
         remarks: remarks.trim() || null,
         allocation,
@@ -238,7 +327,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
       setDiscountId("");
       setCustomDiscount("");
       setReferenceNo("");
-      setUtr("");
+      setUtrs([""]);
       setRemarks("");
       await Promise.all([dues.reload(), onCollected?.()]);
     } catch (error) {
@@ -270,7 +359,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
             </div>
             {hasStudent ? (
               <>
-                <FeeNewTable headers={["Select", "Head / Label", "Due date", "Outstanding", "Status", "Selected amount"]}>
+                <FeeNewTable headers={["Select", "Head / Label", "Due date", "Outstanding", "Status", "Selected amount (editable)"]}>
                   {dues.rows.map((due) => {
                     const effective = effectiveDueStatus(due);
                     const isSelected = Boolean(selection[idOf(due)]?.checked);
@@ -286,7 +375,25 @@ function CollectFeeScreen({ meta, session, onCollected }) {
                         <td className="px-3 py-2.5 font-semibold">{formatPaise(outstandingOf(due))}</td>
                         <td className="px-3 py-2.5"><FeeNewPill tone={statusTone(effective)}>{effective}</FeeNewPill></td>
                         <td className="px-3 py-2.5">
-                          {isSelected ? formatPaise(outstandingOf(due)) : "—"}
+                          {isSelected ? (
+                            <div className="flex flex-col gap-1">
+                              <input
+                                type="number"
+                                min="0"
+                                max={paiseToRupees(outstandingOf(due))}
+                                step="0.01"
+                                className={`${feeNewFieldClass} w-28`}
+                                value={selection[idOf(due)]?.amount ?? ""}
+                                onChange={(event) => setDueAmount(due, event.target.value)}
+                                aria-label={`Payable amount for ${headLabel(meta.heads, due, due.label || due.name || "fee due")}`}
+                              />
+                              <span className="text-[10px] text-slate-400">
+                                Max {formatPaise(outstandingOf(due))}
+                              </span>
+                            </div>
+                          ) : (
+                            "—"
+                          )}
                         </td>
                       </tr>
                     );
@@ -303,7 +410,11 @@ function CollectFeeScreen({ meta, session, onCollected }) {
           <div className="grid sm:grid-cols-3 gap-3">
             <FeeNewField label="Payment mode">
               <select className={feeNewFieldClass} value={paymentMode} onChange={(event) => setPaymentMode(event.target.value)}>
-                {PAYMENT_MODES.map((value) => <option key={value}>{value}</option>)}
+                {paymentModes.map((value) => (
+                  <option key={value} value={value}>
+                    {feePaymentModeLabel(value)}
+                  </option>
+                ))}
               </select>
             </FeeNewField>
             <FeeNewField label="Payment date" required>
@@ -362,9 +473,56 @@ function CollectFeeScreen({ meta, session, onCollected }) {
             <FeeNewField label="Reference no." hint={["Cheque", "Bank Transfer"].includes(paymentMode) ? "Required for this mode" : "Optional"}>
               <input className={feeNewFieldClass} value={referenceNo} onChange={(event) => setReferenceNo(event.target.value)} />
             </FeeNewField>
-            <FeeNewField label="UPI / UTR" hint="Applicable for UPI payments">
-              <input className={feeNewFieldClass} value={utr} onChange={(event) => setUtr(event.target.value)} />
-            </FeeNewField>
+            {paymentModeRequiresUtr(paymentMode) ? (
+              <div className="sm:col-span-2 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
+                <FeeNewField
+                  label="UPI UTR"
+                  required
+                  hint="Enter one UTR per UPI transaction"
+                >
+                  <div className="space-y-2">
+                    {utrs.map((value, index) => (
+                      <div key={index} className="flex items-center gap-2">
+                        <input
+                          className={feeNewFieldClass}
+                          value={value}
+                          placeholder={`UTR ${index + 1}`}
+                          onChange={(event) =>
+                            setUtrs((current) =>
+                              current.map((item, itemIndex) =>
+                                itemIndex === index ? event.target.value : item,
+                              ),
+                            )
+                          }
+                        />
+                        {utrs.length > 1 ? (
+                          <button
+                            type="button"
+                            className="rounded-lg border border-slate-200 bg-white p-2 text-slate-500 transition hover:text-rose-600"
+                            title="Remove UTR"
+                            onClick={() =>
+                              setUtrs((current) =>
+                                current.filter((_, itemIndex) => itemIndex !== index),
+                              )
+                            }
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </FeeNewField>
+                <FeeNewButton
+                  type="button"
+                  size="sm"
+                  className="mt-2"
+                  onClick={() => setUtrs((current) => [...current, ""])}
+                >
+                  <Plus size={13} /> Add another UTR
+                </FeeNewButton>
+              </div>
+            ) : null}
             <FeeNewField label="Remarks">
               <input className={feeNewFieldClass} value={remarks} onChange={(event) => setRemarks(event.target.value)} />
             </FeeNewField>

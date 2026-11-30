@@ -32,6 +32,38 @@ const entranceResultSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const prospectusFeeSchema = new mongoose.Schema(
+  {
+    enabled: { type: Boolean, default: false },
+    label: { type: String, default: "" },
+    amount: { type: Number, default: 0 },
+    collectedAmount: { type: Number, default: 0 },
+    paymentMode: {
+      type: String,
+      enum: [
+        "",
+        "Cash",
+        "UPI",
+        "Cheque",
+        "Online",
+        "Bank Transfer",
+        "Other",
+      ],
+      default: "",
+    },
+    referenceNo: { type: String, default: "", trim: true },
+    collectedAt: { type: Date, default: null },
+    collectedBy: { type: String, default: "", trim: true },
+    remarks: { type: String, default: "", trim: true },
+    status: {
+      type: String,
+      enum: ["not_required", "pending", "collected"],
+      default: "not_required",
+    },
+  },
+  { _id: false },
+);
+
 const registrationSchema = new mongoose.Schema(
   {
     schoolId: {
@@ -178,6 +210,8 @@ const registrationSchema = new mongoose.Schema(
       ],
       default: [],
     },
+    /** Optional prospectus / form fee collected before submission. */
+    prospectusFee: { type: prospectusFeeSchema, default: () => ({}) },
   },
   { timestamps: true },
 );

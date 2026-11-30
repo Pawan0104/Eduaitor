@@ -16,6 +16,14 @@ import ConfigurableFormFields, {
   validateConfigurableFields,
 } from "../components/ConfigurableFormFields";
 import { mergeRegistrationSteps } from "../lib/registrationFormDefaults";
+import {
+  PROSPECTUS_FEE_MODES,
+  emptyProspectusFeeDraft,
+  formatINR,
+  normalizeFeeConfig,
+  referenceLabel,
+  validateFeeDraft,
+} from "../lib/prospectusFee";
 import { INDIA_STATES, districtsForState } from "../lib/indiaLocations";
 
 const emptyForm = () => ({
@@ -65,6 +73,7 @@ const PublicRegistration = () => {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [result, setResult] = useState(null);
+  const [feeDraft, setFeeDraft] = useState(emptyProspectusFeeDraft);
 
   useEffect(() => {
     const load = async () => {
@@ -77,6 +86,11 @@ const PublicRegistration = () => {
         const steps = mergeRegistrationSteps(payload?.formSteps);
         setFormSteps(steps);
         setCustomValues(emptyCustomValues(steps));
+        const fee = normalizeFeeConfig(payload);
+        setFeeDraft({
+          ...emptyProspectusFeeDraft(),
+          collectedAmount: fee.enabled ? String(fee.amount || "") : "",
+        });
       } catch (err) {
         setError(
           err.response?.data?.message ||
@@ -95,6 +109,8 @@ const PublicRegistration = () => {
     return cls?.sections || [];
   }, [config, form.classId]);
 
+  const feeConfig = useMemo(() => normalizeFeeConfig(config), [config]);
+
   const submit = async (event) => {
     event.preventDefault();
     setSubmitError("");
@@ -108,12 +124,22 @@ const PublicRegistration = () => {
     if (String(form.parentMobile || "").replace(/\D/g, "").length !== 10)
       return setSubmitError("Please enter a valid 10-digit mobile number.");
 
+    const feeError = validateFeeDraft(feeConfig, feeDraft);
+    if (feeError) return setSubmitError(feeError);
+
     setSubmitting(true);
     try {
       const { data } = await axios.post(`${API}/public/registration/${token}`, {
         ...form,
         sectionId: form.sectionId || null,
         dob: form.dob || null,
+        prospectusFee: {
+          collected: Boolean(feeDraft.collected),
+          collectedAmount: Number(feeDraft.collectedAmount || 0),
+          paymentMode: feeDraft.paymentMode || "Cash",
+          referenceNo: feeDraft.referenceNo || "",
+          remarks: feeDraft.remarks || "",
+        },
         customFields: buildCustomFieldsPayload(formSteps, customValues),
       });
       setResult(data);
@@ -214,6 +240,30 @@ const PublicRegistration = () => {
                     {result.data?.className || "—"}
                   </span>
                 </p>
+                {result.data?.prospectusFee?.status === "collected" ? (
+                  <>
+                    <p className="flex justify-between gap-3 py-1">
+                      <span className="text-slate-500">Fee collected</span>
+                      <span className="font-semibold text-slate-900">
+                        {formatINR(result.data.prospectusFee.collectedAmount)}
+                      </span>
+                    </p>
+                    <p className="flex justify-between gap-3 py-1">
+                      <span className="text-slate-500">Payment mode</span>
+                      <span className="font-semibold text-slate-900">
+                        {result.data.prospectusFee.paymentMode || "—"}
+                      </span>
+                    </p>
+                    {result.data.prospectusFee.referenceNo ? (
+                      <p className="flex justify-between gap-3 py-1">
+                        <span className="text-slate-500">Reference</span>
+                        <span className="font-semibold text-slate-900">
+                          {result.data.prospectusFee.referenceNo}
+                        </span>
+                      </p>
+                    ) : null}
+                  </>
+                ) : null}
                 {result.data?.entrance?.examName ? (
                   <>
                     <p className="flex justify-between gap-3 py-1">
@@ -389,6 +439,136 @@ const PublicRegistration = () => {
                 />
               </div>
 
+              {feeConfig.enabled ? (
+                <div className="mt-5 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-bold uppercase tracking-wide text-slate-700">
+                        {feeConfig.label}
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Pay {formatINR(feeConfig.amount)} to the school office
+                        and record the details below to continue.
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                        feeDraft.collected
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                          : "border-amber-200 bg-amber-50 text-amber-700"
+                      }`}
+                    >
+                      <FiCheckCircle size={11} />
+                      {feeDraft.collected ? "Collected" : "Payment pending"}
+                    </span>
+                  </div>
+
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <Field label="Amount paid (₹)">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={feeDraft.collectedAmount}
+                        onChange={(event) =>
+                          setFeeDraft((prev) => ({
+                            ...prev,
+                            collected: false,
+                            collectedAmount: event.target.value,
+                          }))
+                        }
+                        className={inputClass}
+                      />
+                    </Field>
+                    <Field label="Payment mode">
+                      <select
+                        value={feeDraft.paymentMode}
+                        onChange={(event) =>
+                          setFeeDraft((prev) => ({
+                            ...prev,
+                            collected: false,
+                            paymentMode: event.target.value,
+                          }))
+                        }
+                        className={inputClass}
+                      >
+                        {PROSPECTUS_FEE_MODES.map((mode) => (
+                          <option key={mode} value={mode}>
+                            {mode}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field
+                      label={`${referenceLabel(feeDraft.paymentMode)}${
+                        feeDraft.paymentMode === "Cash" ? "" : " *"
+                      }`}
+                    >
+                      <input
+                        value={feeDraft.referenceNo}
+                        onChange={(event) =>
+                          setFeeDraft((prev) => ({
+                            ...prev,
+                            collected: false,
+                            referenceNo: event.target.value,
+                          }))
+                        }
+                        className={inputClass}
+                        placeholder={
+                          feeDraft.paymentMode === "Cash"
+                            ? "Optional"
+                            : "Enter reference"
+                        }
+                      />
+                    </Field>
+                    <Field label="Remarks (optional)">
+                      <input
+                        value={feeDraft.remarks}
+                        onChange={(event) =>
+                          setFeeDraft((prev) => ({
+                            ...prev,
+                            collected: false,
+                            remarks: event.target.value,
+                          }))
+                        }
+                        className={inputClass}
+                        placeholder="Any note about the payment"
+                      />
+                    </Field>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextDraft = { ...feeDraft, collected: true };
+                        const error = validateFeeDraft(feeConfig, nextDraft);
+                        if (error) return setSubmitError(error);
+                        setSubmitError("");
+                        setFeeDraft(nextDraft);
+                      }}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-2 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50"
+                    >
+                      <FiCheckCircle size={14} />
+                      {feeDraft.collected
+                        ? "Fee collected"
+                        : "Mark fee as collected"}
+                    </button>
+                    {feeDraft.collected ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFeeDraft((prev) => ({ ...prev, collected: false }))
+                        }
+                        className="text-xs font-semibold text-indigo-600 hover:underline"
+                      >
+                        Edit payment details
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
               {submitError ? (
                 <div className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-700">
                   <FiAlertCircle className="mt-0.5 shrink-0" size={15} />
@@ -403,7 +583,9 @@ const PublicRegistration = () => {
                 </p>
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={
+                    submitting || (feeConfig.enabled && !feeDraft.collected)
+                  }
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-60"
                 >
                   {submitting ? (

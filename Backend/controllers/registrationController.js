@@ -19,6 +19,12 @@ import {
   schoolAllowsEntranceExam,
   unlinkExam,
 } from "../utils/registration.js";
+import {
+  emptyFeeRecord,
+  parseFeeSetting,
+  readFeeConfig,
+  validateFeeSubmission,
+} from "../utils/prospectusFee.js";
 
 const ADMIN_ROLES = new Set(["school_admin", "staff_admin", "super_admin"]);
 
@@ -467,6 +473,18 @@ export const createRegistration = async (req, res) => {
       : submittedCustomFields;
 
     const actor = resolveActor(req.user);
+    const school = await School.findById(schoolId)
+      .select("registrationForm")
+      .lean();
+    const feeCheck = validateFeeSubmission(
+      body.prospectusFee,
+      readFeeConfig(school),
+      actor.name || "School Office",
+    );
+    if (feeCheck.error) {
+      return res.status(400).json({ success: false, message: feeCheck.error });
+    }
+
     const registrationNumber = await nextRegistrationNumber(schoolId);
     const followUps = lead ? cloneFollowUps(lead.followUps) : [];
     if (lead) {
@@ -529,6 +547,7 @@ export const createRegistration = async (req, res) => {
       ),
       notes,
       nextFollowUpDate: parseDate(body.nextFollowUpDate),
+      prospectusFee: feeCheck.fee,
       customFields: normalizedCustomFields,
       followUps,
       source,
@@ -630,6 +649,46 @@ export const updateRegistration = async (req, res) => {
     }
 
     const body = req.body || {};
+
+    const school = await School.findById(schoolId)
+      .select("registrationForm")
+      .lean();
+    const feeConfig = readFeeConfig(school);
+    let prospectusFee = emptyFeeRecord(feeConfig);
+    if (!feeConfig.enabled) {
+      prospectusFee = emptyFeeRecord(feeConfig);
+    } else if (body.prospectusFee !== undefined) {
+      const feeCheck = validateFeeSubmission(
+        body.prospectusFee,
+        feeConfig,
+        resolveActor(req.user).name || "School Office",
+      );
+      if (feeCheck.error) {
+        return res.status(400).json({ success: false, message: feeCheck.error });
+      }
+      prospectusFee = feeCheck.fee;
+    } else {
+      const existing =
+        registration.prospectusFee?.toObject?.() || registration.prospectusFee || {};
+      if (
+        existing.status !== "collected" ||
+        Math.abs(Number(existing.collectedAmount || 0) - feeConfig.amount) > 0.009
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: `Collect the ${feeConfig.label} before updating this registration.`,
+        });
+      }
+      prospectusFee = {
+        ...emptyFeeRecord(feeConfig),
+        ...existing,
+        enabled: true,
+        label: feeConfig.label,
+        amount: feeConfig.amount,
+        status: "collected",
+      };
+    }
+
     if (body.studentName !== undefined) {
       const value = sanitize(body.studentName, 120);
       if (!value) {
@@ -802,6 +861,7 @@ export const updateRegistration = async (req, res) => {
       }
     }
 
+    registration.prospectusFee = prospectusFee;
     await registration.save();
     return res.json({
       success: true,
@@ -1019,6 +1079,7 @@ export const getRegistrationLink = async (req, res) => {
     let config = school.registrationForm || {};
     if (!config.token) {
       config = {
+        ...config,
         publicEnabled: Boolean(config.publicEnabled),
         instructions: config.instructions || "",
         openClassIds: config.openClassIds || [],
@@ -1029,6 +1090,7 @@ export const getRegistrationLink = async (req, res) => {
         { $set: { registrationForm: config } },
       );
     }
+    const feeSetting = parseFeeSetting({}, config).value;
 
     return res.json({
       success: true,
@@ -1039,6 +1101,7 @@ export const getRegistrationLink = async (req, res) => {
         path: `/register/${config.token}`,
         instructions: config.instructions || "",
         openClassIds: config.openClassIds || [],
+        ...feeSetting,
       },
     });
   } catch (error) {
@@ -1063,6 +1126,14 @@ export const updateRegistrationLink = async (req, res) => {
     }
 
     const current = school.registrationForm || {};
+    const feeSetting = parseFeeSetting(req.body || {}, current);
+    if (feeSetting.error) {
+      return res.status(400).json({
+        success: false,
+        message: feeSetting.error,
+      });
+    }
+
     const next = {
       publicEnabled:
         req.body?.enabled !== undefined
@@ -1081,6 +1152,7 @@ export const updateRegistrationLink = async (req, res) => {
         req.body?.rotate || !current.token
           ? crypto.randomBytes(16).toString("hex")
           : current.token,
+      ...feeSetting.value,
     };
 
     await School.updateOne(
@@ -1100,6 +1172,7 @@ export const updateRegistrationLink = async (req, res) => {
         path: `/register/${next.token}`,
         instructions: next.instructions,
         openClassIds: next.openClassIds,
+        ...feeSetting.value,
       },
     });
   } catch (error) {

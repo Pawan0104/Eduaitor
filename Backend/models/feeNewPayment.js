@@ -43,6 +43,7 @@ const feeNewPaymentSchema = new mongoose.Schema(
       enum: [
         "Cash",
         "UPI",
+        "Cash+UPI",
         "Cheque",
         "Bank Transfer",
         "Online",
@@ -55,6 +56,8 @@ const feeNewPaymentSchema = new mongoose.Schema(
     paymentDate: { type: Date, required: true },
     referenceNo: { type: String, trim: true, default: "" },
     utr: { type: String, trim: true, default: "" },
+    /** Multiple UPI transactions can be recorded against one collection. */
+    utrs: { type: [String], default: [] },
     gatewayReference: { type: String, trim: true, default: undefined },
     idempotencyKey: { type: String, required: true, trim: true },
     remarks: { type: String, trim: true, default: "" },

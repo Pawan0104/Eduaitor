@@ -16,6 +16,7 @@ import FeeNewPaymentAllocation from "../models/feeNewPaymentAllocation.js";
 import FeeNewRefund from "../models/feeNewRefund.js";
 import FeeNewServiceEnrollment from "../models/feeNewServiceEnrollment.js";
 import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
+import School from "../models/school.js";
 import Staff from "../models/staff.js";
 import Student from "../models/student.js";
 
@@ -38,6 +39,10 @@ import {
 import { buildFeeNewReport } from "../services/feeNewReportService.js";
 import { seedMergedDemoData } from "../services/feeNewDemoSeedService.js";
 import { requirePaise, splitPaise, toPaise } from "../utils/feeNewMoney.js";
+import {
+  normalizeFeePaymentModes,
+  readFeePaymentModes,
+} from "../utils/feePaymentModes.js";
 
 /**
  * Money helpers throw plain Errors by design. At the HTTP boundary those must
@@ -234,7 +239,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
   const schoolId = schoolIdFromReq(req);
   await ensureDefaultCategories(schoolId);
 
-  const [categories, groups, heads, structures, plans, discountRules, students, classes, enrollments, employees] =
+  const [categories, groups, heads, structures, plans, discountRules, students, classes, enrollments, employees, school] =
     await Promise.all([
       FeeNewCategory.find({ schoolId, active: true })
         .sort({ name: 1 })
@@ -278,6 +283,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
         .sort({ fullName: 1 })
         .select("fullName email staffRole staffRoleCustom isAdminGroup staffId")
         .lean(),
+      School.findById(schoolId).select("feeSettings.paymentModes").lean(),
     ]);
 
   feeNewSuccess(res, {
@@ -291,7 +297,30 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
     classes,
     enrollments,
     employees,
+    paymentModes: readFeePaymentModes(school),
   });
+});
+
+/** PUT /settings/payment-modes — school-owned list used by collection forms. */
+export const updatePaymentModes = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const modes = normalizeFeePaymentModes(req.body?.paymentModes);
+  if (!modes) throw badRequest("Select at least one valid payment mode.");
+
+  await School.updateOne(
+    { _id: schoolId },
+    { $set: { "feeSettings.paymentModes": modes } },
+    { runValidators: true },
+  );
+  await audit(
+    req,
+    "payment_modes_updated",
+    "School",
+    schoolId,
+    `Enabled payment modes: ${modes.join(", ")}`,
+  );
+
+  feeNewMessage(res, "Payment modes updated.", { paymentModes: modes });
 });
 
 /* ─── Categories ──────────────────────────────────────────────── */
