@@ -475,6 +475,196 @@ function StudentSearchModal({ open, students = [], classes = [], onClose, onSele
   );
 }
 
+const STUDENT_FILTER_FIELDS = [
+  { key: "admNo", label: "Adm No.", placeholder: "Adm No." },
+  { key: "studentName", label: "Student name", placeholder: "Student name" },
+  { key: "fatherName", label: "Father name", placeholder: "Father name" },
+  { key: "fatherMobile", label: "Father mobile", placeholder: "Father mobile" },
+  { key: "motherName", label: "Mother name", placeholder: "Mother name" },
+  { key: "motherMobile", label: "Mother mobile", placeholder: "Mother mobile" },
+];
+
+const EMPTY_STUDENT_FILTERS = {
+  quick: "",
+  classId: "",
+  admNo: "",
+  studentName: "",
+  fatherName: "",
+  fatherMobile: "",
+  motherName: "",
+  motherMobile: "",
+};
+
+/** Left-hand student picker: filters on top, selectable rows underneath. */
+function StudentFilterPanel({ students = [], classes = [], value, onSelect, onAdvancedSearch }) {
+  const [filters, setFilters] = useState(EMPTY_STUDENT_FILTERS);
+  const setFilter = (key, fieldValue) =>
+    setFilters((current) => ({ ...current, [key]: fieldValue }));
+
+  const rows = useMemo(() => {
+    const quick = filters.quick.trim().toLowerCase();
+    const classFilter = filters.classId
+      ? String(idOf(filters.classId))
+      : "";
+    const terms = STUDENT_FILTER_FIELDS.map(({ key }) => [
+      key,
+      String(filters[key] || "").trim().toLowerCase(),
+    ]).filter(([, term]) => term);
+
+    return students
+      .filter((student) => {
+        if (classFilter && String(idOf(student?.classId)) !== classFilter) return false;
+
+        const fields = {
+          admNo: String(student?.studentId || "").toLowerCase(),
+          studentName: String(studentLabel(student) || "").toLowerCase(),
+          fatherName: String(student?.fatherName || "").toLowerCase(),
+          fatherMobile: String(student?.fatherMobile || "").toLowerCase(),
+          motherName: String(student?.motherName || "").toLowerCase(),
+          motherMobile: String(student?.motherMobile || "").toLowerCase(),
+        };
+        if (!terms.every(([key, term]) => String(fields[key] || "").includes(term))) {
+          return false;
+        }
+
+        if (quick) {
+          const haystack = [
+            studentSearchText(student, classes),
+            fields.admNo,
+            fields.studentName,
+            fields.fatherName,
+            fields.fatherMobile,
+            fields.motherName,
+            fields.motherMobile,
+          ]
+            .join(" ")
+            .toLowerCase();
+          return haystack.includes(quick);
+        }
+        return true;
+      })
+      .slice(0, 100);
+  }, [classes, filters, students]);
+
+  const selected = useMemo(() => findById(students, value), [students, value]);
+
+  return (
+    <FeeNewCard
+      className="self-start md:sticky md:top-[78px] md:max-h-[calc(100vh-92px)] md:overflow-y-auto"
+      title="Select student"
+      description="Filter students, then select one from the list below."
+      actions={
+        <FeeNewButton size="sm" onClick={onAdvancedSearch} title="Select student by search">
+          <Search size={13} /> Advanced
+        </FeeNewButton>
+      }
+    >
+      <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50/50 p-2.5">
+        <div className="col-span-2">
+          <FeeNewField label="Quick search">
+            <input
+              className={feeNewFieldClass}
+              placeholder="Name / mobile / roll / class / section"
+              value={filters.quick}
+              onChange={(event) => setFilter("quick", event.target.value)}
+            />
+          </FeeNewField>
+        </div>
+        <FeeNewField label="Class">
+          <select
+            className={feeNewFieldClass}
+            value={filters.classId}
+            onChange={(event) => setFilter("classId", event.target.value)}
+          >
+            <option value="">All classes</option>
+            {classes.map((item) => (
+              <option key={idOf(item)} value={idOf(item)}>
+                {item?.name || `Class ${idOf(item)}`}
+              </option>
+            ))}
+          </select>
+        </FeeNewField>
+        {STUDENT_FILTER_FIELDS.map((field) => (
+          <FeeNewField key={field.key} label={field.label}>
+            <input
+              className={feeNewFieldClass}
+              placeholder={field.placeholder}
+              value={filters[field.key]}
+              onChange={(event) => setFilter(field.key, event.target.value)}
+            />
+          </FeeNewField>
+        ))}
+        <div className="col-span-2 flex items-center justify-between text-[10px] text-slate-500">
+          <span>{rows.length} student(s)</span>
+          <button
+            type="button"
+            className="font-semibold text-[#4834b8] hover:underline cursor-pointer"
+            onClick={() => setFilters(EMPTY_STUDENT_FILTERS)}
+          >
+            Clear filters
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-3 overflow-auto rounded-md border border-slate-200">
+        <table className="w-full min-w-[620px] text-left text-[10px]">
+          <thead className="sticky top-0 z-10 bg-slate-100 text-slate-500">
+            <tr>
+              <th className="w-8 border-b border-slate-200 px-2 py-2" />
+              <th className="border-b border-slate-200 px-2 py-2 font-semibold">Adm.No</th>
+              <th className="border-b border-slate-200 px-2 py-2 font-semibold">Student Name</th>
+              <th className="border-b border-slate-200 px-2 py-2 font-semibold">Class</th>
+              <th className="border-b border-slate-200 px-2 py-2 font-semibold">Father Name</th>
+              <th className="border-b border-slate-200 px-2 py-2 font-semibold">Mobile No.</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.map((student) => {
+              const id = idOf(student);
+              const isSelected = id === value;
+              return (
+                <tr
+                  key={id}
+                  onClick={() => onSelect(id)}
+                  className={`cursor-pointer ${isSelected ? "bg-indigo-50" : "hover:bg-slate-50"}`}
+                  title={`${studentLabel(student)} · ${studentClassName(student, classes) || "—"}`}
+                >
+                  <td className="px-2 py-2 text-center">
+                    <input
+                      type="checkbox"
+                      className="accent-[#4834b8] cursor-pointer"
+                      checked={isSelected}
+                      onChange={() => onSelect(id)}
+                      aria-label={`Select ${studentLabel(student)}`}
+                    />
+                  </td>
+                  <td className="px-2 py-2 whitespace-nowrap">{student.studentId || "—"}</td>
+                  <td className="px-2 py-2 font-semibold whitespace-nowrap">{studentLabel(student)}</td>
+                  <td className="px-2 py-2 whitespace-nowrap">{studentClassName(student, classes) || "—"}</td>
+                  <td className="px-2 py-2 whitespace-nowrap">{student.fatherName || "—"}</td>
+                  <td className="px-2 py-2 whitespace-nowrap">{student.fatherMobile || "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <FeeNewState
+        loading={false}
+        empty={rows.length === 0}
+        emptyText="No student matches these filters."
+      />
+      {selected && (
+        <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50/40 px-3 py-2 text-[11px] text-slate-700">
+          <span className="font-semibold text-[#4834b8]">Selected:</span>{" "}
+          {studentLabel(selected)} · {studentClassName(selected, classes) || "—"} ·{" "}
+          {selected.studentId || "—"}
+        </div>
+      )}
+    </FeeNewCard>
+  );
+}
+
 /** Amount of a configured rule that is usable for the currently selected dues. */
 function ruleDiscountPaise(
   rule,
@@ -526,8 +716,6 @@ function ruleDiscountPaise(
 
 function CollectFeeScreen({ meta, session, onCollected }) {
   const [studentId, setStudentId] = useState("");
-  const [admNo, setAdmNo] = useState("");
-  const [classId, setClassId] = useState("");
   const [selection, setSelection] = useState({});
   const [discountId, setDiscountId] = useState("");
   const [customDiscount, setCustomDiscount] = useState("");
@@ -561,30 +749,6 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     () => (Array.isArray(meta.classes) ? meta.classes : []),
     [meta.classes],
   );
-  const filteredStudents = useMemo(() => {
-    const students = Array.isArray(meta.students) ? meta.students : [];
-    const term = admNo.trim().toLowerCase();
-    const selectedClass =
-      classId && typeof classId === "object" ? String(idOf(classId)) : String(classId || "");
-    return students.filter((student) => {
-      if (term) {
-        const fields = [
-          student?.studentId,
-          student?.rollNo,
-          student?.admissionNo,
-          student?.parentCredentials?.username,
-        ]
-          .map((value) => String(value || "").toLowerCase())
-          .filter(Boolean);
-        if (!fields.some((value) => value.includes(term))) return false;
-      }
-      if (selectedClass) {
-        const studentClass = idOf(student?.classId);
-        if (!studentClass || String(studentClass) !== selectedClass) return false;
-      }
-      return true;
-    });
-  }, [admNo, classId, meta.students]);
   const employeeLabel = (employee) =>
     [
       employee?.fullName || employee?.name,
@@ -1153,73 +1317,45 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   }
 
   return (
-    <div className="space-y-4">
-      <FeeNewCard title="Fee Payment" description="Select a student, confirm dues and record the payment in the fee desk.">
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(300px,360px)_minmax(0,1fr)]">
+      <StudentFilterPanel
+        students={meta.students}
+        classes={classes}
+        value={studentId}
+        onSelect={setStudentId}
+        onAdvancedSearch={() => setSearchOpen(true)}
+      />
+
+      <StudentSearchModal
+        open={searchOpen}
+        students={meta.students}
+        classes={classes}
+        onClose={() => setSearchOpen(false)}
+        onSelect={(id) => {
+          setStudentId(id);
+          setSearchOpen(false);
+        }}
+      />
+
+      <FeeNewCard title="Fee Payment" description="Confirm dues and record the payment in the fee desk.">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
             <span className="text-base leading-none text-amber-500">₹</span> Fee Payment
           </div>
-          <FeeNewButton
-            size="sm"
-            variant="primary"
-            onClick={() => setSearchOpen(true)}
-            title="Select student by search"
-            aria-label="Select student by search"
-          >
-            <Search size={13} /> Student
-          </FeeNewButton>
+          <div className="text-[11px] text-slate-500">
+            {selectedStudent ? (
+              <>
+                <span className="font-semibold text-slate-800">{studentLabel(selectedStudent)}</span>
+                {" · "}
+                {studentClassName(selectedStudent, classes) || "—"}
+                {" · "}
+                {selectedStudent.studentId || "—"}
+              </>
+            ) : (
+              "Choose a student from the left"
+            )}
+          </div>
         </div>
-
-        <div className="grid sm:grid-cols-3 gap-3 mb-4 rounded-lg border border-slate-200 bg-slate-50/40 p-3">
-          <FeeNewField label="Adm No.">
-            <input
-              className={feeNewFieldClass}
-              placeholder="Adm No."
-              value={admNo}
-              onChange={(event) => {
-                setAdmNo(event.target.value);
-                setStudentId("");
-              }}
-            />
-          </FeeNewField>
-          <FeeNewField label="Class">
-            <select
-              className={feeNewFieldClass}
-              value={classId}
-              onChange={(event) => {
-                setClassId(event.target.value);
-                setStudentId("");
-              }}
-            >
-              <option value="">Class</option>
-              {classes.map((item) => (
-                <option key={idOf(item)} value={idOf(item)}>
-                  {item?.name || `Class ${idOf(item)}`}
-                </option>
-              ))}
-            </select>
-          </FeeNewField>
-          <FeeNewField label="Student" required>
-            <StudentSearchSelect
-              students={filteredStudents}
-              classes={classes}
-              value={studentId}
-              onChange={setStudentId}
-              placeholder="Select Student"
-            />
-          </FeeNewField>
-        </div>
-
-        <StudentSearchModal
-          open={searchOpen}
-          students={meta.students}
-          classes={classes}
-          onClose={() => setSearchOpen(false)}
-          onSelect={(id) => {
-            setStudentId(id);
-            setSearchOpen(false);
-          }}
-        />
 
         <form id="fee-new-collection-form" onSubmit={submit} className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
