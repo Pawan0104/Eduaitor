@@ -118,29 +118,6 @@ const clampPaise = (value, max) => {
   return Math.min(Math.max(safe, 0), Math.max(0, max));
 };
 
-/** Proportionally split a rupee discount across the selected dues. */
-function splitDiscountPaise(totalPaise, rows) {
-  const total = paiseAmount(totalPaise);
-  if (total <= 0) return new Map();
-  const weighted = rows
-    .map((row) => ({ id: row.id, paise: paiseAmount(row.paise) }))
-    .filter((row) => row.id && row.paise > 0);
-  const weight = weighted.reduce((sum, row) => sum + row.paise, 0);
-  if (weight <= 0) return new Map();
-
-  let remaining = total;
-  const result = new Map();
-  weighted.forEach((row, index) => {
-    const share =
-      index === weighted.length - 1
-        ? remaining
-        : Math.floor((total * row.paise) / weight);
-    result.set(row.id, share);
-    remaining -= share;
-  });
-  return result;
-}
-
 const studentClassName = (student, classes = []) => {
   const raw = student?.classId;
   const classDoc =
@@ -552,8 +529,8 @@ function ruleDiscountPaise(
 function CollectFeeScreen({ meta, session, onCollected }) {
   const [studentId, setStudentId] = useState("");
   const [selection, setSelection] = useState({});
-  const [discountId, setDiscountId] = useState("");
-  const [customDiscount, setCustomDiscount] = useState("");
+  const [rowDiscounts, setRowDiscounts] = useState({});
+  const [openDiscountRow, setOpenDiscountRow] = useState("");
   const [paidInput, setPaidInput] = useState("");
   const [paymentMode, setPaymentMode] = useState("Cash");
   const [paymentDate, setPaymentDate] = useState(todayISO());
@@ -616,8 +593,8 @@ function CollectFeeScreen({ meta, session, onCollected }) {
 
   useEffect(() => {
     setSelection({});
-    setDiscountId("");
-    setCustomDiscount("");
+    setRowDiscounts({});
+    setOpenDiscountRow("");
     setApproval(null);
     setApprovalReason("");
     paidInputTouched.current = false;
@@ -648,6 +625,16 @@ function CollectFeeScreen({ meta, session, onCollected }) {
           amount: paiseToRupees(payableOf(due)),
         };
       }
+      return next;
+    });
+  };
+
+  const setDueDiscount = (due, patch) => {
+    const key = idOf(due);
+    setRowDiscounts((current) => {
+      const next = { ...current };
+      if (!patch) delete next[key];
+      else next[key] = { ...(next[key] || {}), ...patch };
       return next;
     });
   };
@@ -691,74 +678,132 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     0,
   );
   const selectedStudent = findById(meta.students, studentId);
-  const availableDiscounts = useMemo(
-    () =>
-      (Array.isArray(meta.discountRules) ? meta.discountRules : [])
-        .map((rule) => ({
+  const discountRules = useMemo(
+    () => (Array.isArray(meta.discountRules) ? meta.discountRules : []),
+    [meta.discountRules],
+  );
+  const rulesForDue = (due) =>
+    discountRules
+      .map((rule) => ({
+        rule,
+        amountPaise: ruleDiscountPaise(
           rule,
-          amountPaise: ruleDiscountPaise(
+          [due],
+          selectedStudent,
+          session,
+          paymentDate,
+          amountForDue,
+        ),
+      }))
+      .filter((item) => item.amountPaise > 0);
+
+  const rowDiscountDetails = useMemo(
+    () =>
+      Object.entries(rowDiscounts).flatMap(([dueId, config]) => {
+        const due = checkedDues.find((entry) => idOf(entry) === dueId);
+        if (!due) return [];
+        const payablePaise = amountForDue(due);
+        if (payablePaise <= 0) return [];
+
+        if (config?.ruleId === "custom") {
+          const entered = Number(config.customAmount);
+          const requested =
+            Number.isFinite(entered) && entered > 0
+              ? rupeesToPaise(config.customAmount)
+              : 0;
+          const amountPaise = Math.min(requested, payablePaise);
+          if (amountPaise <= 0) return [];
+          return [
+            {
+              dueId,
+              due,
+              ruleId: null,
+              label: "Custom discount",
+              amountPaise,
+              requiresApproval: true,
+              isCustom: true,
+            },
+          ];
+        }
+
+        const rule = discountRules.find(
+          (entry) => idOf(entry) === config?.ruleId,
+        );
+        if (!rule) return [];
+        const amountPaise = Math.min(
+          ruleDiscountPaise(
             rule,
-            selectedDues,
+            [due],
             selectedStudent,
             session,
             paymentDate,
             amountForDue,
           ),
-        }))
-        .filter((item) => item.amountPaise > 0),
+          payablePaise,
+        );
+        if (amountPaise <= 0) return [];
+        return [
+          {
+            dueId,
+            due,
+            ruleId: idOf(rule),
+            label: rule.name || "Concession",
+            amountPaise,
+            requiresApproval: Boolean(rule.requiresApproval),
+            isCustom: false,
+          },
+        ];
+      }),
     [
-      meta.discountRules,
-      selectedDues,
+      amountForDue,
+      checkedDues,
+      discountRules,
+      rowDiscounts,
       selectedStudent,
       session,
       paymentDate,
-      amountForDue,
     ],
   );
-
-  const matchedRule = availableDiscounts.find(
-    (item) => idOf(item.rule) === discountId,
+  const discountByDue = useMemo(
+    () =>
+      new Map(
+        rowDiscountDetails.map((entry) => [entry.dueId, entry]),
+      ),
+    [rowDiscountDetails],
   );
-  const isCustomDiscount = discountId === "custom";
-  const requestedCustomPaise = rupeesToPaise(customDiscount);
-  const discountPaise = Math.max(
+  const discountForDue = (due) => discountByDue.get(idOf(due))?.amountPaise || 0;
+  const discountPaise = rowDiscountDetails.reduce(
+    (total, entry) => total + entry.amountPaise,
     0,
-    Math.round(
-      isCustomDiscount
-        ? Math.min(requestedCustomPaise, grossPaise)
-        : matchedRule?.amountPaise || 0,
-    ),
   );
   const netPaise = Math.max(0, Math.round(grossPaise - discountPaise));
-  const maxCustomDiscountRupees = Number(paiseToRupees(grossPaise).toFixed(2));
+  const discountRuleIds = rowDiscountDetails
+    .map((entry) => entry.ruleId)
+    .filter(Boolean);
+  const singleDiscountRuleId =
+    rowDiscountDetails.length > 0 &&
+    discountRuleIds.length === rowDiscountDetails.length &&
+    new Set(discountRuleIds).size === 1
+      ? discountRuleIds[0]
+      : null;
+  const discountLabel = singleDiscountRuleId
+    ? rowDiscountDetails[0].label
+    : "Row-wise discount";
   const discountApprovalRequired =
     discountPaise > 0 &&
-    (isCustomDiscount || Boolean(matchedRule?.rule?.requiresApproval));
+    (rowDiscountDetails.some(
+      (entry) => entry.isCustom || entry.requiresApproval,
+    ) ||
+      !singleDiscountRuleId);
   const discountApprovalVerified = approval?.status === "verified";
-
-  const ruleHeadIds = matchedRule
-    ? new Set(
-        (Array.isArray(matchedRule.rule?.appliesToHeadIds)
-          ? matchedRule.rule.appliesToHeadIds
-          : []
-        ).map(idOf),
-      )
-    : null;
-  const discountEligibleDues = ruleHeadIds?.size
-    ? selectedDues.filter((due) => ruleHeadIds.has(idOf(due.headId)))
-    : selectedDues;
-  const discountAllocations = useMemo(
-    () =>
-      splitDiscountPaise(
-        discountPaise,
-        discountEligibleDues.map((due) => ({
-          id: idOf(due),
-          paise: amountForDue(due),
-        })),
-      ),
-    [amountForDue, discountEligibleDues, discountPaise],
+  const rowDiscountSignature = JSON.stringify(
+    rowDiscountDetails.map((entry) => [
+      entry.dueId,
+      entry.ruleId,
+      entry.isCustom,
+      entry.amountPaise,
+    ]),
   );
-  const discountForDue = (due) => discountAllocations.get(idOf(due)) || 0;
   const selectedLateFeePaise = selectedDues.reduce(
     (total, due) => total + paiseAmount(due?.lateFeePaise),
     0,
@@ -771,30 +816,17 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     setPaidInput(netPaise > 0 ? Number(paiseToRupees(netPaise)).toFixed(2) : "");
   }, [netPaise]);
 
-  // Any change to the discount request invalidates a previously verified approval.
-  // This effect must stay below `grossPaise` because that value is part of the
-  // request fingerprint and is declared from the selected dues above.
+  // Any change to a row discount invalidates a previously verified approval.
   useEffect(() => {
     setApproval(null);
   }, [
     studentId,
-    discountId,
-    customDiscount,
+    rowDiscountSignature,
     grossPaise,
     approverId,
     verifierId,
     approvalReason,
   ]);
-
-  // Keep the entered amount inside the selected dues total even when the
-  // selection changes after a discount was typed.
-  useEffect(() => {
-    if (!isCustomDiscount || customDiscount === "") return;
-    const entered = Number(customDiscount);
-    if (Number.isFinite(entered) && entered > maxCustomDiscountRupees) {
-      setCustomDiscount(maxCustomDiscountRupees.toFixed(2));
-    }
-  }, [customDiscount, grossPaise, isCustomDiscount, maxCustomDiscountRupees]);
 
   const buildAllocation = () =>
     selectedDues
@@ -804,8 +836,8 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   const approvalPayload = () => ({
     studentId,
     amountPaise: discountPaise,
-    ruleId: matchedRule ? idOf(matchedRule.rule) : null,
-    label: matchedRule ? matchedRule.rule.name : "Custom discount",
+    ruleId: singleDiscountRuleId,
+    label: discountLabel,
     reason: approvalReason.trim(),
     approverId,
     verifierId,
@@ -874,21 +906,9 @@ function CollectFeeScreen({ meta, session, onCollected }) {
       toast.error("Enter the paid amount first");
       return;
     }
-    // Re-derive the concession for the reduced gross so the reference Paid
-    // field stays equal to Payable - Concession after allocation.
-    let targetDiscount = discountPaise;
-    if (isCustomDiscount) {
-      targetDiscount = requestedCustomPaise;
-    } else if (matchedRule?.rule?.type === "flat") {
-      targetDiscount = paiseAmount(matchedRule.rule.valuePaise);
-    } else if (Number(matchedRule?.rule?.rateBasisPoints) > 0) {
-      const rate = Number(matchedRule.rule.rateBasisPoints) / 10000;
-      if (rate < 1) {
-        targetDiscount = Math.round((enteredPaise * rate) / (1 - rate));
-      }
-    }
-    targetDiscount = Math.min(targetDiscount, grossPaise);
-    const targetGross = Math.min(enteredPaise + targetDiscount, grossPaise);
+    // Keep the current row-wise concessions while spreading the reduced paid
+    // amount back across the selected installments.
+    const targetGross = Math.min(enteredPaise + discountPaise, grossPaise);
     const allocation = new Map();
     let remaining = targetGross;
     checkedDues.forEach((due) => {
@@ -918,8 +938,8 @@ function CollectFeeScreen({ meta, session, onCollected }) {
 
   const resetForm = () => {
     setSelection({});
-    setDiscountId("");
-    setCustomDiscount("");
+    setRowDiscounts({});
+    setOpenDiscountRow("");
     setApproval(null);
     setApprovalReason("");
     paidInputTouched.current = false;
@@ -959,14 +979,6 @@ function CollectFeeScreen({ meta, session, onCollected }) {
       toast.error("Payment date is required");
       return;
     }
-    if (isCustomDiscount && requestedCustomPaise <= 0) {
-      toast.error("Enter a custom discount amount");
-      return;
-    }
-    if (isCustomDiscount && requestedCustomPaise > grossPaise) {
-      toast.error("Custom discount cannot exceed the selected dues total");
-      return;
-    }
     if (discountApprovalRequired && !discountApprovalVerified) {
       toast.error("Discount must be approved and verified before collection");
       return;
@@ -996,8 +1008,8 @@ function CollectFeeScreen({ meta, session, onCollected }) {
       const discount = discountPaise
         ? {
             amountPaise: discountPaise,
-            ruleId: matchedRule ? idOf(matchedRule.rule) : null,
-            label: matchedRule ? matchedRule.rule.name : "Custom discount",
+            ruleId: singleDiscountRuleId,
+            label: discountLabel,
             ...(discountApprovalRequired
               ? { approvalId: idOf(approval) }
               : {}),
@@ -1023,8 +1035,8 @@ function CollectFeeScreen({ meta, session, onCollected }) {
       );
       setSuccessPayment(result?.data ?? result);
       setSelection({});
-      setDiscountId("");
-      setCustomDiscount("");
+      setRowDiscounts({});
+      setOpenDiscountRow("");
       setApproval(null);
       setApprovalReason("");
       paidInputTouched.current = false;
@@ -1152,7 +1164,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
 
   const duesPanel = (
     <>
-      <div className="overflow-hidden rounded-md border border-slate-300">
+      <div className="overflow-x-auto rounded-md border border-slate-300">
         <table className="w-full min-w-[980px] border-collapse text-[11px]">
           <thead className="bg-slate-100 text-slate-600">
             <tr>
@@ -1169,93 +1181,246 @@ function CollectFeeScreen({ meta, session, onCollected }) {
             {dues.rows.map((due) => {
               const status = collectionDueStatus(due, paymentDate);
               const isPaid = status === "paid";
-              const isSelected = Boolean(selection[idOf(due)]?.checked);
+              const key = idOf(due);
+              const isSelected = Boolean(selection[key]?.checked);
               const lateFeePaise = paiseAmount(due?.lateFeePaise);
               const title = headLabel(meta.heads, due, due.label || due.name || "Fee due");
+              const discountOpen = openDiscountRow === key;
               return (
-                <tr
-                  key={idOf(due)}
-                  className={isSelected ? "bg-indigo-50/50" : "hover:bg-slate-50/70"}
-                >
-                  <td className="border border-slate-200 px-2 py-2 text-center">
-                    {isPaid ? (
-                      <span className="text-slate-300" title="Fully paid">—</span>
-                    ) : (
-                      <input
-                        type="checkbox"
-                        className="accent-[#4834b8] cursor-pointer"
-                        checked={isSelected}
-                        onChange={() => toggleDue(due)}
-                        aria-label={`Select ${title}`}
-                      />
-                    )}
-                  </td>
+                <React.Fragment key={key}>
+                  <tr
+                    className={isSelected ? "bg-indigo-50/50" : "hover:bg-slate-50/70"}
+                  >
+                    <td className="border border-slate-200 px-2 py-2 text-center">
+                      {isPaid ? (
+                        <span className="text-slate-300" title="Fully paid">—</span>
+                      ) : (
+                        <input
+                          type="checkbox"
+                          className="accent-[#4834b8] cursor-pointer"
+                          checked={isSelected}
+                          onChange={() => toggleDue(due)}
+                          aria-label={`Select ${title}`}
+                        />
+                      )}
+                    </td>
+                    <td className="border border-slate-200 px-2 py-2">
+                      <div className="font-semibold text-slate-800">{title}</div>
+                      <div className="text-[10px] text-slate-500">
+                        Due date {formatDateOnly(due.dueDate || due.due_on)} · Total amount {formatPaise(totalAmountOf(due))} · Outstanding {formatPaise(outstandingOf(due))} · Late fee {formatPaise(lateFeePaise)}
+                      </div>
+                    </td>
+                    <td className="border border-slate-200 px-2 py-2 text-right font-semibold">
+                      {formatPaise(outstandingOf(due))}
+                    </td>
+                    <td className="border border-slate-200 px-2 py-2 text-right">
+                      {formatPaise(paiseAmount(due?.paidPaise) + paiseAmount(due?.lateFeePaidPaise))}
+                    </td>
+                    <td className="border border-slate-200 px-2 py-2 text-right">
+                      {formatPaise(outstandingOf(due))}
+                    </td>
+                    <td className="border border-slate-200 px-2 py-2 text-center">
+                      <FeeNewPill tone={COLLECTION_STATUS_TONES[status]}>{status}</FeeNewPill>
+                    </td>
+                    <td className="border border-slate-200 px-2 py-2">
+                      {isPaid ? (
+                        <span className="text-slate-300">—</span>
+                      ) : (
+                        <div className="flex items-center justify-end gap-1">
+                          {isSelected ? (
+                            <input
+                              type="number"
+                              min="0"
+                              max={paiseToRupees(payableOf(due))}
+                              step="0.01"
+                              className={`${feeNewFieldClass} w-20 px-1.5 py-1 text-right`}
+                              value={selection[key]?.amount ?? ""}
+                              onChange={(event) => setDueAmount(due, event.target.value)}
+                              aria-label={`Amount for ${title}`}
+                            />
+                          ) : (
+                            <span className="w-20 text-right text-slate-300">—</span>
+                          )}
+                          <input
+                            type="number"
+                            className={`${feeNewFieldClass} w-20 cursor-default bg-amber-50 px-1.5 py-1 text-right`}
+                            value={Number(paiseToRupees(discountForDue(due))).toFixed(2)}
+                            readOnly
+                            aria-label={`Concession for ${title}`}
+                            title="Choose a row-wise concession"
+                          />
+                          <button
+                            type="button"
+                            title={discountOpen ? "Close concession" : "Add concession"}
+                            aria-label={`${discountOpen ? "Close" : "Add"} concession for ${title}`}
+                            aria-expanded={discountOpen}
+                            onClick={() =>
+                              setOpenDiscountRow((current) =>
+                                current === key ? "" : key,
+                              )
+                            }
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-indigo-200 bg-indigo-50 text-sm font-bold text-[#4834b8] hover:bg-indigo-100 cursor-pointer"
+                          >
+                            {discountOpen ? "−" : "+"}
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                  {!isPaid && discountOpen && (
+                    <tr>
+                      <td colSpan={7} className="border border-slate-200 bg-indigo-50/30 px-3 py-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[10px] font-semibold text-slate-600">
+                            Concession for {title}
+                          </span>
+                          <select
+                            className={`${feeNewFieldClass} w-60 py-1`}
+                            value={rowDiscounts[key]?.ruleId || ""}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              if (!value) setDueDiscount(due, null);
+                              else
+                                setDueDiscount(due, {
+                                  ruleId: value,
+                                  customAmount:
+                                    value === "custom"
+                                      ? rowDiscounts[key]?.customAmount || ""
+                                      : "",
+                                });
+                            }}
+                            aria-label={`Concession for ${title}`}
+                          >
+                            <option value="">No concession</option>
+                            {rulesForDue(due).map(({ rule, amountPaise }) => (
+                              <option key={idOf(rule)} value={idOf(rule)}>
+                                {rule.name} · {formatPaise(amountPaise)}
+                              </option>
+                            ))}
+                            <option value="custom">Custom discount</option>
+                          </select>
+                          {rowDiscounts[key]?.ruleId === "custom" && (
+                            <input
+                              type="number"
+                              min="0"
+                              max={paiseToRupees(payableOf(due))}
+                              step="0.01"
+                              className={`${feeNewFieldClass} w-28 py-1`}
+                              value={rowDiscounts[key]?.customAmount ?? ""}
+                              onChange={(event) =>
+                                setDueDiscount(due, {
+                                  ruleId: "custom",
+                                  customAmount: event.target.value,
+                                })
+                              }
+                              placeholder="Custom ₹"
+                              aria-label={`Custom discount for ${title}`}
+                            />
+                          )}
+                          <span className="text-[10px] text-slate-500">
+                            Applied {formatPaise(discountForDue(due))}
+                          </span>
+                          {rowDiscounts[key] && (
+                            <button
+                              type="button"
+                              onClick={() => setDueDiscount(due, null)}
+                              className="rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <FeeNewState loading={dues.loading} empty={!hasStudent || (!dues.loading && dues.rows.length === 0)} emptyText={hasStudent ? "No dues found for this student." : "Select a student to see their dues."} />
+      {hasStudent && (
+        <FeeNewPager page={dues.page} limit={dues.limit} total={dues.total} totalPages={dues.totalPages} onPage={dues.goToPage} onLimit={dues.changeLimit} />
+      )}
+    </>
+  );
+
+  const selectedDuesPanel = (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-bold text-slate-700">Selected installments</span>
+        <span className="text-[10px] text-slate-500">{checkedDues.length} row(s)</span>
+      </div>
+      <div className="overflow-x-auto rounded-md border border-slate-300">
+        <table className="w-full min-w-[620px] border-collapse text-[11px]">
+          <thead className="bg-slate-100 text-slate-600">
+            <tr>
+              <th className="border border-slate-300 px-2 py-2 text-left">Title</th>
+              <th className="border border-slate-300 px-2 py-2 text-right">Payable</th>
+              <th className="border border-slate-300 px-2 py-2 text-right">Concession</th>
+              <th className="border border-slate-300 px-2 py-2 text-right">Net</th>
+              <th className="border border-slate-300 px-2 py-2 text-center">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {checkedDues.map((due) => {
+              const status = collectionDueStatus(due, paymentDate);
+              const title = headLabel(meta.heads, due, due.label || due.name || "Fee due");
+              const amountPaise = amountForDue(due);
+              const concessionPaise = discountForDue(due);
+              const discountDetail = discountByDue.get(idOf(due));
+              return (
+                <tr key={idOf(due)} className="bg-indigo-50/30">
                   <td className="border border-slate-200 px-2 py-2">
                     <div className="font-semibold text-slate-800">{title}</div>
                     <div className="text-[10px] text-slate-500">
-                      Due date {formatDateOnly(due.dueDate || due.due_on)} · Total amount {formatPaise(totalAmountOf(due))} · Outstanding {formatPaise(outstandingOf(due))} · Late fee {formatPaise(lateFeePaise)}
+                      Due date {formatDateOnly(due.dueDate || due.due_on)} · Late fee {formatPaise(paiseAmount(due?.lateFeePaise))}
+                      {discountDetail ? ` · ${discountDetail.label}` : ""}
                     </div>
                   </td>
                   <td className="border border-slate-200 px-2 py-2 text-right font-semibold">
-                    {formatPaise(outstandingOf(due))}
+                    {formatPaise(amountPaise)}
                   </td>
-                  <td className="border border-slate-200 px-2 py-2 text-right">
-                    {formatPaise(paiseAmount(due?.paidPaise) + paiseAmount(due?.lateFeePaidPaise))}
+                  <td className="border border-slate-200 px-2 py-2 text-right text-rose-600">
+                    {formatPaise(concessionPaise)}
                   </td>
-                  <td className="border border-slate-200 px-2 py-2 text-right">
-                    {formatPaise(outstandingOf(due))}
+                  <td className="border border-slate-200 px-2 py-2 text-right font-semibold">
+                    {formatPaise(Math.max(0, amountPaise - concessionPaise))}
                   </td>
                   <td className="border border-slate-200 px-2 py-2 text-center">
                     <FeeNewPill tone={COLLECTION_STATUS_TONES[status]}>{status}</FeeNewPill>
                   </td>
-                  <td className="border border-slate-200 px-2 py-2">
-                    {isPaid || !isSelected ? (
-                      <span className="text-slate-300">—</span>
-                    ) : (
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="number"
-                          min="0"
-                          max={paiseToRupees(payableOf(due))}
-                          step="0.01"
-                          className={`${feeNewFieldClass} w-20 px-1.5 py-1 text-right`}
-                          value={selection[idOf(due)]?.amount ?? ""}
-                          onChange={(event) => setDueAmount(due, event.target.value)}
-                          aria-label={`Amount for ${title}`}
-                        />
-                        <input
-                          type="number"
-                          className={`${feeNewFieldClass} w-20 cursor-default bg-amber-50 px-1.5 py-1 text-right`}
-                          value={Number(paiseToRupees(discountForDue(due))).toFixed(2)}
-                          readOnly
-                          aria-label={`Concession for ${title}`}
-                          title="Choose the concession above"
-                        />
-                      </div>
-                    )}
-                  </td>
                 </tr>
               );
             })}
+            {checkedDues.length === 0 && (
+              <tr>
+                <td colSpan={5} className="border border-slate-200 px-3 py-4 text-center text-[11px] text-slate-500">
+                  Select an installment from the left to add it here.
+                </td>
+              </tr>
+            )}
           </tbody>
           <tfoot className="bg-white">
             <tr>
-              <td colSpan={5} className="border border-slate-300 px-2 py-1.5 text-right">Amount</td>
+              <td colSpan={3} className="border border-slate-300 px-2 py-1.5 text-right">Amount</td>
               <td className="border border-slate-300 px-2 py-1.5 text-center"><strong className="text-base">{formatPaise(grossPaise)}</strong></td>
               <td className="border border-slate-300" />
             </tr>
             <tr>
-              <td colSpan={5} className="border border-slate-300 px-2 py-1.5 text-right">Concession</td>
+              <td colSpan={3} className="border border-slate-300 px-2 py-1.5 text-right">Concession</td>
               <td className="border border-slate-300 px-2 py-1.5 text-center"><strong className="text-base">{formatPaise(discountPaise)}</strong></td>
               <td className="border border-slate-300" />
             </tr>
             <tr>
-              <td colSpan={5} className="border border-slate-300 px-2 py-1.5 text-right">Payable(Amount - Concession)</td>
+              <td colSpan={3} className="border border-slate-300 px-2 py-1.5 text-right">Payable(Amount - Concession)</td>
               <td className="border border-slate-300 px-2 py-1.5 text-center"><strong className="text-base">{formatPaise(netPaise)}</strong></td>
               <td className="border border-slate-300" />
             </tr>
             <tr>
-              <td colSpan={4} className="border border-slate-300 px-2 py-1.5 text-left text-indigo-600">
+              <td colSpan={2} className="border border-slate-300 px-2 py-1.5 text-left text-indigo-600">
                 Hit "ENTER" or Equal(=) button after entering "Paid" amount / "भुगतान" राशि दर्ज करने के बाद एंटर या समान (=) बटन दबाएं
               </td>
               <td className="border border-slate-300 px-2 py-1.5 text-right">Paid</td>
@@ -1300,20 +1465,14 @@ function CollectFeeScreen({ meta, session, onCollected }) {
                   Adjust from Wallet
                 </button>
               </td>
-              <td colSpan={3} className="border border-slate-300 px-2 py-1.5 text-right">Due (Payable - Paid)</td>
+              <td colSpan={2} className="border border-slate-300 px-2 py-1.5 text-right">Due (Payable - Paid)</td>
               <td className="border border-slate-300 px-2 py-1.5 text-center font-bold text-rose-600">
                 {formatPaise(Math.max(0, netPaise - rupeesToPaise(paidInput)))}
               </td>
-              <td className="border border-slate-300" />
             </tr>
           </tfoot>
         </table>
       </div>
-
-      <FeeNewState loading={dues.loading} empty={!hasStudent || (!dues.loading && dues.rows.length === 0)} emptyText={hasStudent ? "No dues found for this student." : "Select a student to see their dues."} />
-      {hasStudent && (
-        <FeeNewPager page={dues.page} limit={dues.limit} total={dues.total} totalPages={dues.totalPages} onPage={dues.goToPage} onLimit={dues.changeLimit} />
-      )}
     </>
   );
 
@@ -1350,54 +1509,15 @@ function CollectFeeScreen({ meta, session, onCollected }) {
         </div>
 
         <form id="fee-new-collection-form" onSubmit={submit} className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-bold text-rose-600">X Discount</span>
-            <select
-              aria-label="Select Concession"
-              className={`${feeNewFieldClass} w-56`}
-              value={discountId}
-              onChange={(event) => setDiscountId(event.target.value)}
-              disabled={grossPaise <= 0}
-            >
-              <option value="">Select Concession</option>
-              {availableDiscounts.map(({ rule, amountPaise }) => (
-                <option key={idOf(rule)} value={idOf(rule)}>
-                  {rule.name} · {formatPaise(amountPaise)}
-                </option>
-              ))}
-              <option value="custom">Custom discount</option>
-            </select>
-            <span className="text-sm font-bold text-slate-500">=</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-indigo-100 bg-indigo-50/40 px-3 py-2">
+            <span className="text-[11px] font-bold text-[#4834b8]">X Concession (row-wise)</span>
+            <span className="text-[10px] text-slate-500">
+              Use the + button on each installment in the left panel.
+            </span>
             <strong className="text-sm font-bold text-amber-600">{formatPaise(discountPaise)}</strong>
-            {isCustomDiscount && (
-              <input
-                type="number"
-                min="0"
-                max={maxCustomDiscountRupees}
-                step="0.01"
-                className={`${feeNewFieldClass} w-36`}
-                value={customDiscount}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  if (next === "") {
-                    setCustomDiscount("");
-                    return;
-                  }
-                  const entered = Number(next);
-                  if (!Number.isFinite(entered)) return;
-                  setCustomDiscount(
-                    entered > maxCustomDiscountRupees
-                      ? maxCustomDiscountRupees.toFixed(2)
-                      : next,
-                  );
-                }}
-                placeholder="Custom discount ₹"
-                aria-label="Custom discount amount"
-              />
-            )}
           </div>
 
-          {duesPanel}
+          {selectedDuesPanel}
 
           <div className="overflow-hidden rounded-md border border-slate-300">
             <table className="w-full text-[11px]">
