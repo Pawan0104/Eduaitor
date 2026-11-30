@@ -462,26 +462,31 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
       const can = (moduleId, action = "view") =>
         Boolean(permissions[moduleId]?.[action]);
 
+      // Only request counts for modules this actor can open. Parent/student/
+      // teacher dashboards previously fired protected admin requests on load.
+      const requestIf = (moduleId, path) =>
+        can(moduleId) ? api.get(path) : Promise.resolve(null);
+
       const [studentsRes, registrationsRes, staffRes, classesRes, subjectsRes] =
         await Promise.allSettled([
-          api.get("/students"),
-          api.get("/registrations"),
-          api.get("/staff"),
-          api.get("/classes/all"),
-          api.get("/subjects/all"),
+          requestIf("students", "/students"),
+          requestIf("leads", "/registrations"),
+          requestIf("staff", "/staff"),
+          requestIf("classes", "/classes/all"),
+          requestIf("classes", "/subjects/all"),
         ]);
 
       if (cancelled) return;
 
       const countOf = (result) =>
-        result?.status === "fulfilled"
-          ? extractList(result.value?.data).length
+        result?.status === "fulfilled" && result.value
+          ? extractList(result.value.data).length
           : null;
-      const registrations = extractList(
-        registrationsRes?.status === "fulfilled"
-          ? registrationsRes.value?.data
-          : [],
-      );
+      const registrationsAvailable =
+        registrationsRes?.status === "fulfilled" && Boolean(registrationsRes.value);
+      const registrations = registrationsAvailable
+        ? extractList(registrationsRes.value.data)
+        : [];
       const classList = extractList(
         classesRes?.status === "fulfilled" ? classesRes.value?.data : [],
       );
@@ -492,15 +497,13 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
 
       const nextCounts = {
         students: countOf(studentsRes),
-        registrations:
-          registrationsRes?.status === "fulfilled" ? registrations.length : null,
+        registrations: registrationsAvailable ? registrations.length : null,
         staff: countOf(staffRes),
         classes: classesRes?.status === "fulfilled" ? classList.length : null,
         subjects: countOf(subjectsRes),
-        dueFollowUps:
-          registrationsRes?.status === "fulfilled"
-            ? countDueFollowUps(registrations)
-            : null,
+        dueFollowUps: registrationsAvailable
+          ? countDueFollowUps(registrations)
+          : null,
         timetableSlots: null,
         homework: null,
         diary: null,

@@ -73,6 +73,7 @@ export const DashboardRoleProvider = ({ children }) => {
   );
   const userRef = useRef(user);
   userRef.current = user;
+  const role = String(user?.role || "");
 
   const [staffMembers, setStaffMembers] = useState([]);
   const [schoolRoles, setSchoolRoles] = useState([]);
@@ -96,10 +97,17 @@ export const DashboardRoleProvider = ({ children }) => {
     // the old school must never remain visible while the new school loads.
     setStaffMembers([]);
     setSchoolRoles([]);
+
+    // Teacher/student/parent dashboards render their own role view. Role
+    // catalogs are school-admin only; staff admins (e.g. accountant) get 403.
+    const canLoadStaff = ["school_admin", "staff_admin"].includes(role);
+    const canLoadRoles = role === "school_admin";
+    if (!canLoadStaff && !canLoadRoles) return;
+
     const load = async () => {
       const [staffResult, rolesResult] = await Promise.allSettled([
-        api.get("/staff"),
-        api.get("/school-staff-roles"),
+        canLoadStaff ? api.get("/staff") : Promise.resolve(null),
+        canLoadRoles ? api.get("/school-staff-roles") : Promise.resolve(null),
       ]);
 
       if (cancelled) return;
@@ -133,7 +141,7 @@ export const DashboardRoleProvider = ({ children }) => {
     return () => {
       cancelled = true;
     };
-  }, [sessionIdentity]);
+  }, [sessionIdentity, role]);
 
   const setActiveActor = useCallback(
     (nextActorKey) => {
