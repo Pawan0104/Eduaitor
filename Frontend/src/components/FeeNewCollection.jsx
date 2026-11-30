@@ -561,19 +561,6 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     dues.goToPage(1);
   }, [studentId, dues.goToPage]);
 
-  // Any change to the discount request invalidates a previously verified approval.
-  useEffect(() => {
-    setApproval(null);
-  }, [
-    studentId,
-    discountId,
-    customDiscount,
-    grossPaise,
-    approverId,
-    verifierId,
-    approvalReason,
-  ]);
-
   const amountForDue = useCallback(
     (due) => {
       if (collectionDueStatus(due, paymentDate) === "paid") return 0;
@@ -684,6 +671,21 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     discountPaise > 0 &&
     (isCustomDiscount || Boolean(matchedRule?.rule?.requiresApproval));
   const discountApprovalVerified = approval?.status === "verified";
+
+  // Any change to the discount request invalidates a previously verified approval.
+  // This effect must stay below `grossPaise` because that value is part of the
+  // request fingerprint and is declared from the selected dues above.
+  useEffect(() => {
+    setApproval(null);
+  }, [
+    studentId,
+    discountId,
+    customDiscount,
+    grossPaise,
+    approverId,
+    verifierId,
+    approvalReason,
+  ]);
 
   // Keep the entered amount inside the selected dues total even when the
   // selection changes after a discount was typed.
