@@ -640,26 +640,6 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     });
   };
 
-  const setDueAmount = (due, raw) => {
-    if (collectionDueStatus(due, paymentDate) === "paid") return;
-    const key = idOf(due);
-    const numeric = Number(raw);
-    const maxRupees = Number(paiseToRupees(payableOf(due)));
-    const amount =
-      raw === ""
-        ? ""
-        : Number.isFinite(numeric) && numeric > maxRupees
-          ? maxRupees.toFixed(2)
-          : raw;
-    setSelection((current) => ({
-      ...current,
-      [key]: {
-        checked: true,
-        amount,
-      },
-    }));
-  };
-
   const checkedDues = useMemo(
     () =>
       dues.rows.filter(
@@ -1184,20 +1164,16 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   const duesPanel = (
     <>
       <div className="overflow-x-auto rounded-md border border-slate-300">
-        <table className="w-full min-w-[680px] border-collapse text-[11px]">
+        <table className="w-full min-w-[360px] border-collapse text-[11px]">
           <thead className="bg-slate-100 text-slate-600">
             <tr>
-              <th className="w-8 border border-slate-300 px-1 py-2" />
-              <th className="w-36 border border-slate-300 px-1 py-2 text-left">Title</th>
-              <th className="w-20 border border-slate-300 px-1 py-2 text-right">Payable</th>
-              <th className="w-20 border border-slate-300 px-1 py-2 text-right">Paid</th>
-              <th className="w-20 border border-slate-300 px-1 py-2 text-right">Due</th>
-              <th className="w-14 border border-slate-300 px-1 py-2 text-center" />
-              <th className="w-24 border border-slate-300 px-1 py-2 text-right">Amount</th>
+              <th className="w-12 border border-slate-300 px-1 py-2 text-center">Sr. No.</th>
+              <th className="w-40 border border-slate-300 px-1 py-2 text-left">Title</th>
+              <th className="border border-slate-300 px-1 py-2 text-left">Details</th>
             </tr>
           </thead>
           <tbody>
-            {dues.rows.map((due) => {
+            {dues.rows.map((due, index) => {
               const status = collectionDueStatus(due, paymentDate);
               const isPaid = status === "paid";
               const key = idOf(due);
@@ -1205,59 +1181,31 @@ function CollectFeeScreen({ meta, session, onCollected }) {
               const lateFeePaise = paiseAmount(due?.lateFeePaise);
               const title = headLabel(meta.heads, due, due.label || due.name || "Fee due");
               return (
-                <React.Fragment key={key}>
-                  <tr
-                    className={isSelected ? "bg-indigo-50/50" : "hover:bg-slate-50/70"}
-                  >
-                    <td className="w-8 border border-slate-200 px-1 py-2 text-center">
-                      {isPaid ? (
-                        <span className="text-slate-300" title="Fully paid">—</span>
-                      ) : (
-                        <input
-                          type="checkbox"
-                          className="accent-[#4834b8] cursor-pointer"
-                          checked={isSelected}
-                          onChange={() => toggleDue(due)}
-                          aria-label={`Select ${title}`}
-                        />
-                      )}
-                    </td>
-                    <td className="w-36 max-w-[150px] border border-slate-200 px-1 py-2">
-                      <div className="truncate font-semibold text-slate-800" title={title}>{title}</div>
-                      <div className="truncate text-[10px] text-slate-500" title={`Due ${formatDateOnly(due.dueDate || due.due_on)} · Out ${formatPaise(outstandingOf(due))}${lateFeePaise > 0 ? ` · Late ${formatPaise(lateFeePaise)}` : ""}`}>
-                        Due {formatDateOnly(due.dueDate || due.due_on)} · Out {formatPaise(outstandingOf(due))}{lateFeePaise > 0 ? ` · Late ${formatPaise(lateFeePaise)}` : ""}
-                      </div>
-                    </td>
-                    <td className="w-20 border border-slate-200 px-1 py-2 text-right font-semibold">
-                      {formatPaise(outstandingOf(due))}
-                    </td>
-                    <td className="w-20 border border-slate-200 px-1 py-2 text-right">
-                      {formatPaise(paiseAmount(due?.paidPaise) + paiseAmount(due?.lateFeePaidPaise))}
-                    </td>
-                    <td className="w-20 border border-slate-200 px-1 py-2 text-right">
-                      {formatPaise(outstandingOf(due))}
-                    </td>
-                    <td className="w-14 border border-slate-200 px-1 py-2 text-center">
-                      <FeeNewPill tone={COLLECTION_STATUS_TONES[status]}>{status}</FeeNewPill>
-                    </td>
-                    <td className="w-24 border border-slate-200 px-1 py-2 text-right">
-                      {isPaid || !isSelected ? (
-                        <span className="text-slate-300">—</span>
-                      ) : (
-                        <input
-                          type="number"
-                          min="0"
-                          max={paiseToRupees(payableOf(due))}
-                          step="0.01"
-                          className={`${feeNewFieldClass} w-16 px-1 py-1 text-right`}
-                          value={selection[key]?.amount ?? ""}
-                          onChange={(event) => setDueAmount(due, event.target.value)}
-                          aria-label={`Amount for ${title}`}
-                        />
-                      )}
-                    </td>
-                  </tr>
-                </React.Fragment>
+                <tr
+                  key={key}
+                  className={isSelected ? "bg-indigo-50/50" : "hover:bg-slate-50/70"}
+                >
+                  <td className="w-12 border border-slate-200 px-1 py-2 text-center">
+                    {!isPaid && (
+                      <input
+                        type="checkbox"
+                        className="accent-[#4834b8] cursor-pointer"
+                        checked={isSelected}
+                        onChange={() => toggleDue(due)}
+                        aria-label={`Select ${title}`}
+                      />
+                    )}
+                    <span className="ml-1">{index + 1}</span>
+                  </td>
+                  <td className="w-40 max-w-[160px] border border-slate-200 px-1 py-2">
+                    <div className="truncate font-semibold text-slate-800" title={title}>{title}</div>
+                  </td>
+                  <td className="border border-slate-200 px-1 py-2">
+                    <div className="text-[10px] text-slate-500">
+                      Due {formatDateOnly(due.dueDate || due.due_on)} · Out {formatPaise(outstandingOf(due))}{lateFeePaise > 0 ? ` · Late ${formatPaise(lateFeePaise)}` : ""} · {status}
+                    </div>
+                  </td>
+                </tr>
               );
             })}
           </tbody>
@@ -1518,6 +1466,8 @@ function CollectFeeScreen({ meta, session, onCollected }) {
                 {studentClassName(selectedStudent, classes) || "—"}
                 {" · "}
                 {selectedStudent.studentId || "—"}
+                {selectedStudent.fatherName ? ` · Father: ${selectedStudent.fatherName}` : ""}
+                {selectedStudent.motherName ? ` · Mother: ${selectedStudent.motherName}` : ""}
               </>
             ) : (
               "Choose a student from the left"
@@ -1526,14 +1476,6 @@ function CollectFeeScreen({ meta, session, onCollected }) {
         </div>
 
         <form id="fee-new-collection-form" onSubmit={submit} className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-indigo-100 bg-indigo-50/40 px-3 py-2">
-            <span className="text-[11px] font-bold text-[#4834b8]">X Concession (row-wise)</span>
-            <span className="text-[10px] text-slate-500">
-              Use the + button on each selected installment below.
-            </span>
-            <strong className="text-sm font-bold text-amber-600">{formatPaise(discountPaise)}</strong>
-          </div>
-
           {selectedDuesPanel}
 
           <div className="overflow-hidden rounded-md border border-slate-300">
