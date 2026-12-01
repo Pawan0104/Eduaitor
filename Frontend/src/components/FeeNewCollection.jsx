@@ -1184,16 +1184,16 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   const duesPanel = (
     <>
       <div className="overflow-x-auto rounded-md border border-slate-300">
-        <table className="w-full min-w-[980px] border-collapse text-[11px]">
+        <table className="w-full min-w-[680px] border-collapse text-[11px]">
           <thead className="bg-slate-100 text-slate-600">
             <tr>
-              <th className="w-10 border border-slate-300 px-2 py-2" />
-              <th className="w-44 border border-slate-300 px-2 py-2 text-left">Title</th>
-              <th className="border border-slate-300 px-2 py-2 text-right">Payable</th>
-              <th className="border border-slate-300 px-2 py-2 text-right">Paid</th>
-              <th className="border border-slate-300 px-2 py-2 text-right">Due</th>
-              <th className="border border-slate-300 px-2 py-2 text-center" />
-              <th className="border border-slate-300 px-2 py-2 text-right">Amount</th>
+              <th className="w-8 border border-slate-300 px-1 py-2" />
+              <th className="w-36 border border-slate-300 px-1 py-2 text-left">Title</th>
+              <th className="w-20 border border-slate-300 px-1 py-2 text-right">Payable</th>
+              <th className="w-20 border border-slate-300 px-1 py-2 text-right">Paid</th>
+              <th className="w-20 border border-slate-300 px-1 py-2 text-right">Due</th>
+              <th className="w-14 border border-slate-300 px-1 py-2 text-center" />
+              <th className="w-24 border border-slate-300 px-1 py-2 text-right">Amount</th>
             </tr>
           </thead>
           <tbody>
@@ -1209,7 +1209,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
                   <tr
                     className={isSelected ? "bg-indigo-50/50" : "hover:bg-slate-50/70"}
                   >
-                    <td className="border border-slate-200 px-2 py-2 text-center">
+                    <td className="w-8 border border-slate-200 px-1 py-2 text-center">
                       {isPaid ? (
                         <span className="text-slate-300" title="Fully paid">—</span>
                       ) : (
@@ -1222,25 +1222,25 @@ function CollectFeeScreen({ meta, session, onCollected }) {
                         />
                       )}
                     </td>
-                    <td className="w-44 max-w-[180px] border border-slate-200 px-2 py-2">
+                    <td className="w-36 max-w-[150px] border border-slate-200 px-1 py-2">
                       <div className="truncate font-semibold text-slate-800" title={title}>{title}</div>
                       <div className="truncate text-[10px] text-slate-500" title={`Due ${formatDateOnly(due.dueDate || due.due_on)} · Out ${formatPaise(outstandingOf(due))}${lateFeePaise > 0 ? ` · Late ${formatPaise(lateFeePaise)}` : ""}`}>
                         Due {formatDateOnly(due.dueDate || due.due_on)} · Out {formatPaise(outstandingOf(due))}{lateFeePaise > 0 ? ` · Late ${formatPaise(lateFeePaise)}` : ""}
                       </div>
                     </td>
-                    <td className="border border-slate-200 px-2 py-2 text-right font-semibold">
+                    <td className="w-20 border border-slate-200 px-1 py-2 text-right font-semibold">
                       {formatPaise(outstandingOf(due))}
                     </td>
-                    <td className="border border-slate-200 px-2 py-2 text-right">
+                    <td className="w-20 border border-slate-200 px-1 py-2 text-right">
                       {formatPaise(paiseAmount(due?.paidPaise) + paiseAmount(due?.lateFeePaidPaise))}
                     </td>
-                    <td className="border border-slate-200 px-2 py-2 text-right">
+                    <td className="w-20 border border-slate-200 px-1 py-2 text-right">
                       {formatPaise(outstandingOf(due))}
                     </td>
-                    <td className="border border-slate-200 px-2 py-2 text-center">
+                    <td className="w-14 border border-slate-200 px-1 py-2 text-center">
                       <FeeNewPill tone={COLLECTION_STATUS_TONES[status]}>{status}</FeeNewPill>
                     </td>
-                    <td className="border border-slate-200 px-2 py-2 text-right">
+                    <td className="w-24 border border-slate-200 px-1 py-2 text-right">
                       {isPaid || !isSelected ? (
                         <span className="text-slate-300">—</span>
                       ) : (
@@ -1249,7 +1249,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
                           min="0"
                           max={paiseToRupees(payableOf(due))}
                           step="0.01"
-                          className={`${feeNewFieldClass} w-20 px-1.5 py-1 text-right`}
+                          className={`${feeNewFieldClass} w-16 px-1 py-1 text-right`}
                           value={selection[key]?.amount ?? ""}
                           onChange={(event) => setDueAmount(due, event.target.value)}
                           aria-label={`Amount for ${title}`}
@@ -1494,7 +1494,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   );
 
   return (
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(300px,40%)_1fr]">
       <StudentFilterPanel
         students={meta.students}
         classes={classes}
