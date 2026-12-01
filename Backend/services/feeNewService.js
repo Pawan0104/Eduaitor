@@ -1632,7 +1632,7 @@ export async function collectFee(req, body = {}) {
       const available = dueOutstandingPaise(due, paymentDate);
       if (allocationAmounts[index] > available) {
         throw conflict(
-          `Due ${dueIds[index]} outstanding amount changed; refresh and retry`,
+          `Due ${dueIds[index]} outstanding amount changed before payment; refresh and retry`,
         );
       }
     }
@@ -1830,12 +1830,12 @@ export async function collectFee(req, body = {}) {
           schoolId,
           studentId,
           netPaise: Number(due.netPaise),
-          concessionPaise: Number(due.concessionPaise || 0),
-          paidPaise: Number(due.paidPaise || 0),
-          refundedPaise: Number(due.refundedPaise || 0),
-          lateFeePaidPaise: Number(due.lateFeePaidPaise || 0),
-          lateFeeWaivedPaise: Number(due.lateFeeWaivedPaise || 0),
-          lateFeeRefundedPaise: Number(due.lateFeeRefundedPaise || 0),
+          concessionPaise: { $in: [Number(due.concessionPaise || 0), null] },
+          paidPaise: { $in: [Number(due.paidPaise || 0), null] },
+          refundedPaise: { $in: [Number(due.refundedPaise || 0), null] },
+          lateFeePaidPaise: { $in: [Number(due.lateFeePaidPaise || 0), null] },
+          lateFeeWaivedPaise: { $in: [Number(due.lateFeeWaivedPaise || 0), null] },
+          lateFeeRefundedPaise: { $in: [Number(due.lateFeeRefundedPaise || 0), null] },
         },
         {
           $inc: {
@@ -1852,7 +1852,7 @@ export async function collectFee(req, body = {}) {
         },
         { new: true, ...opts(session) },
       );
-      if (!updated) throw conflict(`Due ${dueId} outstanding amount changed; refresh and retry`);
+      if (!updated) throw conflict(`Due ${dueId} outstanding amount changed during update; refresh and retry`);
 
       const outstanding = await syncDueAmounts(updated, session, paymentDate);
       const status = deriveDueStatus({
