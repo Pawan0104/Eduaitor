@@ -1625,6 +1625,17 @@ export async function collectFee(req, body = {}) {
     if (availablePaise < grossPaise) {
       throw conflict("Selected dues changed; please refresh and retry");
     }
+    // Validate each selected due before creating the payment so a stale or
+    // changed balance cannot leave a settled payment with no allocations.
+    for (let index = 0; index < dueIds.length; index += 1) {
+      const due = dueMap.get(String(dueIds[index]));
+      const available = dueOutstandingPaise(due, paymentDate);
+      if (allocationAmounts[index] > available) {
+        throw conflict(
+          `Due ${dueIds[index]} outstanding amount changed; refresh and retry`,
+        );
+      }
+    }
 
     if (discountRuleId) {
       const rule = await FeeNewDiscountRule.findOne({
@@ -1793,7 +1804,7 @@ export async function collectFee(req, body = {}) {
       const lateAvailable = lateFeePayablePaise(due, paymentDate);
       const baseAvailable = baseOutstandingPaise(due);
       if (grossAmount > baseAvailable + lateAvailable) {
-        throw conflict(`Due ${dueId} outstanding amount changed`);
+        throw conflict(`Due ${dueId} outstanding amount changed; refresh and retry`);
       }
       const lateGross = Math.min(grossAmount, lateAvailable);
       const baseGross = grossAmount - lateGross;
@@ -1841,7 +1852,7 @@ export async function collectFee(req, body = {}) {
         },
         { new: true, ...opts(session) },
       );
-      if (!updated) throw conflict(`Due ${dueId} outstanding amount changed`);
+      if (!updated) throw conflict(`Due ${dueId} outstanding amount changed; refresh and retry`);
 
       const outstanding = await syncDueAmounts(updated, session, paymentDate);
       const status = deriveDueStatus({

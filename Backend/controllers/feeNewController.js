@@ -1517,6 +1517,9 @@ export const listDues = feeNewAsyncHandler(async (req, res) => {
   const schoolId = schoolIdFromReq(req);
   const paging = parseFeeNewPagination(req.query);
   const filter = { schoolId };
+  // Serialise balances as of the payment date so the fee desk shows exactly
+  // what collectFee will validate against on submit.
+  const asOf = optionalDate(req.query.paymentDate || req.query.asOf, "paymentDate") || new Date();
   if (req.query.studentId) {
     filter.studentId = requireObjectId(req.query.studentId, "studentId");
   }
@@ -1539,7 +1542,7 @@ export const listDues = feeNewAsyncHandler(async (req, res) => {
     FeeNewDue.countDocuments(filter),
   ]);
   feeNewPaginated(res, {
-    data: data.map((due) => serializeDue(due)),
+    data: data.map((due) => serializeDue(due, asOf)),
     total,
     ...paging,
   });

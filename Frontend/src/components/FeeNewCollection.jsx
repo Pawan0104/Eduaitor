@@ -578,8 +578,9 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   }, [paymentModes, paymentMode]);
 
   const loader = useCallback(
-    ({ page, limit }) => feeNewApi.listDues({ studentId, page, limit }),
-    [studentId],
+    ({ page, limit }) =>
+      feeNewApi.listDues({ studentId, page, limit, paymentDate }),
+    [paymentDate, studentId],
   );
   const hasStudent = Boolean(studentId);
   const dues = useFeeNewPagedList(loader, { enabled: hasStudent });
@@ -600,7 +601,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     paidInputTouched.current = false;
     goToDuesPage(1);
     goToHistoryPage(1);
-  }, [goToDuesPage, goToHistoryPage, studentId]);
+  }, [goToDuesPage, goToHistoryPage, paymentDate, studentId]);
 
   const amountForDue = useCallback(
     (due) => {
@@ -1048,7 +1049,25 @@ function CollectFeeScreen({ meta, session, onCollected }) {
       }
       await Promise.all([dues.reload(), history.reload(), onCollected?.()]);
     } catch (error) {
-      toast.error(error.message);
+      const message = String(error?.message || "Fee collection failed");
+      if (
+        message.includes("outstanding amount changed") ||
+        message.includes("Selected dues changed")
+      ) {
+        setSelection({});
+        setRowDiscounts({});
+        setOpenDiscountRow("");
+        setApproval(null);
+        setApprovalReason("");
+        paidInputTouched.current = false;
+        setPaidInput("");
+        await dues.reload();
+        toast.error(
+          "Due balances changed. Review the refreshed dues and retry the payment.",
+        );
+      } else {
+        toast.error(message);
+      }
     } finally {
       setBusy(false);
     }
@@ -1206,7 +1225,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
                     <td className="border border-slate-200 px-2 py-2">
                       <div className="font-semibold text-slate-800">{title}</div>
                       <div className="text-[10px] text-slate-500">
-                        Due date {formatDateOnly(due.dueDate || due.due_on)} · Total amount {formatPaise(totalAmountOf(due))} · Outstanding {formatPaise(outstandingOf(due))} · Late fee {formatPaise(lateFeePaise)}
+                        Due {formatDateOnly(due.dueDate || due.due_on)} · Out {formatPaise(outstandingOf(due))}{lateFeePaise > 0 ? ` · Late ${formatPaise(lateFeePaise)}` : ""}
                       </div>
                     </td>
                     <td className="border border-slate-200 px-2 py-2 text-right font-semibold">
@@ -1838,15 +1857,6 @@ const paiseAmount = (value) => {
   if (!Number.isFinite(amount) || amount <= 0) return 0;
   return Math.round(amount);
 };
-
-const totalAmountOf = (due) =>
-  paiseAmount(
-    due?.totalPaise ??
-      due?.totalAmountPaise ??
-      due?.netPaise ??
-      due?.amountPaise ??
-      due?.outstandingPaise,
-  );
 
 const payableOf = (due) => {
   for (const key of ["payablePaise", "totalPayablePaise"]) {
