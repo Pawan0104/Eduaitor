@@ -267,6 +267,7 @@ const connectDB = async () => {
         await ensureNotificationSystemKeyIndex();
         await ensureAdmissionFormIndexes();
         await ensureStudentAdmissionIndexes();
+        await ensureFeeNewStructureVersionIndexes();
         await ensureStaffLeaveTypeIndexes();
         startNotificationCron();
         return conn;
@@ -286,6 +287,7 @@ const connectDB = async () => {
           await ensureNotificationSystemKeyIndex();
           await ensureAdmissionFormIndexes();
           await ensureStudentAdmissionIndexes();
+          await ensureFeeNewStructureVersionIndexes();
           await ensureStaffLeaveTypeIndexes();
           startNotificationCron();
           return retryConn;
@@ -315,6 +317,7 @@ const connectDB = async () => {
           await ensureNotificationSystemKeyIndex();
           await ensureAdmissionFormIndexes();
           await ensureStudentAdmissionIndexes();
+          await ensureFeeNewStructureVersionIndexes();
           await ensureStaffLeaveTypeIndexes();
           startNotificationCron();
           return conn;
@@ -342,6 +345,7 @@ const connectDB = async () => {
     await ensureNotificationSystemKeyIndex();
     await ensureAdmissionFormIndexes();
     await ensureStudentAdmissionIndexes();
+    await ensureFeeNewStructureVersionIndexes();
     await ensureStaffLeaveTypeIndexes();
     startNotificationCron();
     return mongoose.connection;
@@ -591,6 +595,36 @@ export async function ensureStudentAdmissionIndexes() {
     }
   } catch (err) {
     console.warn("Student admission index migrate skipped:", err.message);
+  }
+}
+
+/**
+ * Fee structure publish uniqueness now includes studentGroupId. Drop the legacy
+ * unique index so Mongoose can create the new one on startup/sync.
+ */
+export async function ensureFeeNewStructureVersionIndexes() {
+  try {
+    const col = mongoose.connection.collection("feenewstructureversions");
+    const indexes = await col.indexes();
+    const legacy = indexes.find(
+      (idx) =>
+        idx.unique &&
+        idx.key?.schoolId === 1 &&
+        idx.key?.academicYear === 1 &&
+        idx.key?.targetType === 1 &&
+        idx.key?.classId === 1 &&
+        idx.key?.groupId === 1 &&
+        idx.key?.version === 1 &&
+        !("studentGroupId" in (idx.key || {})),
+    );
+    if (legacy?.name) {
+      await col.dropIndex(legacy.name);
+      console.log(
+        `Dropped legacy fee-new structure index ${legacy.name}; new index will be recreated`,
+      );
+    }
+  } catch (err) {
+    console.warn("Fee-new structure index migrate skipped:", err.message);
   }
 }
 

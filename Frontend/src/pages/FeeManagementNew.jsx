@@ -31,6 +31,10 @@ const SUB_TABS = {
 
 const EMPTY_META = {
   categories: [],
+  groups: [],
+  studentGroups: [],
+  studentGroupTypes: [],
+  studentGroupSettings: {},
   heads: [],
   structures: [],
   plans: [],
@@ -45,6 +49,11 @@ function normaliseMeta(body) {
   const pick = (key) => feeNewList(data[key] ?? body?.[key], []);
   return {
     categories: pick("categories"),
+    groups: pick("groups"),
+    studentGroups: pick("studentGroups"),
+    studentGroupTypes: pick("studentGroupTypes"),
+    studentGroupSettings:
+      data.studentGroupSettings ?? body?.studentGroupSettings ?? {},
     heads: pick("heads"),
     structures: pick("structures"),
     plans: pick("plans"),

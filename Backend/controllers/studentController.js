@@ -17,6 +17,7 @@ import {
   removeStudentFromOldGroups,
 } from "../utils/groupSync.js";
 import { ensureDefaultHouses } from "../utils/ensureDefaultHouses.js";
+import { autoAssignStudentAfterChange } from "../services/studentGroupService.js";
 import { schoolAllowsEntranceExam } from "../utils/registration.js";
 import {
   parsePagination,
@@ -934,6 +935,13 @@ export const createStudent = async (req, res) => {
       console.error("syncStudentGroups after create failed:", syncErr);
     }
 
+    // Assign the fee student group + published fee mapping (non-blocking).
+    autoAssignStudentAfterChange(req, student, { source: "Admission" }).catch(
+      (groupErr) => {
+        console.error("student-group auto assignment after create failed:", groupErr);
+      },
+    );
+
     const schoolDoc = await School.findById(schoolId)
       .select("school_name")
       .lean();
@@ -1804,6 +1812,13 @@ export const updateStudent = async (req, res) => {
       // add to new groups
       await syncStudentGroups(updatedStudent);
     }
+
+    // Re-evaluate the fee student group after class / preference changes.
+    autoAssignStudentAfterChange(req, updatedStudent, {
+      source: "Student Profile",
+    }).catch((groupErr) => {
+      console.error("student-group auto assignment after update failed:", groupErr);
+    });
 
     // Keep sibling parent logins in sync (same father mobile)
     const sharedParentUser =

@@ -81,10 +81,10 @@ const feeNewStructureVersionSchema = new mongoose.Schema(
       required: true,
     },
     academicYear: { type: String, default: "" },
-    /** class targets keep classId; group targets keep groupId. */
+    /** class targets keep classId; group targets keep groupId; studentGroup targets keep studentGroupId. */
     targetType: {
       type: String,
-      enum: ["class", "group"],
+      enum: ["class", "group", "studentGroup"],
       default: "class",
     },
     classId: {
@@ -95,6 +95,11 @@ const feeNewStructureVersionSchema = new mongoose.Schema(
     groupId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "FeeNewGroup",
+      default: null,
+    },
+    studentGroupId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "StudentGroup",
       default: null,
     },
     name: { type: String, required: true, trim: true },
@@ -119,6 +124,7 @@ feeNewStructureVersionSchema.index(
     targetType: 1,
     classId: 1,
     groupId: 1,
+    studentGroupId: 1,
     version: 1,
   },
   {
@@ -131,6 +137,7 @@ feeNewStructureVersionSchema.index({
   targetType: 1,
   classId: 1,
   groupId: 1,
+  studentGroupId: 1,
   status: 1,
 });
 

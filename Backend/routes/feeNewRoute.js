@@ -8,6 +8,8 @@ import {
   approveFeeNewAssignment,
   approveFeeNewDiscountApproval,
   approveFeeNewRefund,
+  assignFeeStudentGroupsBulk,
+  assignFeeStudentToGroup,
   cancelFeeNewConcession,
   cancelFeeNewReceipt,
   createCategory,
@@ -31,9 +33,11 @@ import {
   deleteHead,
   deletePlan,
   generateFeeNewDues,
+  generateFeeStudentGroups,
   getAssignment,
   getAudit,
   getFeeNewDiscountApproval,
+  getFeeStudentGroupSettings,
   getLedger,
   getMeta,
   getReceipt,
@@ -47,17 +51,22 @@ import {
   listDiscountRules,
   listDues,
   listEnrollments,
+  listFeeStudentGroupStudents,
+  listFeeStudentGroups,
   listGroups,
   listHeads,
   listPlans,
   listRefunds,
   listStructures,
   publishFeeStructure,
+  reconcileFeeStudentGroups,
   rejectFeeNewDiscountApproval,
   rejectFeeNewRefund,
   restoreFeeStructure,
   reviseStructure,
   seedFeeNewDemoData,
+  updateFeeStudentGroupSettings,
+  updateFeeStudentPreferences,
   updateFeeNewAssignment,
   updateFeeNewConcession,
   updateCategory,
@@ -100,6 +109,23 @@ router.get("/groups", listGroups);
 router.post("/groups", createGroup);
 router.put("/groups/:id", updateGroup);
 router.delete("/groups/:id", deleteGroup);
+
+/** Class-wise student groups + automatic fee automation. */
+router.get("/student-groups", listFeeStudentGroups);
+router.post("/student-groups/generate", generateFeeStudentGroups);
+router.get("/student-groups/settings", getFeeStudentGroupSettings);
+router.put("/student-groups/settings", updateFeeStudentGroupSettings);
+router.get("/student-groups/students", listFeeStudentGroupStudents);
+router.post("/student-groups/assign-bulk", assignFeeStudentGroupsBulk);
+router.post("/student-groups/reconcile", reconcileFeeStudentGroups);
+router.post(
+  "/student-groups/students/:studentId/assign",
+  assignFeeStudentToGroup,
+);
+router.put(
+  "/student-groups/students/:studentId/preferences",
+  updateFeeStudentPreferences,
+);
 
 /** Masters: heads. */
 router.get("/heads", listHeads);

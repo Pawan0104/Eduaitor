@@ -19,6 +19,7 @@ import FeeNewServiceEnrollment from "../models/feeNewServiceEnrollment.js";
 import School from "../models/school.js";
 import Staff from "../models/staff.js";
 import Student from "../models/student.js";
+import { approveFeeNewAssignment } from "../controllers/feeNewController.js";
 import { buildFeeNewReport } from "../services/feeNewReportService.js";
 import {
   approveDiscountApproval,
@@ -341,6 +342,72 @@ try {
     const oldHeads = await FeeNewDue.find({ studentId: oldStudent._id, headId: { $in: Object.values(headIds) } }).distinct("headName");
     assert.deepEqual(newHeads.sort(), ["All Head", "New Head"]);
     assert.deepEqual(oldHeads.sort(), ["All Head", "Old Head"]);
+  });
+
+  await check("approving an assignment immediately generates its dues", async () => {
+    const headId = new mongoose.Types.ObjectId();
+    const assignment = await FeeNewAssignment.create({
+      schoolId,
+      academicYear: "2026-27",
+      studentId: newStudent._id,
+      classId,
+      structureVersionId,
+      startDate: paymentDate,
+      snapshot: {
+        structureVersionId,
+        lines: [
+          {
+            headId,
+            headName: "Approval Generation Head",
+            serviceType: "none",
+            collectionType: "Recurring",
+            appliesTo: "All",
+            originalPaise: 120000,
+            frequency: "monthly",
+            installmentAmountPaise: 10000,
+            dueDay: 10,
+            dueDate: paymentDate,
+            lateFee: { enabled: false, amountPaise: 0, frequency: "monthly" },
+            discountPaise: 0,
+            adjustmentPaise: 0,
+            netPaise: 120000,
+            lineOrder: 0,
+          },
+        ],
+      },
+      originalPaise: 120000,
+      netPaise: 120000,
+      approval: { status: "draft" },
+    });
+
+    const response = {
+      statusCode: 200,
+      body: null,
+      status(code) {
+        this.statusCode = code;
+        return this;
+      },
+      json(body) {
+        this.body = body;
+        return this;
+      },
+    };
+    await approveFeeNewAssignment(
+      { ...schoolAdminReq, params: { id: String(assignment._id) } },
+      response,
+      (error) => {
+        throw error;
+      },
+    );
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.body?.success, true);
+    assert.match(response.body?.message || "", /dues generated/i);
+    assert.equal(response.body?.data?.approval?.status, "approved");
+
+    const dues = await FeeNewDue.find({ assignmentId: assignment._id }).lean();
+    assert.equal(dues.length, 12);
+    assert.ok(dues.every((due) => due.netPaise > 0));
   });
 
   await check("transport route/bus and hostel reports group enrollments", async () => {

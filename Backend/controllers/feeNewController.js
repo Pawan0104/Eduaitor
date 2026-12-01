@@ -20,6 +20,7 @@ import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
 import School from "../models/school.js";
 import Staff from "../models/staff.js";
 import Student from "../models/student.js";
+import StudentGroup from "../models/studentGroup.js";
 
 import {
   approveAssignment,
@@ -46,6 +47,18 @@ import {
 } from "../services/feeNewService.js";
 import { buildFeeNewReport } from "../services/feeNewReportService.js";
 import { seedMergedDemoData } from "../services/feeNewDemoSeedService.js";
+import {
+  assignStudentToGroup,
+  assignStudentsBulk,
+  generateStudentGroups,
+  listStudentGroupStudents,
+  listStudentGroups,
+  reconcileStudentGroups,
+  readStudentGroupSettings,
+  updateStudentGroupSettings,
+  updateStudentPreferences,
+} from "../services/studentGroupService.js";
+import { STUDENT_GROUP_TYPES } from "../constants/studentGroups.js";
 import { requirePaise, splitPaise, toPaise } from "../utils/feeNewMoney.js";
 import {
   normalizeFeePaymentModes,
@@ -303,7 +316,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
   const schoolId = schoolIdFromReq(req);
   await ensureDefaultCategories(schoolId);
 
-  const [categories, groups, heads, structures, plans, discountRules, students, classes, enrollments, employees, school] =
+  const [categories, groups, studentGroups, heads, structures, plans, discountRules, students, classes, enrollments, employees, school, studentGroupSettings] =
     await Promise.all([
       FeeNewCategory.find({ schoolId, active: true })
         .sort({ name: 1 })
@@ -313,13 +326,18 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
         .sort({ name: 1 })
         .select("name classIds active")
         .lean(),
+      StudentGroup.find({ schoolId, status: { $ne: "Archived" } })
+        .sort({ academicYear: -1, classId: 1, groupType: 1 })
+        .select("name academicYear classId groupType status")
+        .populate("classId", "name")
+        .lean(),
       FeeNewHead.find({ schoolId, active: true })
         .sort({ name: 1 })
         .select("name code categoryId serviceType collectionType appliesTo isRefundable active")
         .lean(),
       FeeNewStructureVersion.find({ schoolId, status: "Published" })
         .sort({ version: -1 })
-        .select("name academicYear targetType classId groupId version status lines")
+        .select("name academicYear targetType classId groupId studentGroupId version status lines")
         .lean(),
       FeeNewInstallmentPlan.find({ schoolId, active: true })
         .sort({ name: 1 })
@@ -334,7 +352,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
       Student.find({ schoolId })
         .sort({ firstName: 1 })
         .select(
-          "firstName lastName studentId classId sectionId rollNo category fatherName fatherMobile motherName motherMobile guardianMobile parentCredentials.username",
+          "firstName lastName studentId classId sectionId rollNo category fatherName fatherMobile motherName motherMobile guardianMobile parentCredentials.username hostelOpted dayBoardingOpted transportOpted groupPreferencesConfirmed studentGroupId studentGroupType studentGroupName groupAssignmentStatus",
         )
         .populate("classId", "name")
         .populate("sectionId", "name")
@@ -352,11 +370,15 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
         .select("fullName email staffRole staffRoleCustom isAdminGroup staffId")
         .lean(),
       School.findById(schoolId).select("feeSettings.paymentModes").lean(),
+      readStudentGroupSettings(schoolId),
     ]);
 
   feeNewSuccess(res, {
     categories,
     groups,
+    studentGroups,
+    studentGroupTypes: STUDENT_GROUP_TYPES,
+    studentGroupSettings,
     heads,
     structures,
     plans,
@@ -534,6 +556,99 @@ export const deleteGroup = feeNewAsyncHandler(async (req, res) => {
   feeNewMessage(res, "Fee group deleted");
 });
 
+/* ─── Student groups (class-wise) ─────────────────────────────── */
+
+export const listFeeStudentGroups = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  const data = await listStudentGroups(schoolId, {
+    academicYear: req.query.academicYear,
+    classId: req.query.classId,
+  });
+  feeNewSuccess(res, data);
+});
+
+export const generateFeeStudentGroups = feeNewAsyncHandler(async (req, res) => {
+  const result = await generateStudentGroups(req, req.body || {});
+  await audit(
+    req,
+    "student_groups_generated",
+    "StudentGroup",
+    result.academicYear,
+    `${result.created} created, ${result.updated} existing`,
+  );
+  feeNewMessage(
+    res,
+    `Student groups ready: ${result.created} created, ${result.updated} existing`,
+    result,
+  );
+});
+
+export const getFeeStudentGroupSettings = feeNewAsyncHandler(async (req, res) => {
+  const schoolId = schoolIdFromReq(req);
+  feeNewSuccess(res, await readStudentGroupSettings(schoolId));
+});
+
+export const updateFeeStudentGroupSettings = feeNewAsyncHandler(
+  async (req, res) => {
+    const doc = await updateStudentGroupSettings(req, req.body || {});
+    feeNewMessage(res, "Student group settings updated", doc);
+  },
+);
+
+export const listFeeStudentGroupStudents = feeNewAsyncHandler(
+  async (req, res) => {
+    const schoolId = schoolIdFromReq(req);
+    const result = await listStudentGroupStudents(schoolId, req.query);
+    feeNewPaginated(res, result);
+  },
+);
+
+export const assignFeeStudentToGroup = feeNewAsyncHandler(async (req, res) => {
+  const result = await assignStudentToGroup(
+    req,
+    req.params.studentId,
+    req.body || {},
+  );
+  feeNewMessage(
+    res,
+    result.status === "assigned"
+      ? "Student assigned to group"
+      : result.reason || "Student needs review",
+    result,
+  );
+});
+
+export const updateFeeStudentPreferences = feeNewAsyncHandler(
+  async (req, res) => {
+    const result = await updateStudentPreferences(
+      req,
+      req.params.studentId,
+      req.body || {},
+    );
+    feeNewMessage(res, "Student preferences updated", result);
+  },
+);
+
+export const assignFeeStudentGroupsBulk = feeNewAsyncHandler(async (req, res) => {
+  const result = await assignStudentsBulk(req, req.body || {});
+  feeNewMessage(
+    res,
+    `Assigned ${result.assigned} student(s); ${result.needsReview} need review`,
+    result,
+  );
+});
+
+export const reconcileFeeStudentGroups = feeNewAsyncHandler(async (req, res) => {
+  const result = await reconcileStudentGroups(req, req.body || {});
+  feeNewMessage(
+    res,
+    result.preview
+      ? `${result.mismatchCount} mismatch(es) found`
+      : `Reconciled ${result.assigned} student(s)`,
+    result,
+  );
+});
+
 /* ─── Heads ───────────────────────────────────────────────────── */
 
 export const listHeads = feeNewAsyncHandler(async (req, res) => {
@@ -678,7 +793,7 @@ export const listStructures = feeNewAsyncHandler(async (req, res) => {
   if (req.query.targetType) {
     filter.targetType = validateEnum(
       req.query.targetType,
-      ["class", "group"],
+      ["class", "group", "studentGroup"],
       "targetType",
     );
   }
@@ -687,6 +802,12 @@ export const listStructures = feeNewAsyncHandler(async (req, res) => {
   }
   if (req.query.groupId) {
     filter.groupId = requireObjectId(req.query.groupId, "groupId");
+  }
+  if (req.query.studentGroupId) {
+    filter.studentGroupId = requireObjectId(
+      req.query.studentGroupId,
+      "studentGroupId",
+    );
   }
   const [data, total] = await Promise.all([
     FeeNewStructureVersion.find(filter)
@@ -712,19 +833,33 @@ export const getStructure = feeNewAsyncHandler(async (req, res) => {
 
 async function parseStructureTarget(schoolId, body) {
   const targetType = validateEnum(
-    body?.targetType || (body?.groupId ? "group" : "class"),
-    ["class", "group"],
+    body?.targetType ||
+      (body?.studentGroupId
+        ? "studentGroup"
+        : body?.groupId
+          ? "group"
+          : "class"),
+    ["class", "group", "studentGroup"],
     "targetType",
     "class",
   );
+  if (targetType === "studentGroup") {
+    const studentGroupId = requireObjectId(body.studentGroupId, "studentGroupId");
+    const group = await StudentGroup.findOne({
+      _id: studentGroupId,
+      schoolId,
+    }).lean();
+    if (!group) throw badRequest("Student group was not found");
+    return { targetType, studentGroupId, classId: null, groupId: null };
+  }
   if (targetType === "group") {
     const groupId = requireObjectId(body.groupId, "groupId");
     await ownedOr404(FeeNewGroup, groupId, schoolId, "Fee group");
-    return { targetType, groupId, classId: null };
+    return { targetType, groupId, classId: null, studentGroupId: null };
   }
   const classId = requireObjectId(body.classId, "classId");
   await ownedOr404(Class, classId, schoolId, "Class");
-  return { targetType, classId, groupId: null };
+  return { targetType, classId, groupId: null, studentGroupId: null };
 }
 
 async function parseStructureLines(schoolId, lines, academicYear = "") {
@@ -888,6 +1023,7 @@ export const updateStructure = feeNewAsyncHandler(async (req, res) => {
   doc.targetType = target.targetType;
   doc.classId = target.classId;
   doc.groupId = target.groupId;
+  doc.studentGroupId = target.studentGroupId;
   doc.name = await assertStructureNameAvailable(
     schoolId,
     req.body?.name,
@@ -920,6 +1056,7 @@ export const reviseStructure = feeNewAsyncHandler(async (req, res) => {
     targetType: source.targetType,
     classId: source.classId,
     groupId: source.groupId,
+    studentGroupId: source.studentGroupId,
     name: await nextRevisionName(schoolId, source.name),
     description: source.description,
     status: "Draft",
@@ -1503,7 +1640,27 @@ export const updateFeeNewAssignment = feeNewAsyncHandler(async (req, res) => {
 
 export const approveFeeNewAssignment = feeNewAsyncHandler(async (req, res) => {
   const doc = await approveAssignment(req, req.params.id);
-  feeNewMessage(res, "Assignment approved", doc);
+  const assignment = typeof doc.toObject === "function" ? doc.toObject() : doc;
+
+  let message = "Assignment approved and dues generated";
+  try {
+    const generated = await generateDues(req, {
+      assignmentId: String(doc._id),
+    });
+    assignment.duesGenerated = generated.generated;
+    assignment.duesSkipped = generated.skipped;
+    if (generated.generated === 0) {
+      message =
+        "Assignment approved, but no dues were generated. Check the structure due dates and service enrollments.";
+    }
+  } catch (error) {
+    assignment.duesGenerated = 0;
+    assignment.dueGenerationError =
+      error?.message || "Due generation failed after approval";
+    message = `Assignment approved, but dues could not be generated: ${assignment.dueGenerationError}`;
+  }
+
+  feeNewMessage(res, message, assignment);
 });
 
 /* ─── Dues ────────────────────────────────────────────────────── */

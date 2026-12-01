@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { toast } from "react-toastify";
 import { Ban, CheckCheck, Eye, Pencil, Plus, RefreshCw, Search } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
@@ -48,10 +48,26 @@ function displayAmount(row, paiseKeys, rupeesKeys = []) {
 function structureLabel(structure, meta) {
   if (!structure) return "—";
   const target =
-    structure.targetType === "group"
-      ? `Group: ${labelFor(meta.groups, structure.groupId)}`
-      : `Class: ${labelFor(meta.classes, structure.classId)}`;
+    structure.targetType === "studentGroup"
+      ? `Student group: ${labelFor(meta.studentGroups, structure.studentGroupId)}`
+      : structure.targetType === "group"
+        ? `Fee group: ${labelFor(meta.groups, structure.groupId)}`
+        : `Class: ${labelFor(meta.classes, structure.classId)}`;
   return `${structure.name || "Structure"} · ${structure.academicYear || ""} · ${target}`;
+}
+
+/** Assignments store approval state under `approval`; older cached rows used top-level fields. */
+function assignmentStatus(row) {
+  return String(
+    row?.approval?.status ||
+      row?.status ||
+      (row?.approval?.approvedAt || row?.approvedAt ? "approved" : "draft"),
+  ).toLowerCase();
+}
+
+function assignmentStatusLabel(status) {
+  if (!status) return "Draft";
+  return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
 function AssignmentsScreen({ meta, session }) {
@@ -74,6 +90,12 @@ function AssignmentsScreen({ meta, session }) {
       .filter((structure) => String(structure.status || "").toLowerCase() === "published")
       .filter((structure) => {
         if (!studentClassId) return true;
+        if (structure.targetType === "studentGroup") {
+          return (
+            Boolean(student?.studentGroupId) &&
+            idOf(structure.studentGroupId) === idOf(student.studentGroupId)
+          );
+        }
         if (structure.targetType === "group") {
           const group = findById(meta.groups, structure.groupId);
           return (group?.classIds || []).some((classId) => idOf(classId) === studentClassId);
@@ -179,8 +201,8 @@ function AssignmentsScreen({ meta, session }) {
   const approve = async (row) => {
     setBusy(true);
     try {
-      await feeNewApi.approveAssignment(idOf(row));
-      toast.success("Assignment approved");
+      const response = await feeNewApi.approveAssignment(idOf(row));
+      toast.success(response?.message || "Assignment approved");
       await reload();
     } catch (error) {
       toast.error(error.message);
@@ -217,33 +239,41 @@ function AssignmentsScreen({ meta, session }) {
       }
     >
       <FeeNewTable headers={["Student", "Academic year", "Structure", "Plan", "Start date", "Status", "Actions"]}>
-        {rows.map((row) => (
-          <tr key={idOf(row)} className="hover:bg-slate-50/60">
-            <td className="px-3 py-2.5 font-semibold text-slate-800">
-              {studentLabel(findById(meta.students, row.studentId) || row.studentId)}
-            </td>
-            <td className="px-3 py-2.5">{row.academicYear || "—"}</td>
-            <td className="px-3 py-2.5">
-              {structureLabel(findById(meta.structures, row.structureVersionId), meta)}
-            </td>
-            <td className="px-3 py-2.5">{labelFor(meta.plans, row.planId)}</td>
-            <td className="px-3 py-2.5">{row.startDate || "—"}</td>
-            <td className="px-3 py-2.5">
-              <FeeNewPill tone={statusTone(row.status || "draft")}>
-                {row.status || (row.approvedAt ? "Approved" : "Draft")}
-              </FeeNewPill>
-            </td>
-            <td className="px-3 py-2.5">
-              <div className="flex items-center gap-1">
-                <FeeNewButton size="sm" title="View details" onClick={() => view(row)}><Eye size={13} /></FeeNewButton>
-                <FeeNewButton size="sm" title="Edit assignment" onClick={() => openForm(row)}><Pencil size={13} /></FeeNewButton>
-                <FeeNewButton size="sm" title="Approve" disabled={busy} onClick={() => approve(row)}>
-                  <CheckCheck size={13} /> Approve
-                </FeeNewButton>
-              </div>
-            </td>
-          </tr>
-        ))}
+        {rows.map((row) => {
+          const approvalStatus = assignmentStatus(row);
+          const isApproved = approvalStatus === "approved";
+          return (
+            <tr key={idOf(row)} className="hover:bg-slate-50/60">
+              <td className="px-3 py-2.5 font-semibold text-slate-800">
+                {studentLabel(findById(meta.students, row.studentId) || row.studentId)}
+              </td>
+              <td className="px-3 py-2.5">{row.academicYear || "—"}</td>
+              <td className="px-3 py-2.5">
+                {structureLabel(findById(meta.structures, row.structureVersionId), meta)}
+              </td>
+              <td className="px-3 py-2.5">{labelFor(meta.plans, row.planId)}</td>
+              <td className="px-3 py-2.5">{row.startDate || "—"}</td>
+              <td className="px-3 py-2.5">
+                <FeeNewPill tone={statusTone(approvalStatus)}>
+                  {assignmentStatusLabel(approvalStatus)}
+                </FeeNewPill>
+              </td>
+              <td className="px-3 py-2.5">
+                <div className="flex items-center gap-1">
+                  <FeeNewButton size="sm" title="View details" onClick={() => view(row)}><Eye size={13} /></FeeNewButton>
+                  {!isApproved && (
+                    <>
+                      <FeeNewButton size="sm" title="Edit assignment" onClick={() => openForm(row)}><Pencil size={13} /></FeeNewButton>
+                      <FeeNewButton size="sm" title="Approve" disabled={busy} onClick={() => approve(row)}>
+                        <CheckCheck size={13} /> Approve
+                      </FeeNewButton>
+                    </>
+                  )}
+                </div>
+              </td>
+            </tr>
+          );
+        })}
       </FeeNewTable>
       <FeeNewState loading={loading} empty={!loading && rows.length === 0} emptyText="No fee assignments yet." />
 

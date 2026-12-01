@@ -142,6 +142,44 @@ const studentSchema = new mongoose.Schema(
     studentType: String,
 
     /**
+     * Service preferences used by the student-group automation engine.
+     * Confirmed=false means the values are still the safe defaults and the
+     * admin should review them on the Student Groups screen.
+     */
+    hostelOpted: { type: Boolean, default: false },
+    dayBoardingOpted: { type: Boolean, default: false },
+    transportOpted: { type: Boolean, default: false },
+    groupPreferencesConfirmed: { type: Boolean, default: false },
+
+    /** Current class-wise student group for this academic year. */
+    studentGroupId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "StudentGroup",
+      default: null,
+    },
+    studentGroupType: { type: String, default: "" },
+    studentGroupName: { type: String, default: "" },
+    groupAssignmentStatus: {
+      type: String,
+      enum: ["unassigned", "assigned", "needs_review", "error"],
+      default: "unassigned",
+    },
+    groupAssignmentSource: { type: String, default: "" },
+    groupAssignedAt: { type: Date, default: null },
+    groupEffectiveFrom: { type: Date, default: null },
+    groupFeeStatus: {
+      type: String,
+      enum: ["not_started", "needs_mapping", "generated", "failed"],
+      default: "not_started",
+    },
+    groupFeeStructureId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "FeeNewStructureVersion",
+      default: null,
+    },
+    groupFeeError: { type: String, default: "" },
+
+    /**
      * Fee structure batch — New vs continuing (Old) students can have
      * different fee components configured by school admin.
      */
@@ -269,6 +307,8 @@ const studentSchema = new mongoose.Schema(
 // Unique index set for schools
 studentSchema.index({ schoolId: 1, studentId: 1 }, { unique: true });
 studentSchema.index({ schoolId: 1, houseId: 1 });
+studentSchema.index({ schoolId: 1, academicYear: 1, studentGroupId: 1 });
+studentSchema.index({ schoolId: 1, groupAssignmentStatus: 1 });
 studentSchema.index(
   { schoolId: 1, "studentCredentials.username": 1 },
   { unique: true, sparse: true },

@@ -65,6 +65,23 @@ export const feeNewApi = {
   updateGroup: (id, payload) => put(`/groups/${id}`, payload),
   deleteGroup: (id) => remove(`/groups/${id}`),
 
+  listStudentGroups: (params) => get("/student-groups", params),
+  generateStudentGroups: (payload) =>
+    post("/student-groups/generate", payload),
+  getStudentGroupSettings: () => get("/student-groups/settings"),
+  updateStudentGroupSettings: (payload) =>
+    put("/student-groups/settings", payload),
+  listStudentGroupStudents: (params) =>
+    get("/student-groups/students", params),
+  assignStudentToGroup: (studentId, payload) =>
+    post(`/student-groups/students/${studentId}/assign`, payload),
+  updateStudentPreferences: (studentId, payload) =>
+    put(`/student-groups/students/${studentId}/preferences`, payload),
+  bulkAssignStudentGroups: (payload) =>
+    post("/student-groups/assign-bulk", payload),
+  reconcileStudentGroups: (payload) =>
+    post("/student-groups/reconcile", payload),
+
   listHeads: () => get("/heads"),
   createHead: (payload) => post("/heads", payload),
   updateHead: (id, payload) => put(`/heads/${id}`, payload),

@@ -3,6 +3,7 @@ import { toast } from "react-toastify";
 import { Archive, Eye, Pencil, Plus, RotateCcw, Send, Trash2 } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
 import { useFeeNewList } from "../lib/feeNewHooks";
+import FeeNewStudentGroups from "./FeeNewStudentGroups";
 import {
   feeNewFieldClass,
   FeeNewButton,
@@ -36,6 +37,7 @@ export const CONFIG_SCREENS = [
   { key: "payment-modes", label: "Payment Modes" },
   { key: "heads", label: "Fee Heads" },
   { key: "structure", label: "Fee Structure" },
+  { key: "student-groups", label: "Student Groups" },
   { key: "discounts", label: "Discount Rules" },
 ];
 
@@ -167,7 +169,7 @@ function useCrudState() {
   return { editing, setEditing, open, setOpen, busy, setBusy, confirmRow, setConfirmRow };
 }
 
-function CategoriesScreen({ meta, refreshMeta }) {
+function CategoriesScreen({ refreshMeta }) {
   const loader = useCallback(() => feeNewApi.listCategories(), []);
   const { rows, loading, reload } = useFeeNewList(loader);
   const crud = useCrudState();
@@ -533,15 +535,34 @@ function ClassChecklist({ classes = [], selectedIds = [], onChange, emptyText })
 
 async function buildStructureTarget(form) {
   const target = form.target || {};
+  if (target.mode === "student-group") {
+    if (!target.studentGroupId) throw new Error("Select a student group");
+    return {
+      targetType: "studentGroup",
+      studentGroupId: target.studentGroupId,
+      classId: "",
+      groupId: "",
+    };
+  }
   if (target.mode === "group") {
     if (!target.groupId) throw new Error("Select a fee group");
-    return { targetType: "group", groupId: target.groupId, classId: "" };
+    return {
+      targetType: "group",
+      groupId: target.groupId,
+      classId: "",
+      studentGroupId: "",
+    };
   }
 
   const classIds = (target.classIds || []).map(String).filter(Boolean);
   if (!classIds.length) throw new Error("Select at least one class");
   if (classIds.length === 1) {
-    return { targetType: "class", classId: classIds[0], groupId: "" };
+    return {
+      targetType: "class",
+      classId: classIds[0],
+      groupId: "",
+      studentGroupId: "",
+    };
   }
 
   const name =
@@ -554,15 +575,28 @@ async function buildStructureTarget(form) {
   });
   const group = body?.data;
   if (!group) throw new Error("Fee group could not be created");
-  return { targetType: "group", groupId: idOf(group), classId: "" };
+  return {
+    targetType: "group",
+    groupId: idOf(group),
+    classId: "",
+    studentGroupId: "",
+  };
 }
 
-function ClassGroupPicker({ value, onChange, classes = [], groups = [] }) {
+function ClassGroupPicker({
+  value,
+  onChange,
+  classes = [],
+  groups = [],
+  studentGroups = [],
+  academicYear = "",
+}) {
   const target = value || {
     mode: "class",
     classIds: [],
     groupId: "",
     groupName: "",
+    studentGroupId: "",
   };
   const [localGroups, setLocalGroups] = useState(groups);
   const [newGroupName, setNewGroupName] = useState("");
@@ -636,8 +670,9 @@ function ClassGroupPicker({ value, onChange, classes = [], groups = [] }) {
     <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
       <div className="flex flex-wrap items-center gap-1.5">
         {modeButton("class", "Select classes")}
-        {modeButton("group", "Existing group")}
-        {modeButton("new-group", "Create new group")}
+        {modeButton("student-group", "Student group")}
+        {modeButton("group", "Fee group")}
+        {modeButton("new-group", "Create fee group")}
       </div>
 
       {mode === "class" && (
@@ -666,6 +701,39 @@ function ClassGroupPicker({ value, onChange, classes = [], groups = [] }) {
         </div>
       )}
 
+      {mode === "student-group" && (
+        <div className="space-y-1">
+          <select
+            className={feeNewFieldClass}
+            value={target.studentGroupId || ""}
+            onChange={(event) => patch({ studentGroupId: event.target.value })}
+          >
+            <option value="">Select student group</option>
+            {studentGroups
+              .filter(
+                (item) =>
+                  !academicYear ||
+                  String(item.academicYear || "") === String(academicYear),
+              )
+              .map((item) => (
+                <option key={idOf(item)} value={idOf(item)}>
+                  {item.name}
+                </option>
+              ))}
+          </select>
+          {studentGroups.length === 0 && (
+            <p className="text-[10px] text-slate-400">
+              No student groups yet. Generate them from Configuration → Student
+              Groups first.
+            </p>
+          )}
+          <p className="text-[10px] text-slate-500">
+            A student-group structure applies only to students currently in
+            this group and takes precedence over class and fee-group mappings.
+          </p>
+        </div>
+      )}
+
       {mode === "group" && (
         <div className="space-y-1">
           <select
@@ -682,7 +750,7 @@ function ClassGroupPicker({ value, onChange, classes = [], groups = [] }) {
           </select>
           {localGroups.length === 0 && (
             <p className="text-[10px] text-slate-400">
-              No fee groups yet. Use “Create new group” or select multiple classes.
+              No fee groups yet. Use “Create fee group” or select multiple classes.
             </p>
           )}
         </div>
@@ -790,19 +858,29 @@ function StructureScreen({ meta, session, refreshMeta }) {
     return {
       academicYear: data?.academicYear || session || "",
       target:
-        data?.targetType === "group"
+        data?.targetType === "studentGroup"
           ? {
-              mode: "group",
+              mode: "student-group",
               classIds: [],
-              groupId: idOf(data.groupId),
-              groupName: "",
-            }
-          : {
-              mode: "class",
-              classIds: [idOf(data.classId)].filter(Boolean),
               groupId: "",
               groupName: "",
-            },
+              studentGroupId: idOf(data.studentGroupId),
+            }
+          : data?.targetType === "group"
+            ? {
+                mode: "group",
+                classIds: [],
+                groupId: idOf(data.groupId),
+                groupName: "",
+                studentGroupId: "",
+              }
+            : {
+                mode: "class",
+                classIds: [idOf(data.classId)].filter(Boolean),
+                groupId: "",
+                groupName: "",
+                studentGroupId: "",
+              },
       name: data?.name || "",
       lines: lines.length ? lines : [{ ...emptyStructureLine }],
     };
@@ -818,6 +896,7 @@ function StructureScreen({ meta, session, refreshMeta }) {
             classIds: [],
             groupId: "",
             groupName: "",
+            studentGroupId: "",
           },
           name: "",
           lines: [{ ...emptyStructureLine }],
@@ -854,6 +933,7 @@ function StructureScreen({ meta, session, refreshMeta }) {
         targetType: source.targetType,
         classId: idOf(source.classId),
         groupId: idOf(source.groupId),
+        studentGroupId: idOf(source.studentGroupId),
         name: nextDraftName(source.name, rows),
         description: source.description || "",
         lines: (Array.isArray(source.lines) ? source.lines : []).map((line) => ({
@@ -893,16 +973,22 @@ function StructureScreen({ meta, session, refreshMeta }) {
   };
 
   const targetLabel = (row) =>
-    row?.targetType === "group"
-      ? `Group: ${labelFor(meta.groups, row?.groupId)}`
-      : `Class: ${labelFor(meta.classes, row?.classId)}`;
+    row?.targetType === "studentGroup"
+      ? `Student group: ${labelFor(meta.studentGroups, row?.studentGroupId)}`
+      : row?.targetType === "group"
+        ? `Fee group: ${labelFor(meta.groups, row?.groupId)}`
+        : `Class: ${labelFor(meta.classes, row?.classId)}`;
 
   const submit = async (event) => {
     event.preventDefault();
     const target = form.target || {};
     const selectedClassIds = (target.classIds || []).map(String).filter(Boolean);
     const hasTarget =
-      target.mode === "group" ? Boolean(target.groupId) : selectedClassIds.length > 0;
+      target.mode === "student-group"
+        ? Boolean(target.studentGroupId)
+        : target.mode === "group"
+          ? Boolean(target.groupId)
+          : selectedClassIds.length > 0;
     if (!form.name.trim() || !form.academicYear || !hasTarget) {
       toast.error("Fee Structure Name, Academic Year and Class/Group are required");
       return;
@@ -981,7 +1067,6 @@ function StructureScreen({ meta, session, refreshMeta }) {
       const result = await feeNewApi.publishStructure(idOf(row));
       const data = result?.data ?? result ?? {};
       const assigned = Number(data.autoAssignedCount || 0);
-      const generated = Number(data.autoGeneratedCount || 0);
       toast.success(
         assigned > 0
           ? `Fee structure published; ${assigned} student assignment(s) created and dues generated`
@@ -1060,7 +1145,7 @@ function StructureScreen({ meta, session, refreshMeta }) {
   return (
     <FeeNewCard
       title="Fee Structure"
-      description="Create a class or group structure with head-level totals, frequency, due dates and late fees, then publish it for assignment."
+      description="Create a class, fee-group or student-group structure with head-level totals, frequency, due dates and late fees. Publishing auto-assigns it to the matching students and generates dues."
       actions={
         <FeeNewButton variant="primary" onClick={() => openForm()}>
           <Plus size={14} /> New Structure
@@ -1175,9 +1260,11 @@ function StructureScreen({ meta, session, refreshMeta }) {
                   onChange={(target) => setForm({ ...form, target })}
                   classes={meta.classes}
                   groups={meta.groups}
+                  studentGroups={meta.studentGroups}
+                  academicYear={form.academicYear}
                 />
                 <span className="block text-[10px] text-slate-400 mt-1">
-                  Select one or more classes, an existing fee group, or create a new group.
+                  Target specific classes, a class-set fee group, or a class-wise student group.
                 </span>
               </div>
             </div>
@@ -1619,10 +1706,12 @@ export default function FeeNewConfiguration({ screen, meta, session, refreshMeta
       return <HeadsScreen meta={meta} refreshMeta={refreshMeta} />;
     case "structure":
       return <StructureScreen meta={meta} session={session} refreshMeta={refreshMeta} />;
+    case "student-groups":
+      return <FeeNewStudentGroups meta={meta} session={session} />;
     case "discounts":
       return <DiscountsScreen meta={meta} refreshMeta={refreshMeta} />;
     case "categories":
     default:
-      return <CategoriesScreen meta={meta} refreshMeta={refreshMeta} />;
+      return <CategoriesScreen refreshMeta={refreshMeta} />;
   }
 }
