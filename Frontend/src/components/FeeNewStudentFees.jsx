@@ -67,6 +67,21 @@ function AssignmentsScreen({ meta, session }) {
   const [form, setForm] = useState(null);
   const [editing, setEditing] = useState(null);
 
+  const availableStructures = useMemo(() => {
+    const student = findById(meta.students, form?.studentId);
+    const studentClassId = idOf(student?.classId);
+    return (meta.structures || [])
+      .filter((structure) => String(structure.status || "").toLowerCase() === "published")
+      .filter((structure) => {
+        if (!studentClassId) return true;
+        if (structure.targetType === "group") {
+          const group = findById(meta.groups, structure.groupId);
+          return (group?.classIds || []).some((classId) => idOf(classId) === studentClassId);
+        }
+        return idOf(structure.classId) === studentClassId;
+      });
+  }, [form?.studentId, meta.groups, meta.students, meta.structures]);
+
   const openForm = (row) => {
     setForm(
       row
@@ -263,7 +278,7 @@ function AssignmentsScreen({ meta, session }) {
               <FeeNewField label="Structure version" required>
                 <select className={feeNewFieldClass} value={form.structureVersionId} onChange={(event) => setForm({ ...form, structureVersionId: event.target.value })}>
                   <option value="">Select version</option>
-                  {meta.structures.map((structure) => (
+                  {availableStructures.map((structure) => (
                     <option key={idOf(structure)} value={idOf(structure)}>{structureLabel(structure, meta)}</option>
                   ))}
                 </select>
