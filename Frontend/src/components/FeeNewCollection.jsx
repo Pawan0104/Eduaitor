@@ -1188,7 +1188,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
           <thead className="bg-slate-100 text-slate-600">
             <tr>
               <th className="w-10 border border-slate-300 px-2 py-2" />
-              <th className="border border-slate-300 px-2 py-2 text-left">Title</th>
+              <th className="w-44 border border-slate-300 px-2 py-2 text-left">Title</th>
               <th className="border border-slate-300 px-2 py-2 text-right">Payable</th>
               <th className="border border-slate-300 px-2 py-2 text-right">Paid</th>
               <th className="border border-slate-300 px-2 py-2 text-right">Due</th>
@@ -1222,9 +1222,9 @@ function CollectFeeScreen({ meta, session, onCollected }) {
                         />
                       )}
                     </td>
-                    <td className="border border-slate-200 px-2 py-2">
-                      <div className="font-semibold text-slate-800">{title}</div>
-                      <div className="text-[10px] text-slate-500">
+                    <td className="w-44 max-w-[180px] border border-slate-200 px-2 py-2">
+                      <div className="truncate font-semibold text-slate-800" title={title}>{title}</div>
+                      <div className="truncate text-[10px] text-slate-500" title={`Due ${formatDateOnly(due.dueDate || due.due_on)} · Out ${formatPaise(outstandingOf(due))}${lateFeePaise > 0 ? ` · Late ${formatPaise(lateFeePaise)}` : ""}`}>
                         Due {formatDateOnly(due.dueDate || due.due_on)} · Out {formatPaise(outstandingOf(due))}{lateFeePaise > 0 ? ` · Late ${formatPaise(lateFeePaise)}` : ""}
                       </div>
                     </td>
