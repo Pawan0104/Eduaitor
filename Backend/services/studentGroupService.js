@@ -1011,8 +1011,9 @@ export async function syncStudentServiceEnrollments(req, student = {}) {
   }
   const prefs = studentGroupPreferences(student);
   const wantsHostel = prefs.hostelOpted === true;
-  const wantsTransport =
-    prefs.transportOpted === true && Boolean(student.transport);
+  // The new-fee preferences screen can opt into transport without choosing a
+  // route, so the route id must not gate enrollment creation.
+  const wantsTransport = prefs.transportOpted === true;
 
   const filter = { schoolId, studentId };
   if (academicYear) filter.academicYear = academicYear;
@@ -1057,16 +1058,18 @@ export async function syncStudentServiceEnrollments(req, student = {}) {
 
   if (wantsTransport) {
     let routeName = "";
-    try {
-      const route = await TransportRoute.findOne({
-        _id: student.transport,
-        schoolId,
-      })
-        .select("name code")
-        .lean();
-      routeName = route?.name || "";
-    } catch {
-      routeName = "";
+    if (student.transport) {
+      try {
+        const route = await TransportRoute.findOne({
+          _id: student.transport,
+          schoolId,
+        })
+          .select("name code")
+          .lean();
+        routeName = route?.name || "";
+      } catch {
+        routeName = "";
+      }
     }
     await ensureEnrollment("transport", { route: routeName });
   }
