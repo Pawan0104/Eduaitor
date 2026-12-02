@@ -1564,7 +1564,7 @@ export async function generateDues(req, body = {}) {
           continue;
         }
         const outstanding = row.netPaise;
-        await FeeNewDue.updateOne(
+        const write = await FeeNewDue.updateOne(
           {
             schoolId,
             academicYear: year,
@@ -1611,7 +1611,8 @@ export async function generateDues(req, body = {}) {
           },
           { ...opts(session), upsert: true },
         );
-        generated += 1;
+        if (write?.upsertedCount) generated += 1;
+        else skipped += 1;
       }
     }
 
@@ -1634,6 +1635,185 @@ export async function generateDues(req, body = {}) {
 
     return { generated, skipped, assignments: assignmentIds.length };
   });
+}
+
+/**
+ * Assign one published structure to a class, a student group, a fee group's
+ * classes, or explicit students. Existing assignments are reused, drafts are
+ * approved, and dues are generated. Re-running this is safe and never creates a
+ * second assignment for the same student + structure.
+ */
+export async function bulkAssignStructure(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const structureVersionId = requireObjectId(
+    body.structureVersionId,
+    "structureVersionId",
+  );
+  const structure = await FeeNewStructureVersion.findOne({
+    _id: structureVersionId,
+    schoolId,
+    status: "Published",
+  }).lean();
+  if (!structure) {
+    throw notFound("Published fee structure version not found");
+  }
+
+  const requestedClassId = optionalObjectId(body.classId, "classId");
+  const startDate = optionalDate(body.startDate, "startDate");
+  const studentIds = Array.isArray(body.studentIds)
+    ? uniqueIds(body.studentIds, "studentId")
+    : [];
+  const studentFilter = { schoolId, isActive: { $ne: false } };
+
+  if (structure.targetType === "class") {
+    if (!structure.classId) {
+      throw badRequest("Class on this fee structure is invalid");
+    }
+    if (
+      requestedClassId &&
+      String(requestedClassId) !== String(structure.classId)
+    ) {
+      throw badRequest("Selected class does not match this fee structure");
+    }
+    studentFilter.classId = structure.classId;
+  } else if (structure.targetType === "studentGroup") {
+    if (!structure.studentGroupId) {
+      throw badRequest("Student group on this fee structure is invalid");
+    }
+    studentFilter.studentGroupId = structure.studentGroupId;
+    if (requestedClassId) studentFilter.classId = requestedClassId;
+  } else if (structure.targetType === "group") {
+    const group = await FeeNewGroup.findOne(
+      { _id: structure.groupId, schoolId, active: true },
+      "classIds",
+    ).lean();
+    if (!group) throw badRequest("Fee group on this structure is invalid");
+    if (requestedClassId) {
+      const belongs = (group.classIds || []).some(
+        (classId) => String(classId) === String(requestedClassId),
+      );
+      if (!belongs) {
+        throw badRequest("Selected class is not part of this fee group");
+      }
+      studentFilter.classId = requestedClassId;
+    } else {
+      studentFilter.classId = { $in: group.classIds || [] };
+    }
+  } else {
+    throw badRequest("Unsupported fee structure target");
+  }
+
+  if (studentIds.length) {
+    studentFilter._id = { $in: studentIds };
+  }
+
+  const students = await Student.find(
+    studentFilter,
+    "_id studentId firstName lastName classId",
+  ).lean();
+  if (!students.length) {
+    throw notFound("No active students match this fee assignment scope");
+  }
+
+  const results = [];
+  let created = 0;
+  let approved = 0;
+  let alreadyApproved = 0;
+  let duesGenerated = 0;
+  let failed = 0;
+
+  for (const student of students) {
+    try {
+      const existing = await FeeNewAssignment.find({
+        schoolId,
+        studentId: student._id,
+        structureVersionId: structure._id,
+      })
+        .sort({ "approval.approvedAt": -1, createdAt: -1 })
+        .select("_id approval.status")
+        .lean();
+
+      const approvedRow = existing.find(
+        (row) => row.approval?.status === "approved",
+      );
+      let assignmentId = approvedRow?._id || existing[0]?._id || null;
+      let wasApproved = Boolean(approvedRow);
+      let outcome = "already_assigned";
+
+      if (!assignmentId) {
+        const assignment = await createAssignment(req, {
+          studentId: student._id,
+          classId: student.classId,
+          structureVersionId: structure._id,
+          optionalHeadIds: [],
+          discounts: [],
+          customAdjustments: [],
+          startDate,
+        });
+        assignmentId = assignment._id;
+        created += 1;
+        outcome = "assigned";
+      }
+
+      if (!wasApproved) {
+        await approveAssignment(req, assignmentId);
+        approved += 1;
+        if (outcome !== "assigned") outcome = "approved";
+      } else {
+        alreadyApproved += 1;
+      }
+
+      const generated = await generateDues(req, {
+        assignmentId: String(assignmentId),
+      });
+      duesGenerated += generated.generated;
+
+      results.push({
+        studentId: student._id,
+        admissionNumber: student.studentId || "",
+        name: `${student.firstName || ""} ${student.lastName || ""}`.trim(),
+        status: outcome,
+        assignmentId,
+        duesGenerated: generated.generated,
+        duesSkipped: generated.skipped,
+      });
+    } catch (error) {
+      failed += 1;
+      results.push({
+        studentId: student._id,
+        admissionNumber: student.studentId || "",
+        name: `${student.firstName || ""} ${student.lastName || ""}`.trim(),
+        status: "error",
+        assignmentId: null,
+        duesGenerated: 0,
+        duesSkipped: 0,
+        error: error?.message || "Bulk assignment failed",
+      });
+    }
+  }
+
+  await writeFeeNewAudit(req, {
+    action: "assignments_bulk_assigned",
+    entityType: "FeeNewStructureVersion",
+    entityId: structure._id,
+    summary: `Bulk assignment for ${students.length} student(s): ${created} created, ${approved} approved, ${duesGenerated} dues generated`,
+  });
+
+  return {
+    structure: {
+      id: structure._id,
+      name: structure.name,
+      targetType: structure.targetType,
+      academicYear: structure.academicYear,
+    },
+    total: students.length,
+    created,
+    approved,
+    alreadyApproved,
+    duesGenerated,
+    failed,
+    results,
+  };
 }
 
 const staffApprovalSnapshot = (staff) => ({

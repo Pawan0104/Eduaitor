@@ -42,6 +42,28 @@ export const studentLabel = (student) =>
     ? idOf(student) || "Unknown Student"
     : legacyStudentName(student);
 
+/**
+ * Human label for an actor snapshot like { id, role, email, name }.
+ * Never returns an object, so it is safe to render inside JSX.
+ */
+export const actorLabel = (actor, fallback = "—") => {
+  if (!actor) return fallback;
+  if (typeof actor === "string" || typeof actor === "number") {
+    return String(actor);
+  }
+  const label =
+    actor.name ||
+    actor.fullName ||
+    actor.staffName ||
+    actor.email ||
+    actor.role ||
+    actor.staffRole ||
+    actor.id ||
+    actor._id ||
+    actor.staffId;
+  return label ? String(label) : fallback;
+};
+
 export const findById = (rows = [], id) => {
   const key = idOf(id);
   if (!key) return null;

@@ -8,6 +8,7 @@ import {
   approveFeeNewAssignment,
   approveFeeNewDiscountApproval,
   approveFeeNewRefund,
+  bulkAssignFeeNewAssignments,
   assignFeeStudentGroupsBulk,
   assignFeeStudentToGroup,
   cancelFeeNewConcession,
@@ -179,6 +180,7 @@ router.delete("/enrollments/:id", deleteEnrollment);
 /** Fee assignments. */
 router.get("/assignments", listAssignments);
 router.post("/assignments", createFeeNewAssignment);
+router.post("/assignments/bulk", bulkAssignFeeNewAssignments);
 router.get("/assignments/:id", getAssignment);
 router.post("/assignments/:id/approve", approveFeeNewAssignment);
 router.put("/assignments/:id", updateFeeNewAssignment);

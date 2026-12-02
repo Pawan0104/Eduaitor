@@ -125,6 +125,7 @@ export const feeNewApi = {
   listAssignments: (params) => get("/assignments", params),
   getAssignment: (id) => get(`/assignments/${id}`),
   createAssignment: (payload) => post("/assignments", payload),
+  bulkAssignAssignments: (payload) => post("/assignments/bulk", payload),
   approveAssignment: (id) => post(`/assignments/${id}/approve`, {}),
   updateAssignment: (id, payload) => put(`/assignments/${id}`, payload),
 

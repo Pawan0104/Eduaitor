@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
 
+import Class from "../models/class.js";
 import FeeNewAssignment from "../models/feeNewAssignment.js";
 import FeeNewAuditLog from "../models/feeNewAuditLog.js";
 import FeeNewDiscountApproval from "../models/feeNewDiscountApproval.js";
@@ -16,6 +17,7 @@ import FeeNewHead from "../models/feeNewHead.js";
 import FeeNewPayment from "../models/feeNewPayment.js";
 import FeeNewPaymentAllocation from "../models/feeNewPaymentAllocation.js";
 import FeeNewServiceEnrollment from "../models/feeNewServiceEnrollment.js";
+import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
 import School from "../models/school.js";
 import Staff from "../models/staff.js";
 import Student from "../models/student.js";
@@ -24,6 +26,7 @@ import { buildFeeNewReport } from "../services/feeNewReportService.js";
 import {
   approveDiscountApproval,
   approveRefund,
+  bulkAssignStructure,
   collectFee,
   createDiscountApproval,
   createRefund,
@@ -408,6 +411,85 @@ try {
     const dues = await FeeNewDue.find({ assignmentId: assignment._id }).lean();
     assert.equal(dues.length, 12);
     assert.ok(dues.every((due) => due.netPaise > 0));
+  });
+
+  await check("bulk class assignment creates, approves and generates dues idempotently", async () => {
+    await Class.create({ _id: classId, schoolId, name: "QA Bulk Class" });
+    const headId = new mongoose.Types.ObjectId();
+    const structure = await FeeNewStructureVersion.create({
+      schoolId,
+      academicYear: "2026-27",
+      targetType: "class",
+      classId,
+      name: "QA Bulk Class Structure",
+      status: "Published",
+      version: 1,
+      publishedAt: paymentDate,
+      lines: [
+        {
+          headId,
+          headName: "Bulk Class Head",
+          serviceType: "none",
+          collectionType: "Recurring",
+          amountPaise: 120000,
+          frequency: "monthly",
+          installmentAmountPaise: 10000,
+          dueDay: 10,
+          dueDate: paymentDate,
+          lateFee: { enabled: false, amountPaise: 0, frequency: "monthly" },
+          appliesTo: "All",
+        },
+      ],
+    });
+
+    const first = await bulkAssignStructure(schoolAdminReq, {
+      structureVersionId: String(structure._id),
+    });
+    assert.equal(first.total, 2);
+    assert.equal(first.created, 2);
+    assert.equal(first.approved, 2);
+    assert.equal(first.failed, 0);
+    assert.equal(first.duesGenerated, 24);
+
+    const assignments = await FeeNewAssignment.find({
+      structureVersionId: structure._id,
+    }).lean();
+    assert.equal(assignments.length, 2);
+    assert.ok(
+      assignments.every((row) => row.approval?.status === "approved"),
+      "every bulk assignment must be approved",
+    );
+    assert.equal(
+      await FeeNewDue.countDocuments({
+        assignmentId: { $in: assignments.map((row) => row._id) },
+      }),
+      24,
+    );
+
+    const second = await bulkAssignStructure(schoolAdminReq, {
+      structureVersionId: String(structure._id),
+    });
+    assert.equal(second.total, 2);
+    assert.equal(second.created, 0);
+    assert.equal(second.approved, 0);
+    assert.equal(second.alreadyApproved, 2);
+    assert.equal(second.duesGenerated, 0);
+    assert.equal(
+      await FeeNewAssignment.countDocuments({
+        structureVersionId: structure._id,
+      }),
+      2,
+      "re-running bulk assignment must not duplicate assignments",
+    );
+
+    await assert.rejects(
+      () =>
+        bulkAssignStructure(schoolAdminReq, {
+          structureVersionId: String(structure._id),
+          classId: String(new mongoose.Types.ObjectId()),
+        }),
+      /does not match this fee structure/,
+    );
   });
 
   await check("transport route/bus and hostel reports group enrollments", async () => {

@@ -16,6 +16,7 @@ import {
   FeeNewTable,
 } from "./FeeNewUI";
 import {
+  actorLabel,
   findById,
   formatPaise,
   headLabel,
@@ -1962,17 +1963,7 @@ function ReceiptField({ label, value, className = "" }) {
 }
 
 function approvalActorLabel(actor) {
-  if (!actor) return "—";
-  if (typeof actor === "string") return actor;
-  return String(
-    actor.name ||
-      actor.fullName ||
-      actor.staffId ||
-      actor.email ||
-      actor.role ||
-      actor.id ||
-      "",
-  ) || "—";
+  return actorLabel(actor);
 }
 
 function ReceiptDetail({ detail, students = [], heads = [] }) {
@@ -2165,7 +2156,7 @@ function ReceiptDetail({ detail, students = [], heads = [] }) {
                 </td>
                 <td className="px-3 py-2.5 font-semibold">{formatPaise(item.amountPaise)}</td>
                 <td className="px-3 py-2.5">{item.reason || "—"}</td>
-                <td className="px-3 py-2.5">{item.approvedBy || "—"}</td>
+                <td className="px-3 py-2.5">{approvalActorLabel(item.approvedBy)}</td>
               </tr>
             ))}
           </FeeNewTable>
@@ -2540,7 +2531,7 @@ function RefundsScreen({ meta }) {
                       </FeeNewButton>
                     </div>
                   ) : (
-                    row.approvedBy || "—"
+                    approvalActorLabel(row.approvedBy)
                   )}
                 </td>
               </tr>

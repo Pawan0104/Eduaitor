@@ -14,7 +14,7 @@ import {
   FeeNewTable,
 } from "./FeeNewUI";
 import { downloadCsv } from "../lib/financeHelpers";
-import { formatPaise, idOf, statusTone } from "../lib/feeNewUtils";
+import { formatPaise, actorLabel, idOf, statusTone } from "../lib/feeNewUtils";
 
 const REPORT_TYPES = [
   { key: "daily", label: "Daily Collection" },
@@ -67,7 +67,10 @@ function cellValue(row, key) {
   const value = row?.[key];
   if (value === null || value === undefined || value === "") return "—";
   if (/Paise$/i.test(key)) return formatPaise(value);
-  if (value && typeof value === "object") return value.name || value.label || idOf(value);
+  if (value && typeof value === "object") {
+    if (String(key).endsWith("By")) return actorLabel(value);
+    return value.name || value.label || idOf(value);
+  }
   if (String(key).toLowerCase() === "status") return String(value);
   if (String(key).toLowerCase().includes("date") && typeof value === "string") {
     return value.slice(0, 10);
@@ -232,7 +235,11 @@ export function FeeNewAudit() {
               {String(row.createdAt || row.timestamp || row.at || "").replace("T", " ").slice(0, 19) || "—"}
             </td>
             <td className="px-3 py-2.5 font-semibold text-slate-800">
-              {row.actorName || row.userName || idOf(row.actorId) || row.actor || "System"}
+              {row.actorName ||
+                row.userName ||
+                actorLabel(row.actor, "") ||
+                idOf(row.actorId) ||
+                "System"}
             </td>
             <td className="px-3 py-2.5"><FeeNewPill tone="indigo">{row.action || row.event || "—"}</FeeNewPill></td>
             <td className="px-3 py-2.5">{row.entity || row.entityType || row.module || "—"}</td>

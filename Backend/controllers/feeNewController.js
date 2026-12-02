@@ -26,6 +26,7 @@ import {
   approveAssignment,
   approveDiscountApproval,
   approveRefund,
+  bulkAssignStructure,
   cancelConcession,
   cancelReceipt,
   collectFee,
@@ -1662,6 +1663,16 @@ export const approveFeeNewAssignment = feeNewAsyncHandler(async (req, res) => {
 
   feeNewMessage(res, message, assignment);
 });
+
+export const bulkAssignFeeNewAssignments = feeNewAsyncHandler(
+  async (req, res) => {
+    const result = await bulkAssignStructure(req, req.body || {});
+    const message = result.failed
+      ? `Bulk assignment completed for ${result.total} student(s) with ${result.failed} failure(s)`
+      : `Bulk assignment completed: ${result.total} student(s), ${result.duesGenerated} dues generated`;
+    feeNewMessage(res, message, result);
+  },
+);
 
 /* ─── Dues ────────────────────────────────────────────────────── */
 

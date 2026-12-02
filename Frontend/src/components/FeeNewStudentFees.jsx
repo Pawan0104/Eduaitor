@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { toast } from "react-toastify";
-import { Ban, CheckCheck, Eye, Pencil, Plus, RefreshCw, Search } from "lucide-react";
+import { Ban, CheckCheck, Eye, Pencil, Plus, RefreshCw, Search, Users } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
 import { useFeeNewList, useFeeNewPagedList } from "../lib/feeNewHooks";
 import {
@@ -82,6 +82,14 @@ function AssignmentsScreen({ meta, session }) {
   const [detail, setDetail] = useState(null);
   const [form, setForm] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkForm, setBulkForm] = useState({
+    structureVersionId: "",
+    classId: "",
+    startMode: "year",
+    startDate: "",
+  });
 
   const availableStructures = useMemo(() => {
     const student = findById(meta.students, form?.studentId);
@@ -103,6 +111,100 @@ function AssignmentsScreen({ meta, session }) {
         return idOf(structure.classId) === studentClassId;
       });
   }, [form?.studentId, meta.groups, meta.students, meta.structures]);
+
+  const publishedStructures = useMemo(
+    () =>
+      (meta.structures || []).filter(
+        (structure) =>
+          String(structure.status || "").toLowerCase() === "published",
+      ),
+    [meta.structures],
+  );
+
+  const bulkStructure = findById(
+    publishedStructures,
+    bulkForm.structureVersionId,
+  );
+
+  const bulkStudents = useMemo(() => {
+    if (!bulkStructure) return [];
+    const classId = bulkForm.classId;
+    return (meta.students || []).filter((student) => {
+      if (student.isActive === false) return false;
+      if (classId && idOf(student.classId) !== classId) return false;
+      if (bulkStructure.targetType === "class") {
+        return idOf(student.classId) === idOf(bulkStructure.classId);
+      }
+      if (bulkStructure.targetType === "studentGroup") {
+        return (
+          Boolean(student.studentGroupId) &&
+          idOf(student.studentGroupId) === idOf(bulkStructure.studentGroupId)
+        );
+      }
+      if (bulkStructure.targetType === "group") {
+        const group = findById(meta.groups, bulkStructure.groupId);
+        return (group?.classIds || []).some(
+          (groupId) => idOf(groupId) === idOf(student.classId),
+        );
+      }
+      return false;
+    });
+  }, [
+    bulkForm.classId,
+    bulkStructure,
+    meta.groups,
+    meta.students,
+  ]);
+
+  const bulkClassOptions = useMemo(() => {
+    if (!bulkStructure) return [];
+    const classes = meta.classes || [];
+    if (bulkStructure.targetType === "class") {
+      return classes.filter(
+        (item) => idOf(item) === idOf(bulkStructure.classId),
+      );
+    }
+    if (bulkStructure.targetType === "group") {
+      const group = findById(meta.groups, bulkStructure.groupId);
+      const classIds = (group?.classIds || []).map(idOf);
+      return classes.filter((item) => classIds.includes(idOf(item)));
+    }
+    return classes;
+  }, [bulkStructure, meta.classes, meta.groups]);
+
+  const submitBulk = async (event) => {
+    event.preventDefault();
+    if (!bulkForm.structureVersionId) {
+      toast.error("Select a published fee structure");
+      return;
+    }
+    if (bulkForm.startMode === "date" && !bulkForm.startDate) {
+      toast.error("Select a start date, or choose full academic year");
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const response = await feeNewApi.bulkAssignAssignments({
+        structureVersionId: bulkForm.structureVersionId,
+        classId: bulkForm.classId || null,
+        startDate:
+          bulkForm.startMode === "date" ? bulkForm.startDate : null,
+      });
+      toast.success(response?.message || "Bulk assignment completed");
+      setBulkOpen(false);
+      setBulkForm({
+        structureVersionId: "",
+        classId: "",
+        startMode: "year",
+        startDate: "",
+      });
+      await reload();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const openForm = (row) => {
     setForm(
@@ -232,6 +334,9 @@ function AssignmentsScreen({ meta, session }) {
               <option key={idOf(student)} value={idOf(student)}>{studentLabel(student)}</option>
             ))}
           </select>
+          <FeeNewButton onClick={() => setBulkOpen(true)}>
+            <Users size={14} /> Bulk / Class Assign
+          </FeeNewButton>
           <FeeNewButton variant="primary" onClick={() => openForm(null)}>
             <Plus size={14} /> New Assignment
           </FeeNewButton>
@@ -403,6 +508,148 @@ function AssignmentsScreen({ meta, session }) {
             </FeeNewField>
           </form>
         )}
+      </FeeNewModal>
+
+      <FeeNewModal
+        open={bulkOpen}
+        title="Bulk / Class Fee Assignment"
+        onClose={() => setBulkOpen(false)}
+        width="max-w-3xl"
+        footer={
+          <>
+            <FeeNewButton onClick={() => setBulkOpen(false)}>Cancel</FeeNewButton>
+            <FeeNewButton
+              type="submit"
+              variant="primary"
+              disabled={bulkBusy}
+              form="fee-new-bulk-assignment-form"
+            >
+              {bulkBusy ? "Assigning…" : "Assign & Generate Dues"}
+            </FeeNewButton>
+          </>
+        }
+      >
+        <form
+          id="fee-new-bulk-assignment-form"
+          onSubmit={submitBulk}
+          className="space-y-4"
+        >
+          <FeeNewField label="Published fee structure" required>
+            <select
+              className={feeNewFieldClass}
+              value={bulkForm.structureVersionId}
+              onChange={(event) =>
+                setBulkForm({
+                  ...bulkForm,
+                  structureVersionId: event.target.value,
+                  classId: "",
+                })
+              }
+            >
+              <option value="">Select a published structure</option>
+              {publishedStructures.map((structure) => (
+                <option key={idOf(structure)} value={idOf(structure)}>
+                  {structureLabel(structure, meta)}
+                </option>
+              ))}
+            </select>
+          </FeeNewField>
+
+          <div className="grid sm:grid-cols-2 gap-3">
+            <FeeNewField
+              label={
+                bulkClassOptions.length > 1
+                  ? "Class (optional — leave blank for all classes)"
+                  : "Class"
+              }
+            >
+              <select
+                className={feeNewFieldClass}
+                value={bulkForm.classId}
+                disabled={
+                  !bulkStructure ||
+                  bulkStructure.targetType === "class" ||
+                  bulkClassOptions.length <= 1
+                }
+                onChange={(event) =>
+                  setBulkForm({ ...bulkForm, classId: event.target.value })
+                }
+              >
+                <option value="">
+                  {bulkStructure?.targetType === "class"
+                    ? "Structure class"
+                    : "All matching classes"}
+                </option>
+                {bulkClassOptions.map((item) => (
+                  <option key={idOf(item)} value={idOf(item)}>
+                    {item.className || item.name || idOf(item)}
+                  </option>
+                ))}
+              </select>
+            </FeeNewField>
+            <FeeNewField label="Fee period" required>
+              <select
+                className={feeNewFieldClass}
+                value={bulkForm.startMode}
+                onChange={(event) =>
+                  setBulkForm({
+                    ...bulkForm,
+                    startMode: event.target.value,
+                    startDate:
+                      event.target.value === "year" ? "" : bulkForm.startDate,
+                  })
+                }
+              >
+                <option value="year">Full academic year</option>
+                <option value="date">From a specific date</option>
+              </select>
+            </FeeNewField>
+            {bulkForm.startMode === "date" && (
+              <FeeNewField label="Start date" required>
+                <input
+                  type="date"
+                  className={feeNewFieldClass}
+                  value={bulkForm.startDate}
+                  onChange={(event) =>
+                    setBulkForm({ ...bulkForm, startDate: event.target.value })
+                  }
+                />
+              </FeeNewField>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-[11px] text-slate-600">
+            {bulkStructure ? (
+              <>
+                This will create or reuse one assignment for{" "}
+                <strong className="text-slate-800">
+                  {bulkStudents.length} student(s)
+                </strong>{" "}
+                matching this structure, approve drafts, and generate dues.
+                Existing approved assignments and already-generated dues are
+                skipped, so it is safe to run again.
+              </>
+            ) : (
+              "Select a published structure to see how many students match."
+            )}
+          </div>
+
+          {bulkStudents.length > 0 && (
+            <div className="max-h-40 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
+              {bulkStudents.map((student) => (
+                <div
+                  key={idOf(student)}
+                  className="px-3 py-1.5 text-[11px] text-slate-600 flex items-center justify-between gap-2"
+                >
+                  <span className="font-semibold text-slate-800">
+                    {studentLabel(student)}
+                  </span>
+                  <span>{labelFor(meta.classes, student.classId)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </form>
       </FeeNewModal>
 
       <FeeNewModal
