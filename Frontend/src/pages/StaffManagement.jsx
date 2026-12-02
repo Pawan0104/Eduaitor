@@ -73,6 +73,7 @@ const StaffManagement = () => {
 
   /* ── STATE ──────────────────────────────────────── */
   const [staffList, setStaffList]           = useState([]);
+  const [schoolRoles, setSchoolRoles]       = useState([]);
   const [loading, setLoading]               = useState(true);
   const [saving, setSaving]                 = useState(false);
 
@@ -130,6 +131,20 @@ const [permissions, setPermissions]       = useState([]);
   }, []);
 
   useEffect(() => {
+    const loadRoles = async () => {
+      try {
+        const res = await axios.get(`${API}/school-staff-roles`, {
+          withCredentials: true,
+        });
+        setSchoolRoles(res.data?.data || []);
+      } catch {
+        setSchoolRoles([]);
+      }
+    };
+    loadRoles();
+  }, []);
+
+  useEffect(() => {
     if (searchParams.get("add") === "1") {
       setShowTypePicker(true);
       setSearchParams({}, { replace: true });
@@ -141,6 +156,24 @@ const [permissions, setPermissions]       = useState([]);
     setDirty(true);
     const { name, value } = e.target;
     setForm((p) => ({ ...p, [name]: value }));
+  };
+
+  /* Selecting a school-defined access role copies its permissions into the
+     preview; the backend resolves the same role when saving. */
+  const handleAccessRoleChange = (e) => {
+    const roleId = e.target.value;
+    setDirty(true);
+    setForm((p) => ({ ...p, customRoleId: roleId }));
+    if (!roleId) return;
+    const role = schoolRoles.find((item) => String(item._id) === roleId);
+    if (!role) return;
+    const nextPermissions = role.permissions || [];
+    setPermissions(nextPermissions);
+    setSubmodulePermissions(
+      role.submodulePermissions?.length
+        ? role.submodulePermissions
+        : expandSubmoduleIds(nextPermissions, []),
+    );
   };
 
   /* ── MODULE ACCESS ──────────────────────────────────
@@ -274,7 +307,7 @@ const [permissions, setPermissions]       = useState([]);
       navigate(`${basePath}/transport-driver?edit=${staff._id}&from=staff`);
       return;
     }
-    const roleId = "";
+    const roleId = staff.customRoleId || "";
     setForm({
       fullName:        staff.fullName        || "",
       email:           staff.email           || "",
@@ -317,8 +350,8 @@ const [permissions, setPermissions]       = useState([]);
     if (!form.staffRole)        return "Job title is required";
 if (form.staffRole === "other" && !form.staffRoleCustom.trim())
                                   return "Please specify the custom job title";
-      if (permissions.length === 0)
-                                  return "Select at least one module";
+      if (!form.customRoleId && permissions.length === 0)
+                                  return "Select an access role or at least one module";
       if (!editingId && !form.password.trim()) return "Password is required";
       if (changePassword && !form.password.trim())
                                   return "Enter new password or cancel";
@@ -1201,9 +1234,7 @@ if (form.staffRole === "other" && !form.staffRoleCustom.trim())
                         focus:outline-none focus:ring-2
                         focus:ring-[rgb(var(--primary))] transition">
                       <option value="">Select job title</option>
-                      {STAFF_ROLES.filter(
-                        (r) => r !== "driver" && r !== "teacher",
-                      ).map((r) => (
+                      {STAFF_ROLES.filter((r) => r !== "teacher").map((r) => (
                         <option key={r} value={r}>
                           {formatRoleLabel(r)}
                         </option>
@@ -1216,6 +1247,39 @@ if (form.staffRole === "other" && !form.staffRoleCustom.trim())
                       value={form.staffRoleCustom} onChange={handleChange}
                       required placeholder="e.g. Sports Coach"/>
                   )}
+
+                  {/* access role */}
+                  <div className="sm:col-span-2">
+                    <label className="text-xs font-medium
+                      text-[rgb(var(--text-muted))] mb-1 block">
+                      Access Role
+                    </label>
+                    <select
+                      name="customRoleId"
+                      value={form.customRoleId}
+                      onChange={handleAccessRoleChange}
+                      className="w-full border border-[rgb(var(--border))]
+                        rounded-lg px-3 py-2 text-sm
+                        bg-[rgb(var(--bg))] text-[rgb(var(--text))]
+                        focus:outline-none focus:ring-2
+                        focus:ring-[rgb(var(--primary))] transition"
+                    >
+                      <option value="">Individual permissions (choose modules below)</option>
+                      {schoolRoles
+                        .filter((role) => role.isActive !== false)
+                        .map((role) => (
+                          <option key={role._id} value={String(role._id)}>
+                            {role.name}
+                            {role.department ? ` · ${role.department}` : ""}
+                          </option>
+                        ))}
+                    </select>
+                    <p className="text-[11px] text-[rgb(var(--text-muted))] mt-1">
+                      {form.customRoleId
+                        ? "Permissions come from this school role and stay in sync when the role is updated."
+                        : "No role selected — grant modules individually below."}
+                    </p>
+                  </div>
 
                   {/* address */}
                   <div className="sm:col-span-2">

@@ -158,6 +158,17 @@ export const STAFF_ROLE_PRESETS = [
     staffRole: "other",
   },
   {
+    id: "driver",
+    title: "Driver",
+    category: "Non-Teaching",
+    description: "Assigned bus route, live GPS visibility, gate passes & duty communication.",
+    suggestedDesignation: "Driver",
+    defaultModules: [
+      "transport_management", "bus_gps_tracking", "parent_communication",
+    ],
+    staffRole: "driver",
+  },
+  {
     id: "hostel_warden",
     title: "Hostel Warden",
     category: "Non-Teaching",
@@ -208,17 +219,104 @@ export const STAFF_ROLE_PRESETS = [
   },
 ];
 
-export const getRolePresetById = (roleId) =>
-  STAFF_ROLE_PRESETS.find((preset) => preset.id === roleId);
+export const getRolePresetById = (roleId, presets = STAFF_ROLE_PRESETS) =>
+  presets.find((preset) => preset.id === roleId);
 
-export const getRolePresetsForCategory = (category) =>
-  STAFF_ROLE_PRESETS.filter((preset) => preset.category === category);
+export const getRolePresetsForCategory = (
+  category,
+  presets = STAFF_ROLE_PRESETS,
+) => presets.filter((preset) => preset.category === category);
 
 export const getDefaultRoleIdForCategory = (category) =>
   category === "Teaching" ? "teacher" : "office_assistant";
 
-export const resolveModuleAccessForRole = (roleId, isHostelWarden = false) => {
-  const preset = getRolePresetById(roleId);
+const TEACHING_DEPARTMENTS = new Set([
+  "teaching",
+  "academics",
+  "sports & activities",
+  "school leadership",
+]);
+
+const moduleIdsFromPermissionKeys = (permissions = []) => {
+  const keys = new Set(
+    (Array.isArray(permissions) ? permissions : []).map((key) => String(key)),
+  );
+  return ERP_MODULES.filter((module) => keys.has(module.permissionKey)).map(
+    (module) => module.id,
+  );
+};
+
+const staffRoleForSchoolRole = (role) => {
+  const name = String(role?.name || "").toLowerCase();
+  if (/driver/.test(name)) return "driver";
+  if (/principal|vice/.test(name)) return "principal";
+  if (/librarian/.test(name)) return "librarian";
+  if (/accountant/.test(name)) return "accountant";
+  if (/reception|front office/.test(name)) return "receptionist";
+  if (/counsel/.test(name)) return "counselor";
+  if (/warden/.test(name)) return "hostel_warden";
+  if (/security/.test(name)) return "security_guard";
+  if (/administrat|erp|it &/.test(name)) return "administrator";
+  return "other";
+};
+
+/**
+ * Turn a school-defined role (from /school-staff-roles) into a staff-form
+ * preset. `customRoleId` links the person to the role so permission changes
+ * made in Access Control stay in sync.
+ */
+export const rolePresetFromSchoolRole = (role) => {
+  const defaultModules = moduleIdsFromPermissionKeys(role?.permissions || []);
+  return {
+    id: `school-role:${role?._id}`,
+    title: role?.name || "School role",
+    category: TEACHING_DEPARTMENTS.has(
+      String(role?.department || "").trim().toLowerCase(),
+    )
+      ? "Teaching"
+      : "Non-Teaching",
+    description:
+      role?.description ||
+      `School-defined access role${role?.department ? ` · ${role.department}` : ""}.`,
+    suggestedDesignation: role?.name || "",
+    defaultModules: defaultModules.length
+      ? defaultModules
+      : ["student_management"],
+    staffRole: staffRoleForSchoolRole(role),
+    customRoleId: String(role?._id || ""),
+    isSchoolRole: true,
+  };
+};
+
+/**
+ * Merge school-defined roles into the built-in presets. A school role that
+ * shares a name with a built-in preset overrides it, so selecting "Driver"
+ * assigns the actual role record instead of a static template.
+ */
+export const mergeRolePresets = (schoolRoles = []) => {
+  const presets = STAFF_ROLE_PRESETS.map((preset) => ({ ...preset }));
+  (Array.isArray(schoolRoles) ? schoolRoles : []).forEach((role) => {
+    if (!role?._id || role.isActive === false) return;
+    const preset = rolePresetFromSchoolRole(role);
+    const key = preset.title.trim().toLowerCase();
+    const existingIndex = presets.findIndex(
+      (item) => item.title.trim().toLowerCase() === key,
+    );
+    if (existingIndex >= 0) {
+      presets[existingIndex] = { ...presets[existingIndex], ...preset };
+    } else {
+      presets.push(preset);
+    }
+  });
+  return presets;
+};
+
+export const resolveModuleAccessForRole = (
+  roleId,
+  isHostelWarden = false,
+  presets = STAFF_ROLE_PRESETS,
+) => {
+  const preset = getRolePresetById(roleId, presets);
   const selected = new Set(preset?.defaultModules || []);
   if (isHostelWarden || preset?.includesHostel) selected.add("hostel_management");
   return ALL_ERP_MODULE_IDS.filter((id) => selected.has(id));
@@ -268,8 +366,13 @@ export const moduleIdsFromPermissions = (permissions = []) => {
   });
 };
 
-export const summarizeRoleAccessDiff = (roleId, moduleAccess = [], isHostelWarden = false) => {
-  const expected = resolveModuleAccessForRole(roleId, isHostelWarden);
+export const summarizeRoleAccessDiff = (
+  roleId,
+  moduleAccess = [],
+  isHostelWarden = false,
+  presets = STAFF_ROLE_PRESETS,
+) => {
+  const expected = resolveModuleAccessForRole(roleId, isHostelWarden, presets);
   const expectedSet = new Set(expected);
   const currentSet = new Set(moduleAccess);
   const extraModules = moduleAccess.filter((id) => !expectedSet.has(id));

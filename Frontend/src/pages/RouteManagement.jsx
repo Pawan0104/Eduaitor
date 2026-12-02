@@ -554,9 +554,16 @@ const RouteFormModal = ({
     return !assignedRoute || assignedRoute === form._id;
   });
 
-  const availableDrivers = drivers.filter((d) => {
-    const assignedRoute = typeof d.route === "object" ? d.route?._id : d.route;
-    return !assignedRoute || assignedRoute === form._id;
+  const busIdOf = (driver) =>
+    (typeof driver.bus === "object" ? driver.bus?._id : driver.bus) || "";
+
+  // Only drivers assigned to the selected bus can be put on the route. Keep the
+  // currently selected driver visible while editing so the value is not lost.
+  const availableDrivers = drivers.filter((driver) => {
+    if (form.driver && String(driver._id) === String(form.driver)) return true;
+    const assignedBus = busIdOf(driver);
+    if (!form.bus) return !assignedBus;
+    return String(assignedBus) === String(form.bus);
   });
 
   return (
@@ -645,6 +652,13 @@ const RouteFormModal = ({
                 </option>
               ))}
             </select>
+            <p className="text-[11px] text-[rgb(var(--text-light))] mt-1">
+              {form.bus
+                ? availableDrivers.length
+                  ? "Only drivers assigned to the selected bus are listed."
+                  : "No drivers are assigned to this bus yet. Assign one from Bus Management first."
+                : "Select a bus to see its assigned drivers. Unassigned drivers are listed for setup."}
+            </p>
           </div>
 
           <div>

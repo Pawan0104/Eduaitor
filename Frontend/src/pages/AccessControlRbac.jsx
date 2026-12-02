@@ -290,24 +290,48 @@ const AccessControlRbac = () => {
     }
     setAccessModal({
       member,
+      customRoleId: member.customRoleId ? String(member.customRoleId) : "",
       ...normalizePermissionState(member.permissions || [], member.submodulePermissions || []),
     });
   };
 
+  const selectedAccessRole = roles.find(
+    (role) => String(role._id) === String(accessModal?.customRoleId),
+  );
+
+  const handleAccessRoleSelect = (roleId) => {
+    if (!roleId) {
+      setAccessModal((state) => ({ ...state, customRoleId: "" }));
+      return;
+    }
+    const role = roles.find((item) => String(item._id) === String(roleId));
+    setAccessModal((state) => ({
+      ...state,
+      customRoleId: roleId,
+      ...(role
+        ? normalizePermissionState(
+            role.permissions || [],
+            role.submodulePermissions || [],
+          )
+        : {}),
+    }));
+  };
+
   const saveAccess = async () => {
     if (!accessModal) return;
-    if (accessModal.permissions.length === 0) {
-      return toast.error("Select at least one module permission");
+    if (!accessModal.customRoleId && accessModal.permissions.length === 0) {
+      return toast.error("Select a role or at least one module permission");
     }
 
     const { member } = accessModal;
-    const payload = {
-      permissions: accessModal.permissions,
-      submodulePermissions: accessModal.submodulePermissions,
-      // Direct per-person access must win over any legacy role link; saving a
-      // role later will not silently overwrite these individual choices.
-      customRoleId: "",
-    };
+    const payload = accessModal.customRoleId
+      ? { customRoleId: accessModal.customRoleId }
+      : {
+          permissions: accessModal.permissions,
+          submodulePermissions: accessModal.submodulePermissions,
+          // Direct per-person access must win over any legacy role link.
+          customRoleId: "",
+        };
 
     if (member.model === "Teacher") {
       payload.subjects = member.subjects || [];
@@ -360,7 +384,7 @@ const AccessControlRbac = () => {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setCreateOpen(true)}
+            onClick={openCreateRole}
             disabled={modules.length === 0}
             className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
@@ -683,47 +707,101 @@ const AccessControlRbac = () => {
               </button>
             </div>
             <div className="p-5 overflow-y-auto space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-[11px] text-slate-500 font-semibold">
-                  {permissionCountLabel(accessModal)}
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAccessModal((state) => ({ ...state, ...applyAllFor(modules, true) }))
-                    }
-                    className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 font-semibold cursor-pointer"
-                  >
-                    Grant All
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAccessModal((state) => ({ ...state, ...applyAllFor(modules, false) }))
-                    }
-                    className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 font-semibold cursor-pointer"
-                  >
-                    Clear All
-                  </button>
-                </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Access Role
+                </label>
+                <select
+                  value={accessModal.customRoleId}
+                  onChange={(event) => handleAccessRoleSelect(event.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-xs text-slate-900 focus:outline-none focus:border-[#4834b8] cursor-pointer"
+                >
+                  <option value="">Individual permissions (custom to this user)</option>
+                  {roles
+                    .filter((role) => role.isActive !== false)
+                    .map((role) => (
+                      <option key={role._id} value={String(role._id)}>
+                        {role.name}
+                        {role.department ? ` · ${role.department}` : ""}
+                      </option>
+                    ))}
+                </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {accessModal.customRoleId
+                    ? "Permissions follow this role and update automatically when the role changes."
+                    : "Grant modules directly to this user. This overrides any previously assigned role."}
+                </p>
               </div>
-              <ModulePermissionTree
-                modules={modules}
-                permissions={accessModal.permissions}
-                submodulePermissions={accessModal.submodulePermissions}
-                onToggleModule={(key) =>
-                  setAccessModal((state) => toggleModuleFor(state, key))
-                }
-                onToggleSubmodule={(id) =>
-                  setAccessModal((state) => toggleSubmoduleFor(state, id))
-                }
-              />
+
+              {accessModal.customRoleId ? (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-2">
+                  <div className="flex items-center gap-2 font-bold text-[#4834b8]">
+                    <ShieldCheck className="w-4 h-4" />
+                    {selectedAccessRole?.name || "School role"}
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    {selectedAccessRole?.description ||
+                      "This user inherits every module allowed by the selected role."}
+                  </p>
+                  <p className="text-[11px] font-semibold text-slate-700">
+                    {selectedAccessRole?.permissions?.length || 0} modules ·{" "}
+                    {selectedAccessRole?.submodulePermissions?.length || 0} sub-modules
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleAccessRoleSelect("")}
+                    className="text-[11px] font-bold text-[#4834b8] hover:underline cursor-pointer"
+                  >
+                    Switch to individual permissions
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] text-slate-500 font-semibold">
+                      {permissionCountLabel(accessModal)}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAccessModal((state) => ({ ...state, ...applyAllFor(modules, true) }))
+                        }
+                        className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 font-semibold cursor-pointer"
+                      >
+                        Grant All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAccessModal((state) => ({ ...state, ...applyAllFor(modules, false) }))
+                        }
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 font-semibold cursor-pointer"
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                  </div>
+                  <ModulePermissionTree
+                    modules={modules}
+                    permissions={accessModal.permissions}
+                    submodulePermissions={accessModal.submodulePermissions}
+                    onToggleModule={(key) =>
+                      setAccessModal((state) => toggleModuleFor(state, key))
+                    }
+                    onToggleSubmodule={(id) =>
+                      setAccessModal((state) => toggleSubmoduleFor(state, id))
+                    }
+                  />
+                </>
+              )}
             </div>
             <div className="px-5 py-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div className="text-[11px] text-slate-500 inline-flex items-center gap-1">
                 <Check className="w-3.5 h-3.5 text-emerald-600" />
-                Saving creates an individual override for this user.
+                {accessModal.customRoleId
+                  ? "Saving links this user to the selected school role."
+                  : "Saving creates an individual override for this user."}
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -736,7 +814,10 @@ const AccessControlRbac = () => {
                 <button
                   type="button"
                   onClick={saveAccess}
-                  disabled={saving || accessModal.permissions.length === 0}
+                  disabled={
+                    saving ||
+                    (!accessModal.customRoleId && accessModal.permissions.length === 0)
+                  }
                   className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   {saving ? (

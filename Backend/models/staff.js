@@ -56,6 +56,7 @@ const staffSchema = new mongoose.Schema(
         "counselor",
         "security_guard",
         "hostel_warden",
+        "driver",
         "other",
       ],
       required: true,

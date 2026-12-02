@@ -29,13 +29,13 @@ import {
   ALL_ERP_MODULE_IDS,
   ERP_MODULES,
   MODULE_BY_ID,
-  STAFF_ROLE_PRESETS,
   buildDummyStaffFormValues,
   generateDefaultUsername,
   generateNextStaffCode,
   getDefaultRoleIdForCategory,
   getRolePresetById,
   getRolePresetsForCategory,
+  mergeRolePresets,
   moduleIdsFromPermissions,
   permissionKeysForModuleIds,
   resolveModuleAccessForRole,
@@ -108,7 +108,7 @@ const roleValueFor = (member, category) => {
     receptionist: "office_assistant",
     counselor: "admission_counselor",
     hostel_warden: "hostel_warden",
-    driver: "transport_manager",
+    driver: "driver",
   };
   return byStaffRole[role] || "support_staff";
 };
@@ -142,7 +142,9 @@ const normalizeMember = (raw) => {
       ? "Teaching"
       : "Non-Teaching";
   const permissions = Array.isArray(raw?.permissions) ? raw.permissions : [];
-  const roleId = roleValueFor(raw, category);
+  const roleId = raw?.customRoleId
+    ? `school-role:${raw.customRoleId}`
+    : roleValueFor(raw, category);
   const preset = getRolePresetById(roleId);
   const code = raw?.staffId || raw?.teacherId || "—";
 
@@ -157,7 +159,11 @@ const normalizeMember = (raw) => {
     joined: toDateInput(raw?.joiningDate),
     category,
     roleId,
-    roleLabel: preset?.title || formatRoleLabel(raw?.staffRole) || "Staff Member",
+    roleLabel:
+      raw?.customRoleName ||
+      preset?.title ||
+      formatRoleLabel(raw?.staffRole) ||
+      "Staff Member",
     designation:
       raw?.designation ||
       (raw?.staffRole === "other" ? raw?.staffRoleCustom : "") ||
@@ -280,6 +286,7 @@ const StaffAndTeachers = () => {
   const navigate = useNavigate();
 
   const [staff, setStaff] = useState([]);
+  const [schoolRoles, setSchoolRoles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -316,6 +323,40 @@ const StaffAndTeachers = () => {
     loadStaff();
   }, [loadStaff]);
 
+  const loadSchoolRoles = useCallback(async () => {
+    try {
+      const { data } = await axios.get(`${API}/school-staff-roles`, {
+        withCredentials: true,
+      });
+      setSchoolRoles(Array.isArray(data?.data) ? data.data : []);
+    } catch {
+      // Fall back to built-in presets when roles cannot be loaded.
+      setSchoolRoles([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSchoolRoles();
+  }, [loadSchoolRoles]);
+
+  const rolePresets = useMemo(
+    () => mergeRolePresets(schoolRoles),
+    [schoolRoles],
+  );
+  const rolePresetFor = useCallback(
+    (roleId) => getRolePresetById(roleId, rolePresets),
+    [rolePresets],
+  );
+  const resolveRoleAccess = useCallback(
+    (roleId, isHostelWarden = false) =>
+      resolveModuleAccessForRole(roleId, isHostelWarden, rolePresets),
+    [rolePresets],
+  );
+  const rolesForCategory = useCallback(
+    (category) => getRolePresetsForCategory(category, rolePresets),
+    [rolePresets],
+  );
+
   const filteredStaff = useMemo(() => {
     const q = query.trim().toLowerCase();
     return staff.filter((member) => {
@@ -340,12 +381,24 @@ const StaffAndTeachers = () => {
     [staff],
   );
 
-  const activeRolePreset = getRolePresetById(formState.roleId);
-  const availableRoles = getRolePresetsForCategory(formState.category);
+  const activeRolePreset = rolePresetFor(formState.roleId);
+  const availableRoles = useMemo(() => {
+    const categoryRoles = rolesForCategory(formState.category);
+    // Editing a staff record whose school role belongs to another category
+    // should still show that role instead of silently dropping the selection.
+    if (
+      activeRolePreset &&
+      !categoryRoles.some((role) => role.id === activeRolePreset.id)
+    ) {
+      return [activeRolePreset, ...categoryRoles];
+    }
+    return categoryRoles;
+  }, [activeRolePreset, formState.category, rolesForCategory]);
   const roleAccessDiff = summarizeRoleAccessDiff(
     formState.roleId,
     formState.moduleAccess,
     formState.isHostelWarden,
+    rolePresets,
   );
 
   const setFormValue = (key, value) =>
@@ -381,27 +434,27 @@ const StaffAndTeachers = () => {
       category: nextCategory,
       roleId: defaultRoleId,
       isHostelWarden: false,
-      moduleAccess: resolveModuleAccessForRole(defaultRoleId, false),
+      moduleAccess: resolveRoleAccess(defaultRoleId, false),
       dutyArea: nextCategory === "Non-Teaching" ? previous.dutyArea || "Main Admin Office" : previous.dutyArea,
       designation:
         !previous.designation.trim() ||
-        STAFF_ROLE_PRESETS.some((role) => role.suggestedDesignation === previous.designation)
+        rolePresets.some((role) => role.suggestedDesignation === previous.designation)
           ? preset?.suggestedDesignation || ""
           : previous.designation,
     }));
   };
 
   const handleRoleChange = (nextRoleId) => {
-    const preset = getRolePresetById(nextRoleId);
+    const preset = rolePresetFor(nextRoleId);
     const keepWardenAddon = preset?.includesHostel ? false : formState.isHostelWarden;
     setFormState((previous) => ({
       ...previous,
       roleId: nextRoleId,
       isHostelWarden: keepWardenAddon,
-      moduleAccess: resolveModuleAccessForRole(nextRoleId, keepWardenAddon),
+      moduleAccess: resolveRoleAccess(nextRoleId, keepWardenAddon),
       designation:
         !previous.designation.trim() ||
-        STAFF_ROLE_PRESETS.some((role) => role.suggestedDesignation === previous.designation)
+        rolePresets.some((role) => role.suggestedDesignation === previous.designation)
           ? preset?.suggestedDesignation || previous.designation
           : previous.designation,
     }));
@@ -437,7 +490,7 @@ const StaffAndTeachers = () => {
   const handleResetToRoleDefault = () =>
     setFormState((previous) => ({
       ...previous,
-      moduleAccess: resolveModuleAccessForRole(previous.roleId, previous.isHostelWarden),
+      moduleAccess: resolveRoleAccess(previous.roleId, previous.isHostelWarden),
     }));
 
   const handleSelectAllModules = () => setFormValue("moduleAccess", [...ALL_ERP_MODULE_IDS]);
@@ -564,7 +617,14 @@ const StaffAndTeachers = () => {
       ? memberModel === "Teacher"
       : formState.category === "Teaching";
     const driverFlow = isEditing && memberModel === "Driver";
-    const preset = getRolePresetById(formState.roleId);
+    const preset = rolePresetFor(formState.roleId);
+    // The id is embedded in the preset key, so a role still resolves even if
+    // the school-role list has not finished loading in the form.
+    const customRoleId =
+      preset?.customRoleId ||
+      (String(formState.roleId).startsWith("school-role:")
+        ? String(formState.roleId).slice("school-role:".length)
+        : "");
     const permissions = permissionKeysForModuleIds(formState.moduleAccess);
     const submodulePermissions = expandSubmoduleIds(permissions, []);
     if (formState.isHostelWarden && !permissions.includes("hostel")) {
@@ -586,14 +646,23 @@ const StaffAndTeachers = () => {
       submodulePermissions,
       isHostelWarden: formState.isHostelWarden,
       staffRole: preset?.staffRole || "other",
-      staffRoleCustom: preset?.staffRole === "other" ? formState.designation.trim() : "",
-      customRoleId: "",
+      staffRoleCustom:
+        preset?.staffRole === "other"
+          ? formState.designation.trim() || preset?.title || ""
+          : "",
+      customRoleId,
       roleId: formState.roleId,
       username: formState.username.trim(),
       staffId: formState.staffCode.trim().toUpperCase(),
       dutyArea: formState.dutyArea,
       shiftTiming: formState.shiftTiming,
     };
+    // When a school role is chosen the backend derives permissions from it.
+    // Teachers reject role + direct permissions together, so omit the list.
+    if (customRoleId) {
+      delete payload.permissions;
+      delete payload.submodulePermissions;
+    }
     if (formState.password) payload.password = formState.password;
 
     if (teacherFlow) {
@@ -624,9 +693,12 @@ const StaffAndTeachers = () => {
     }
 
     const cleanPayload = Object.fromEntries(
-      Object.entries(payload).filter(
-        ([, value]) => value !== undefined && value !== null && value !== "",
-      ),
+      Object.entries(payload).filter(([key, value]) => {
+        // Always send a selected school role; on edits also send an empty value
+        // so choosing "Individual permissions" actually clears a previous role.
+        if (key === "customRoleId") return isEditing || Boolean(value);
+        return value !== undefined && value !== null && value !== "";
+      }),
     );
 
     try {
@@ -813,7 +885,7 @@ const StaffAndTeachers = () => {
             className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-slate-700 font-medium focus:outline-none focus:border-[#4834b8]"
           >
             <option value="ALL">All Staff Roles</option>
-            {STAFF_ROLE_PRESETS.map((preset) => (
+            {rolePresets.map((preset) => (
               <option key={preset.id} value={preset.id}>
                 {preset.title} ({preset.category})
               </option>
@@ -1426,7 +1498,10 @@ const StaffAndTeachers = () => {
                         className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-semibold text-slate-900 focus:outline-none focus:border-[#4834b8]"
                       >
                         {availableRoles.map((preset) => (
-                          <option key={preset.id} value={preset.id}>{preset.title}</option>
+                          <option key={preset.id} value={preset.id}>
+                            {preset.title}
+                            {preset.isSchoolRole ? " (School role)" : ""}
+                          </option>
                         ))}
                       </select>
                     </div>
@@ -1443,6 +1518,11 @@ const StaffAndTeachers = () => {
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-600 leading-relaxed">{activeRolePreset.description}</p>
+                        {activeRolePreset.isSchoolRole && (
+                          <p className="text-[10.5px] text-indigo-700 leading-relaxed">
+                            Permissions follow this school role and stay in sync with Access Control → Role-Based Access.
+                          </p>
+                        )}
                         {roleAccessDiff.isCustomized && (
                           <div className="pt-1.5 border-t border-indigo-200/70 flex items-center justify-between gap-2 text-[11px]">
                             <span className="font-semibold text-emerald-800">
