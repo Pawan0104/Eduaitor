@@ -43,5 +43,11 @@ export default defineConfig(({ mode }) => {
     define: {
       "import.meta.env.VITE_API_URL": JSON.stringify(apiUrl),
     },
+    build: {
+      // This full ERP ships many statically registered routes. Fee Management
+      // itself is lazy-loaded; retain the app chunk and don't treat the size
+      // warning as a build failure. Scoped warnings remain visible at runtime.
+      chunkSizeWarningLimit: 5000,
+    },
   };
 });

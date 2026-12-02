@@ -52,7 +52,7 @@ export function FeeNewShell({
     return (
       <div className="w-full min-h-full bg-[#f4f6f9] text-slate-800">
         <div className="sticky top-0 z-20 flex flex-wrap items-center border-b border-slate-200 bg-white px-3 py-1.5 shadow-sm">
-          <nav className="flex w-full flex-wrap items-center gap-1">
+          <nav aria-label="Fee management sections" className="flex w-full flex-wrap items-center gap-1">
             {tabs.map((tab) => {
               const Icon = TAB_ICONS[tab.key] || Wallet;
               const isActive = active === tab.key;
@@ -61,6 +61,7 @@ export function FeeNewShell({
                   key={tab.key}
                   type="button"
                   onClick={() => onTab(tab.key)}
+                  aria-current={isActive ? "page" : undefined}
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap transition ${
                     isActive
                       ? "bg-[#4834b8] text-white"
@@ -150,7 +151,7 @@ export function FeeNewShell({
         </section>
       )}
 
-      <nav className="bg-white border border-slate-200 rounded-xl px-2 py-2 flex flex-wrap items-center gap-1">
+      <nav aria-label="Fee management sections" className="bg-white border border-slate-200 rounded-xl px-2 py-2 flex flex-wrap items-center gap-1">
         {tabs.map((tab) => {
           const Icon = TAB_ICONS[tab.key] || Wallet;
           const isActive = active === tab.key;
@@ -159,6 +160,7 @@ export function FeeNewShell({
               key={tab.key}
               type="button"
               onClick={() => onTab(tab.key)}
+              aria-current={isActive ? "page" : undefined}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer whitespace-nowrap transition ${
                 isActive
                   ? "bg-[#4834b8] text-white"
@@ -293,14 +295,19 @@ export function FeeNewPill({ children, tone = "slate" }) {
   );
 }
 
-export function FeeNewTable({ headers, children, minWidth = "min-w-[720px]" }) {
+export function FeeNewTable({
+  headers,
+  children,
+  minWidth = "min-w-[720px]",
+  ariaLabel = "Data table",
+}) {
   return (
     <div className="table-x-scroll">
-      <table className={`w-full ${minWidth} text-left text-xs`}>
+      <table aria-label={ariaLabel} className={`w-full ${minWidth} text-left text-xs`}>
         <thead className="bg-slate-50 text-[10px] text-slate-500">
           <tr>
             {headers.map((header) => (
-              <th key={header} className="px-3 py-2.5 font-semibold whitespace-nowrap">
+              <th scope="col" key={header} className="px-3 py-2.5 font-semibold whitespace-nowrap">
                 {header}
               </th>
             ))}
@@ -327,6 +334,7 @@ export function FeeNewModal({
       <div
         role="dialog"
         aria-modal="true"
+        aria-label={title}
         className={`w-full ${width} max-h-[90vh] overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl`}
       >
         <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
@@ -366,6 +374,7 @@ export function FeeNewPager({ page, totalPages, total, limit, onPage, onLimit })
           <>
             {" · "}
             <select
+              aria-label="Records per page"
               value={limit || 20}
               onChange={(event) => onLimit(Number(event.target.value))}
               className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] cursor-pointer"
@@ -379,7 +388,7 @@ export function FeeNewPager({ page, totalPages, total, limit, onPage, onLimit })
           </>
         )}
       </span>
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5" aria-label="Pagination">
         <FeeNewButton
           size="sm"
           disabled={current <= 1}
@@ -402,15 +411,24 @@ export function FeeNewPager({ page, totalPages, total, limit, onPage, onLimit })
 export function FeeNewState({ loading, empty, emptyText = "No records found." }) {
   if (loading) {
     return (
-      <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
-        <LoaderCircle size={15} className="animate-spin" /> Loading…
+      <div
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+        className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500"
+      >
+        <LoaderCircle size={15} className="animate-spin" aria-hidden="true" /> Loading…
       </div>
     );
   }
   if (empty) {
     return (
-      <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
-        <AlertCircle size={16} /> {emptyText}
+      <div
+        role="status"
+        aria-live="polite"
+        className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-400"
+      >
+        <AlertCircle size={16} aria-hidden="true" /> {emptyText}
       </div>
     );
   }
