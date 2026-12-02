@@ -869,8 +869,6 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
     });
   }
 
-  const visibleOverviewCards = overviewCards.slice(0, 4);
-
   // Reminders follow the same actor permissions as the module grid. A role
   // that cannot open a module must not see its alert or its navigation chip.
   const reminderToneClasses = {
@@ -942,40 +940,6 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
             Loading live school data…
           </p>
         )}
-        {visibleOverviewCards.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            {visibleOverviewCards.map((card) => {
-              const OverviewIcon = card.icon;
-              return (
-                <button
-                  key={card.id}
-                  type="button"
-                  data-testid={`overview-card-${card.id}`}
-                  onClick={() => navigateToModule(card.routeId, card.subTab)}
-                  className="bg-white border border-slate-200 hover:border-indigo-300 rounded-2xl p-4 text-left transition cursor-pointer"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      {card.title}
-                    </span>
-                    <OverviewIcon className={`w-4 h-4 ${card.iconTone}`} />
-                  </div>
-                  <div className="mt-2 flex items-baseline justify-between">
-                    <span className="text-2xl font-bold font-mono tabular-nums text-slate-900">
-                      {card.value}
-                    </span>
-                    <span
-                      className={`text-xs font-semibold ${card.detailTone}`}
-                    >
-                      {card.detail}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
         {/* Today's tasks & two-click quick actions — filtered by active role */}
         {(visibleTaskMetrics.length > 0 || quickActions.length > 0) && (
           <div
