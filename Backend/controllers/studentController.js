@@ -129,7 +129,14 @@ const deriveResidencePreferences = (safeBody, existing = {}) => {
     const transportId = transportProvided ? safeBody.transport : null;
 
     safeBody.hostelOpted = isHosteller;
-    safeBody.dayBoardingOpted = !isHosteller && isDayBoarder;
+    // The admission form only exposes Day Scholar / Hosteller, so a plain
+    // "Day Scholar" save must not wipe a day-boarding choice made on the fee
+    // desk. Explicit day-boarder types still set it, and hostel clears it.
+    safeBody.dayBoardingOpted = isHosteller
+      ? false
+      : isDayBoarder
+        ? true
+        : Boolean(existing.dayBoardingOpted);
     safeBody.transportOpted = isHosteller ? false : Boolean(transportId);
     if (isHosteller || !transportId) {
       safeBody.transport = null;
