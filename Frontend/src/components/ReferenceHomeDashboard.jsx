@@ -450,10 +450,12 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
 
   useEffect(() => {
     let cancelled = false;
-    setCounts(EMPTY_COUNTS);
-    setCountsLoading(true);
 
     const load = async () => {
+      if (cancelled) return;
+      setCounts(EMPTY_COUNTS);
+      setCountsLoading(true);
+
       const permissions = getEffectiveDashboardPermissions(
         activeRole.id,
         userOverrides,
@@ -572,10 +574,11 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
 
       if (can("fee_management") && !cancelled) {
         const defaultersRes = await api
-          .get("/fees/defaulters")
+          .get("/fee-new/reports", { params: { type: "defaulters" } })
           .catch(() => null);
         if (defaultersRes) {
-          nextCounts.feeDefaulters = extractList(defaultersRes.data).length;
+          const payload = defaultersRes.data?.data ?? defaultersRes.data;
+          nextCounts.feeDefaulters = extractList(payload).length;
         }
       }
 
@@ -1303,12 +1306,13 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
   );
 };
 
-export const HomeDashboardPage = ({ legacy: LegacyMenu, basePath }) => {
+export const HomeDashboardPage = ({ legacy, basePath }) => {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
 
   if (searchParams.get("view") === "menus") {
+    const LegacyMenu = legacy;
     return <LegacyMenu />;
   }
 

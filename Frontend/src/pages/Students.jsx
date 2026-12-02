@@ -665,15 +665,18 @@ const Students = () => {
     const metaRaw = quickFee.meta?.data ?? quickFee.meta ?? {};
     const structures = feeNewList(metaRaw.structures, []);
     const groups = feeNewList(metaRaw.groups, []);
+    const studentGroups = feeNewList(metaRaw.studentGroups, []);
     const classes = feeNewList(metaRaw.classes, []);
     const studentClassId = feeIdOf(drawerStudent?.classId);
 
     const structureLabel = (structure) => {
       if (!structure) return "";
       const target =
-        structure?.targetType === "group"
-          ? `Group: ${labelFor(groups, structure?.groupId)}`
-          : `Class: ${labelFor(classes, structure?.classId)}`;
+        structure?.targetType === "studentGroup"
+          ? `Student group: ${labelFor(studentGroups, structure?.studentGroupId)}`
+          : structure?.targetType === "group"
+            ? `Group: ${labelFor(groups, structure?.groupId)}`
+            : `Class: ${labelFor(classes, structure?.classId)}`;
       return `${structure.name || "Fee Structure"}${
         structure.academicYear ? ` · ${structure.academicYear}` : ""
       } · ${target}`;
@@ -684,6 +687,12 @@ const Students = () => {
         (structure) =>
           structure?.targetType === "class" &&
           feeIdOf(structure?.classId) === studentClassId,
+      ) ||
+      structures.find(
+        (structure) =>
+          structure?.targetType === "studentGroup" &&
+          feeIdOf(structure?.studentGroupId) ===
+            feeIdOf(drawerStudent?.studentGroupId),
       ) ||
       structures.find((structure) => {
         if (structure?.targetType !== "group") return false;
@@ -739,7 +748,11 @@ const Students = () => {
       currentStructureName: structureLabel(currentStructure),
       assignedStructureName,
     };
-  }, [quickFee, drawerStudent?.classId]);
+  }, [
+    quickFee,
+    drawerStudent?.classId,
+    drawerStudent?.studentGroupId,
+  ]);
 
   /* ---------------- data loading ---------------- */
 
