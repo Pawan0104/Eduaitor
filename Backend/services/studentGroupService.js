@@ -816,11 +816,22 @@ export async function updateStudentPreferences(req, studentId, body = {}) {
   if (!student) throw notFound("Student not found");
 
   const prefs = parsePreferences(body, student);
+  // Keep the student record's residence type in step with the fee desk's
+  // choices. Without this a hostel choice made on the fee desk would be
+  // silently reverted by the next admission-form save ("Day Scholar").
+  const studentType = prefs.hostelOpted
+    ? "Hosteller"
+    : prefs.dayBoardingOpted
+      ? "Day Boarder"
+      : ["Hosteller", "Boarder", "Day Boarder"].includes(student.studentType)
+        ? "Day Scholar"
+        : student.studentType || "Day Scholar";
   await Student.updateOne(
     { _id: student._id, schoolId },
     {
       $set: {
         ...prefs,
+        studentType,
         groupPreferencesConfirmed: true,
       },
     },
@@ -1030,8 +1041,16 @@ export async function syncStudentServiceEnrollments(req, student = {}) {
     .setOptions({ skipSession: true })
     .lean();
 
-  const hasActive = (type) =>
-    activeEnrollments.some((doc) => doc.type === type);
+  const manualTypes = new Set(
+    activeEnrollments
+      .filter((doc) => doc.referenceNo !== AUTO_ENROLLMENT_REFERENCE)
+      .map((doc) => doc.type),
+  );
+  const autoEnrollmentFor = (type) =>
+    activeEnrollments.find(
+      (doc) =>
+        doc.type === type && doc.referenceNo === AUTO_ENROLLMENT_REFERENCE,
+    ) || null;
 
   const rawStart = student.admissionDate
     ? new Date(student.admissionDate)
@@ -1041,8 +1060,32 @@ export async function syncStudentServiceEnrollments(req, student = {}) {
   let created = 0;
   let closed = 0;
 
+  /**
+   * Ensure an active enrollment exists for a service. Manual enrollments are
+   * authoritative and never touched. An existing auto enrollment is updated in
+   * place (route / start date) instead of being closed and recreated, so due
+   * generation keeps the same proration window.
+   */
   const ensureEnrollment = async (type, details = {}) => {
-    if (hasActive(type)) return;
+    if (manualTypes.has(type)) return;
+    const existing = autoEnrollmentFor(type);
+    if (existing) {
+      const update = {};
+      if (
+        details.route !== undefined &&
+        String(existing.route || "") !== String(details.route || "")
+      ) {
+        update.route = details.route;
+      }
+      if (!existing.startDate && startDate) update.startDate = startDate;
+      if (Object.keys(update).length) {
+        await FeeNewServiceEnrollment.updateOne(
+          { _id: existing._id, schoolId },
+          { $set: update },
+        ).setOptions({ skipSession: true });
+      }
+      return;
+    }
     await FeeNewServiceEnrollment.create({
       schoolId,
       academicYear,

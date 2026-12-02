@@ -99,7 +99,7 @@ const toBool = (value) =>
  * day-boarder values). We only derive transport for students who are not
  * hostellers, mirroring the form which disables transport for hostellers.
  */
-const deriveResidencePreferences = (safeBody, existing = {}) => {
+export const deriveResidencePreferences = (safeBody, existing = {}) => {
   const hasStudentTypeField = safeBody.studentType !== undefined;
   const rawType = hasStudentTypeField
     ? safeBody.studentType
@@ -140,6 +140,17 @@ const deriveResidencePreferences = (safeBody, existing = {}) => {
     safeBody.transportOpted = isHosteller ? false : Boolean(transportId);
     if (isHosteller || !transportId) {
       safeBody.transport = null;
+    }
+    // The fee desk can opt a student into transport without a route. A plain
+    // "Day Scholar" save from the admission form has no way to express that
+    // opt, so keep it rather than silently closing the transport enrollment.
+    if (
+      !isHosteller &&
+      !transportId &&
+      existing.transportOpted === true &&
+      !existing.transport
+    ) {
+      safeBody.transportOpted = true;
     }
     return;
   }
