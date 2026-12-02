@@ -120,7 +120,7 @@ export const SUB_MODULES = [
   { id: "transport.drivers", label: "Driver Manage", module: "transport", routes: ["/school/transport-driver", "/staff/transport-driver"], api: ["/transport/driver/*"] },
   { id: "transport.stops", label: "Stop Manage", module: "transport", routes: ["/school/transport-stop", "/staff/transport-stop"], api: ["/transport/stop/*"] },
   { id: "transport.attendants", label: "Attendant Manage", module: "transport", routes: ["/school/transport-attendant", "/staff/transport-attendant"], api: ["/transport/attendant/*"] },
-  { id: "transport.vendors", label: "Vendor Manage", module: "transport", routes: ["/school/transport-vendor", "/staff/transport-vendor"], api: ["/transport/vendor/*"] },
+  { id: "transport.vendors", label: "Vendor Manage", module: "transport", routes: ["/school/transport-vendor", "/staff/transport-vendor"], api: ["/transport/vendors", "/transport/vendors/*"] },
   { id: "transport.gps", label: "GPS Tracking", module: "gpsTracking", routes: ["/school/transport-gps"], api: ["/transport/gps/*"] },
 
   // â”€â”€ Library, hostel, commerce, blogs, marketing, house â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

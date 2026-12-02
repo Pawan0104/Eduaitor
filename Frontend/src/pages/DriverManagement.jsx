@@ -4,7 +4,6 @@ import { FaPlus, FaTrash, FaEdit, FaEye, FaIdCard } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { FaArrowLeft } from "react-icons/fa";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
 import DummyFillBar from "../components/DummyFill.jsx";
 import { createDummyImageFile } from "../components/DummyFill.js";
 
@@ -24,9 +23,7 @@ const EMPTY_FORM = {
 
 const DriverManagement = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const basePath = user?.role === "staff_admin" ? "/staff" : "/school";
   const isMobile = window.innerWidth <= 768;
   const [drivers, setDrivers] = useState([]);
   const [loading, setLoading] = useState(true);

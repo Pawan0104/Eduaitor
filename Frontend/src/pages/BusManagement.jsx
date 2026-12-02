@@ -119,7 +119,7 @@ const BusManagement = () => {
 
       setDrivers(d.data.data || []);
       setRoutes(r.data.data || []);
-    } catch (err) {
+    } catch {
       toast.error("Failed to load drivers/routes");
     }
   };
