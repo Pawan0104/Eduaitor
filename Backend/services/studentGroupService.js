@@ -541,29 +541,34 @@ export async function findApplicablePublishedStructure({
     status: "Published",
   };
 
-  if (student.studentGroupId) {
+  // `student` may come from a populated query (classId/studentGroupId are
+  // documents) or a plain one (ObjectIds). Always compare by id.
+  const studentGroupId = student.studentGroupId?._id || student.studentGroupId;
+  const classId = student.classId?._id || student.classId;
+
+  if (studentGroupId) {
     const groupStructure = await FeeNewStructureVersion.findOne({
       ...base,
       targetType: "studentGroup",
-      studentGroupId: student.studentGroupId,
+      studentGroupId,
     })
       .sort({ version: -1 })
       .lean();
     if (groupStructure) return groupStructure;
   }
 
-  if (student.classId) {
+  if (classId) {
     const classStructure = await FeeNewStructureVersion.findOne({
       ...base,
       targetType: "class",
-      classId: student.classId,
+      classId,
     })
       .sort({ version: -1 })
       .lean();
     if (classStructure) return classStructure;
 
     const feeGroups = await FeeNewGroup.find(
-      { schoolId, active: true, classIds: student.classId },
+      { schoolId, active: true, classIds: classId },
       "_id",
     ).lean();
     if (feeGroups.length) {
@@ -617,7 +622,7 @@ export async function applyPublishedFeeMapping(req, student) {
   if (!assignment) {
     assignment = await createAssignment(req, {
       studentId: student._id,
-      classId: student.classId,
+      classId: student.classId?._id || student.classId,
       structureVersionId: structure._id,
       optionalHeadIds: [],
       discounts: [],
