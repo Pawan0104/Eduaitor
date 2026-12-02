@@ -739,7 +739,7 @@ const Students = () => {
       currentStructureName: structureLabel(currentStructure),
       assignedStructureName,
     };
-  }, [quickFee, drawerStudent?._id]);
+  }, [quickFee, drawerStudent?.classId]);
 
   /* ---------------- data loading ---------------- */
 
@@ -981,45 +981,45 @@ const Students = () => {
   const activeBadges = useMemo(() => {
     const items = [];
     if (search) {
-      items.push({ key: "search", label: `Search: ${search}`, clear: () => { setSearchDraft(""); setSearch(""); } });
+      items.push({ key: "search", label: `Search: ${search}`, clear: () => { setSearchDraft(""); setSearch(""); setPage(1); } });
     }
     if (status !== "Active") {
-      items.push({ key: "status", label: `Status: ${status}`, clear: () => setStatus("Active") });
+      items.push({ key: "status", label: `Status: ${status}`, clear: () => { setStatus("Active"); setPage(1); } });
     }
     if (admStatus !== "All") {
-      items.push({ key: "adm", label: `Adm: ${admStatus}`, clear: () => setAdmStatus("All") });
+      items.push({ key: "adm", label: `Adm: ${admStatus}`, clear: () => { setAdmStatus("All"); setPage(1); } });
     }
     if (selectedClassName) {
-      items.push({ key: "class", label: `Class: ${selectedClassName}`, clear: () => setClassId("") });
+      items.push({ key: "class", label: `Class: ${selectedClassName}`, clear: () => { setClassId(""); setPage(1); } });
     }
     if (selectedSectionName) {
-      items.push({ key: "section", label: `Section: ${selectedSectionName}`, clear: () => setSectionId("") });
+      items.push({ key: "section", label: `Section: ${selectedSectionName}`, clear: () => { setSectionId(""); setPage(1); } });
     }
     if (gender) {
-      items.push({ key: "gender", label: `Gender: ${gender}`, clear: () => setGender("") });
+      items.push({ key: "gender", label: `Gender: ${gender}`, clear: () => { setGender(""); setPage(1); } });
     }
     if (category) {
-      items.push({ key: "category", label: `Category: ${category}`, clear: () => setCategory("") });
+      items.push({ key: "category", label: `Category: ${category}`, clear: () => { setCategory(""); setPage(1); } });
     }
     if (chips.enrollType) {
       items.push({
         key: "enroll",
         label: chips.enrollType === "New" ? "New students" : "Promoted students",
-        clear: () => setChips((prev) => ({ ...prev, enrollType: "" })),
+        clear: () => { setChips((prev) => ({ ...prev, enrollType: "" })); setPage(1); },
       });
     }
     if (chips.facility) {
       items.push({
         key: "facility",
         label: chips.facility,
-        clear: () => setChips((prev) => ({ ...prev, facility: "" })),
+        clear: () => { setChips((prev) => ({ ...prev, facility: "" })); setPage(1); },
       });
     }
     if (chips.feeDue) {
       items.push({
         key: "feeDue",
         label: "Fee due",
-        clear: () => setChips((prev) => ({ ...prev, feeDue: false })),
+        clear: () => { setChips((prev) => ({ ...prev, feeDue: false })); setPage(1); },
       });
     }
     return items;

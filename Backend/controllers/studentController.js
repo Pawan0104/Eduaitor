@@ -1279,7 +1279,10 @@ export const getStudents = async (req, res) => {
 
     // Facility: school transport or active hostel residency.
     if (facility === "Transport") {
-      filter.transport = { $ne: null };
+      // `$ne: null` also matches missing fields in MongoDB. Require a real
+      // transport value so legacy unassigned students cannot appear filtered
+      // in as transport users.
+      filter.transport = { $ne: null, $exists: true, $nin: [null, ""] };
     } else if (facility === "Boarding") {
       const residentIds = await HostelResident.find({
         schoolId,
@@ -1439,7 +1442,7 @@ export const getStudentDirectoryStats = async (req, res) => {
               { $count: "n" },
             ],
             feeDue: [{ $match: { totalDue: { $gt: 0 } } }, { $count: "n" }],
-            transport: [{ $match: { transport: { $ne: null } } }, { $count: "n" }],
+            transport: [{ $match: { transport: { $ne: null, $exists: true, $nin: [null, ""] } } }, { $count: "n" }],
           },
         },
       ],

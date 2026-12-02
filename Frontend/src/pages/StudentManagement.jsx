@@ -686,20 +686,6 @@ const DUMMY_DOCUMENT_FIELDS = [
   "lastMarksheet",
 ];
 
-const createExtraDocument = () => {
-  const uniqueSuffix = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
-  return {
-    id:
-      typeof crypto !== "undefined" && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `extra-${uniqueSuffix}`,
-    fieldName: `extraDocument_${uniqueSuffix}`,
-    label: "",
-    file: null,
-    existingUrl: null,
-  };
-};
-
 const DUMMY_SECTION_HINTS = {
   builtin_1:
     "name, date of birth, gender, religion, category and admission date",
@@ -911,29 +897,6 @@ const StudentManagement = () => {
 
   const isMobile = window.innerWidth <= 768;
 
-  const addExtraDocument = () => {
-    setForm((prev) => ({
-      ...prev,
-      extraDocuments: [...prev.extraDocuments, createExtraDocument()],
-    }));
-  };
-
-  const updateExtraDocument = (id, updates) => {
-    setForm((prev) => ({
-      ...prev,
-      extraDocuments: prev.extraDocuments.map((doc) =>
-        doc.id === id ? { ...doc, ...updates } : doc,
-      ),
-    }));
-  };
-
-  const removeExtraDocument = (id) => {
-    setForm((prev) => ({
-      ...prev,
-      extraDocuments: prev.extraDocuments.filter((doc) => doc.id !== id),
-    }));
-  };
-
   const calcAmount = (amount) => {
     let value;
 
@@ -953,12 +916,15 @@ const StudentManagement = () => {
     return Number(value).toFixed(2);
   };
 
-  const calcBusFeeAmount = (amount) =>
-    Number(form.busFeeFrequency === "quarterly" ? amount / 3 : amount).toFixed(
-      2,
-    );
+  const calcBusFeeAmount = useCallback(
+    (amount) =>
+      Number(form.busFeeFrequency === "quarterly" ? amount / 3 : amount).toFixed(
+        2,
+      ),
+    [form.busFeeFrequency],
+  );
 
-  const isBusFeeComponent = (fee) => {
+  const isBusFeeComponent = useCallback((fee) => {
     const feeName = fee?.name?.toLowerCase() || "";
     const category = String(fee?.category || "").toLowerCase();
     const serviceType = String(fee?.serviceType || "").toLowerCase();
@@ -969,25 +935,34 @@ const StudentManagement = () => {
       feeName.includes("transport fee") ||
       feeName.includes("bus transport")
     );
-  };
+  }, []);
 
-  const isOptionalFeeSelected = (fee) => {
-    // Service-linked heads require a matching student service, even when the
-    // structure itself marks the head as mandatory.
-    if (isBusFeeComponent(fee)) {
-      return Boolean(
-        form.transportOpted ||
-          form.transport ||
-          (form.useTransport && form.transport),
-      );
-    }
+  const isOptionalFeeSelected = useCallback(
+    (fee) => {
+      // Service-linked heads require a matching student service, even when the
+      // structure itself marks the head as mandatory.
+      if (isBusFeeComponent(fee)) {
+        return Boolean(
+          form.transportOpted ||
+            form.transport ||
+            (form.useTransport && form.transport),
+        );
+      }
 
-    if (!fee?.isOptional) {
-      return true;
-    }
+      if (!fee?.isOptional) {
+        return true;
+      }
 
-    return (form.selectedOptionalFees || []).includes(String(fee._id));
-  };
+      return (form.selectedOptionalFees || []).includes(String(fee._id));
+    },
+    [
+      form.transportOpted,
+      form.transport,
+      form.useTransport,
+      form.selectedOptionalFees,
+      isBusFeeComponent,
+    ],
+  );
 
   const getDisplayAmount = (fee) => {
     const amount = Number(fee?.amount) || 0;
@@ -1004,22 +979,25 @@ const StudentManagement = () => {
     return calcAmount(amount);
   };
 
-  const getIncludedAnnualTotal = () =>
-    feeStructure.reduce((sum, fee) => {
-      if (isOptionalFeeSelected(fee)) {
-        if (isBusFeeComponent(fee)) {
-          if (form.busFeeFrequency === "quarterly" && !form.busFeeQuarter) {
-            return sum;
+  const getIncludedAnnualTotal = useCallback(
+    () =>
+      feeStructure.reduce((sum, fee) => {
+        if (isOptionalFeeSelected(fee)) {
+          if (isBusFeeComponent(fee)) {
+            if (form.busFeeFrequency === "quarterly" && !form.busFeeQuarter) {
+              return sum;
+            }
+
+            return sum + Number(calcBusFeeAmount(fee.amount));
           }
 
-          return sum + Number(calcBusFeeAmount(fee.amount));
+          return sum + (Number(fee.amount) || 0);
         }
 
-        return sum + (Number(fee.amount) || 0);
-      }
-
-      return sum;
-    }, 0);
+        return sum;
+      }, 0),
+    [feeStructure, form, isBusFeeComponent, isOptionalFeeSelected, calcBusFeeAmount],
+  );
 
   const normalizeFeeFrequency = (value) =>
     ["monthly", "quarterly", "half-yearly", "annually"].includes(value)
@@ -1072,7 +1050,7 @@ const StudentManagement = () => {
     return () => {
       cancelled = true;
     };
-  }, [form.classId, form.sectionId, step, isEdit, isSinglePage]);
+  }, [form.classId, form.sectionId, step, isEdit, isSinglePage, markBaseline]);
 
   /* FETCH CLASSES & STREAMS — refreshed on focus and after wizard changes */
   const refreshAcademicOptions = useCallback(async () => {
@@ -1167,7 +1145,7 @@ const StudentManagement = () => {
     ) {
       setForm((prev) => ({ ...prev, sectionId: "" }));
     }
-  }, [form.classId, classes]);
+  }, [form.classId, form.sectionId, classes]);
 
   /* FETCH FEE STRUCTURE */
   useEffect(() => {
@@ -1297,7 +1275,7 @@ const StudentManagement = () => {
     return () => {
       cancelled = true;
     };
-  }, [isEdit]);
+  }, [isEdit, markBaseline]);
 
   /* PREFILL FROM LEAD (legacy/direct — prefer registration when present) */
   useEffect(() => {
@@ -2085,6 +2063,10 @@ const StudentManagement = () => {
     const totalFee = Number(annual.toFixed(2));
     const finalFee = Number(Math.max(0, final).toFixed(2));
     setForm((prev) => {
+      if (prev.totalFee === totalFee && prev.finalFee === finalFee) {
+        markBaseline({ totalFee, finalFee });
+        return prev;
+      }
       markBaseline({ totalFee, finalFee });
       return { ...prev, totalFee, finalFee };
     });
@@ -2098,9 +2080,14 @@ const StudentManagement = () => {
     form.selectedOptionalFees,
     form.busFeeFrequency,
     form.busFeeQuarter,
+    getIncludedAnnualTotal,
+    markBaseline,
   ]);
 
-  const isDirty = () => !formsEqual(form, baselineFormRef.current);
+  const isDirty = useCallback(
+    () => !formsEqual(form, baselineFormRef.current),
+    [form],
+  );
 
   const enforceRequiredFields =
     String(form.confirmationStatus || "").trim() === "Confirmed";
@@ -2677,7 +2664,7 @@ const StudentManagement = () => {
     window.addEventListener("beforeunload", handleBeforeUnload);
 
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [form]);
+  }, [isDirty]);
 
   return (
     <AdmissionFieldsContext.Provider
@@ -3902,19 +3889,13 @@ const PHOTO_FIELD_NAMES = new Set([
 const File = ({ label, name, onChange, existingUrl, error }) => {
   const meta = useAdmissionField(name);
   const enforceRequired = useEnforceRequired();
-  const [preview, setPreview] = useState(existingUrl || null);
+  const [localPreview, setLocalPreview] = useState(null);
   const [localFile, setLocalFile] = useState(false);
+  const preview = localFile ? localPreview : existingUrl || null;
   const isPhotoField = PHOTO_FIELD_NAMES.has(name);
   const accept = isPhotoField
     ? "image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
     : "image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf";
-
-  useEffect(() => {
-    // When edit form loads docs async, show existing URL (unless user picked a new file)
-    if (!localFile) {
-      setPreview(existingUrl || null);
-    }
-  }, [existingUrl, localFile]);
 
   const handlePreview = (e) => {
     const file = e.target.files[0];
@@ -3949,23 +3930,23 @@ const File = ({ label, name, onChange, existingUrl, error }) => {
       return;
     }
 
-    if (preview && preview.startsWith("blob:")) {
-      URL.revokeObjectURL(preview);
+    if (localPreview && localPreview.startsWith("blob:")) {
+      URL.revokeObjectURL(localPreview);
     }
 
     const objectUrl = URL.createObjectURL(file);
     setLocalFile(true);
-    setPreview(objectUrl);
+    setLocalPreview(objectUrl);
     onChange(e);
   };
 
   useEffect(() => {
     return () => {
-      if (preview && preview.startsWith("blob:")) {
-        URL.revokeObjectURL(preview);
+      if (localPreview && localPreview.startsWith("blob:")) {
+        URL.revokeObjectURL(localPreview);
       }
     };
-  }, [preview]);
+  }, [localPreview]);
 
   const isImage =
     preview &&
