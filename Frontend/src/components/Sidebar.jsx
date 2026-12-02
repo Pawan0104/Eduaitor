@@ -231,7 +231,7 @@ const searchParamsEqual = (currentSearch = "", targetPath = "") => {
 
 // ── WORK-BASED NAVIGATION GROUPS ──────────────────────────────────────────────
 // Group headings and order mirror http://localhost:3000/ exactly. Groups start
-// expanded so every allowed menu item stays visible.
+// expanded; menu submenus stay collapsed until opened.
 const WORK_GROUPS = [
   { key: "core", label: "Core & Administration" },
   { key: "attendance", label: "ATTENDANCE" },
@@ -497,9 +497,14 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
   const location = useLocation();
   const [upgradePopup, setUpgradePopup] = useState(null); // stores { moduleName }
   const [collapsedGroups, setCollapsedGroups] = useState({});
+  // Main menu items are shown first; submenus stay collapsed until opened.
+  const [expandedSubmenus, setExpandedSubmenus] = useState({});
 
   const toggleGroup = (key) =>
     setCollapsedGroups((state) => ({ ...state, [key]: !state[key] }));
+
+  const toggleSubmenu = (key) =>
+    setExpandedSubmenus((state) => ({ ...state, [key]: !state[key] }));
 
   const role = user?.role;
 
@@ -1568,7 +1573,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     return { ...group, items };
   }).filter((group) => group.items.length > 0);
 
-  /** Renders one menu item (with any child links shown directly beneath it). */
+  /** Renders one main menu item; submenus are collapsed until opened. */
   const renderMenuItem = (item, index) => {
     const isSubscribed = hasModule(item.module);
     const isParentActive = item.children?.some(
@@ -1579,12 +1584,16 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       : isParentActive
         ? "active"
         : "default";
+    const hasChildren = Boolean(item.children?.length);
+    const menuKey = `${groupKeyForItem(item)}-${item.name || index}`;
 
-    if (item.children) {
-      // Only group headers that own a path navigate; active-only groups stay labels.
+    if (hasChildren) {
+      // Parents with their own path still navigate; a separate arrow toggles
+      // submenus so submenu-only parents can expand without a dead click.
       const parentInteractive = isSubscribed && Boolean(item.path);
+      const expanded = Boolean(expandedSubmenus[menuKey]);
       return (
-        <div key={`${groupKeyForItem(item)}-${item.name || index}`}>
+        <div key={menuKey}>
           <div
             data-testid={item.testId}
             onClick={
@@ -1615,16 +1624,27 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
                 className="shrink-0 text-slate-400 opacity-60"
               />
             ) : (
-              <ChevronRight
-                size={14}
-                strokeWidth={2}
-                className="shrink-0 text-slate-300"
-                aria-hidden="true"
-              />
+              <button
+                type="button"
+                aria-label={`${expanded ? "Collapse" : "Expand"} ${tn(item.name)} submenu`}
+                aria-expanded={expanded}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  toggleSubmenu(menuKey);
+                }}
+                className="flex shrink-0 cursor-pointer items-center justify-center rounded p-1 text-slate-400 transition-colors hover:bg-white/60 hover:text-slate-700"
+              >
+                <ChevronDown
+                  size={14}
+                  strokeWidth={2}
+                  className={`transition-transform ${expanded ? "" : "-rotate-90"}`}
+                  aria-hidden="true"
+                />
+              </button>
             )}
           </div>
 
-          {isSubscribed && (
+          {isSubscribed && expanded && (
             <div className="ml-3 mt-0.5 space-y-0.5 pl-2">
               {item.children
                 .filter((child) => !child.module || hasModule(child.module))
