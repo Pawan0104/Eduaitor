@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { RefreshCw } from "lucide-react";
@@ -8,17 +8,17 @@ import { readStoredSession } from "../lib/academicSession";
 import { feeNewApi, feeNewList } from "../lib/feeNewApi";
 import { SUBMODULE_BY_ID } from "../constants/submodules";
 import { FeeNewButton, FeeNewShell, FeeNewState } from "../components/FeeNewUI";
-import FeeNewOverview from "../components/FeeNewOverview";
-import FeeNewConfiguration from "../components/FeeNewConfiguration";
+const FeeNewOverview = lazy(() => import("../components/FeeNewOverview"));
+const FeeNewConfiguration = lazy(() => import("../components/FeeNewConfiguration"));
 import {
   COLLECTION_SCREENS,
   CONFIG_SCREENS,
   STUDENT_FEE_SCREENS,
 } from "../components/FeeNewConstants";
-import FeeNewStudentFees from "../components/FeeNewStudentFees";
-import FeeNewCollection from "../components/FeeNewCollection";
-import FeeNewReports from "../components/FeeNewReports";
-import FeeNewAudit from "../components/FeeNewAudit";
+const FeeNewStudentFees = lazy(() => import("../components/FeeNewStudentFees"));
+const FeeNewCollection = lazy(() => import("../components/FeeNewCollection"));
+const FeeNewReports = lazy(() => import("../components/FeeNewReports"));
+const FeeNewAudit = lazy(() => import("../components/FeeNewAudit"));
 
 const TABS = [
   { key: "overview", label: "Overview" },
@@ -210,7 +210,9 @@ export default function FeeManagementNew() {
         </FeeNewButton>
       }
     >
-      {renderScreen()}
+      <React.Suspense fallback={<FeeNewState loading empty={false} />}>
+        {renderScreen()}
+      </React.Suspense>
     </FeeNewShell>
   );
 }

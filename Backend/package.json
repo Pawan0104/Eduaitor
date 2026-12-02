@@ -15,7 +15,8 @@
     "verify:fee-collect": "node scripts/verify-fee-collect-payloads.mjs",
     "verify:fee-refund": "node scripts/verify-fee-refund-approval.mjs",
     "verify:fee-parity": "node scripts/verify-fee-new-parity.mjs",
-    "verify:student-groups": "node scripts/verify-student-group-automation.mjs"
+    "verify:student-groups": "node scripts/verify-student-group-automation.mjs",
+    "migrate:fee-legacy": "node scripts/migrate-fee-legacy-to-fee-new.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

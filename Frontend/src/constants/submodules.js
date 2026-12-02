@@ -15,6 +15,13 @@ export const SUB_MODULES = [
   { id: "settings.school", label: "School Settings", module: null, routes: ["/school/settings"], api: ["/schools/me/branding", "/schools/me/profile"] },
   // â”€â”€ Finance & Office (reference desk) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   { id: "finance.feeManagementNew", label: "Fee Management", module: "fees", routes: ["/school/fee-management-new", "/school/fee-management", "/school/fees", "/school/fee-structure", "/school/fee-collection", "/school/fee-history", "/staff/fee-management-new", "/staff/fees", "/staff/fee-history"], api: ["/fee-new/*", "/fee-structure/*"] },
+  { id: "finance.fee.view", label: "Fee · View", module: "fees", routes: [], api: ["/fee-new/*"] },
+  { id: "finance.fee.configure", label: "Fee · Configure", module: "fees", routes: [], api: ["/fee-new/*"] },
+  { id: "finance.fee.assign", label: "Fee · Assign", module: "fees", routes: [], api: ["/fee-new/*"] },
+  { id: "finance.fee.approve", label: "Fee · Approve", module: "fees", routes: [], api: ["/fee-new/*"] },
+  { id: "finance.fee.collect", label: "Fee · Collect", module: "fees", routes: [], api: ["/fee-new/*"] },
+  { id: "finance.fee.refund", label: "Fee · Refund", module: "fees", routes: [], api: ["/fee-new/*"] },
+  { id: "finance.fee.audit", label: "Fee · Audit", module: "fees", routes: [], api: ["/fee-new/*"] },
   { id: "finance.schoolCommerce", label: "School Commerce", module: "commerce", routes: ["/school/commerce-suite"], api: ["/commerce/*"] },
   { id: "finance.certificates", label: "Certificates & TC", module: "certificates", routes: ["/school/certificates"], api: ["/certificates/*"] },
   { id: "finance.documents", label: "Student Documents", module: "documents", routes: ["/school/documents"], api: ["/students/documents/*"] },

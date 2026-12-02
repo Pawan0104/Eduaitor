@@ -12,6 +12,13 @@ const FEE_NEW_ACCEPTED_IDS = [
   "finance.feeManagementNew",
   "finance.feeManagementMerged",
   "finance.feeManagement",
+  "finance.fee.view",
+  "finance.fee.configure",
+  "finance.fee.assign",
+  "finance.fee.approve",
+  "finance.fee.collect",
+  "finance.fee.refund",
+  "finance.fee.audit",
   "fees.structure",
   "fees.collection",
   "fees.history",
@@ -37,7 +44,9 @@ export const expandSubmoduleIds = (modulePermissions = [], explicit = null) => {
 
   const selected = asArray(explicit)
     .map((id) => {
-      if (FEE_NEW_ACCEPTED_IDS.includes(id)) return "finance.feeManagementNew";
+      if (FEE_NEW_ACCEPTED_IDS.includes(id) && !id.startsWith("finance.fee.")) {
+        return "finance.feeManagementNew";
+      }
       return id;
     });
   if (selected.length === 0) return derived;

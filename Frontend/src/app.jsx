@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import Login from "./components/Login";
 import ForgotPassword from "./pages/ForgotPassword";
@@ -16,7 +17,7 @@ import SchoolDetail from "./pages/SchoolDetail";
 import AddSchool from "./pages/AddSchool";
 import FeeReceipt from "./pages/FeeReceipt";
 import FinancialReport from "./pages/FinancialReport";
-import FeeManagementNew from "./pages/FeeManagementNew";
+const FeeManagementNew = lazy(() => import("./pages/FeeManagementNew"));
 import SchoolCommerce from "./pages/SchoolCommerce";
 
 import SchoolMenu from "./pages/SchoolMenu";
@@ -170,7 +171,8 @@ const HomeRedirect = () => {
 const App = () => {
   return (
     <div className="bg-[rgb(var(--bg))] text-[rgb(var(--text))] min-h-screen">
-      <Routes>
+      <Suspense fallback={null}>
+        <Routes>
         {/* Public blog detail — no auth needed */}
         <Route path="/blogs/:id" element={<BlogDetail />} />
 
@@ -645,7 +647,8 @@ const App = () => {
 
         {/* Default redirect */}
         <Route path="*" element={<HomeRedirect />} />
-      </Routes>
+        </Routes>
+      </Suspense>
     </div>
   );
 };
