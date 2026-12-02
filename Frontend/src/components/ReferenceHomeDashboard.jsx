@@ -901,6 +901,10 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
     });
   }
 
+  const roleManagementPath = basePath?.startsWith("/staff")
+    ? "/staff/staff-roles"
+    : "/school/staff-roles";
+
   const navigateToModule = (routeId, subTab) => {
     navigate(
       resolveDashboardPath({
@@ -941,7 +945,9 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
           </p>
         )}
         {/* Today's tasks & two-click quick actions — filtered by active role */}
-        {(visibleTaskMetrics.length > 0 || quickActions.length > 0) && (
+        {(visibleTaskMetrics.length > 0 ||
+          quickActions.length > 0 ||
+          canManageAccessControl) && (
           <div
             data-testid="home-todays-tasks-bar"
             className="bg-white border border-slate-200 rounded-xl p-4 space-y-3"
@@ -955,6 +961,17 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
                   Start any daily teaching or school office task in one click — no technical setup needed.
                 </p>
               </div>
+              {canManageAccessControl && (
+                <button
+                  type="button"
+                  data-testid="home-manage-role-cards"
+                  onClick={() => navigate(roleManagementPath)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-[#4834b8]"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Manage role-based cards
+                </button>
+              )}
               {visibleTaskMetrics.length > 0 && (
                 <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 font-mono tabular-nums">
                   {visibleTaskMetrics.map((metric, index) => (
