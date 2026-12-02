@@ -105,6 +105,7 @@ const RouteManagement = () => {
       stopsList: Array.isArray(route.stopsList)
         ? route.stopsList.join(", ")
         : route.stopsList || "",
+      status: route.status || "Active",
     });
     setFormModal(true);
   };
@@ -549,10 +550,28 @@ const RouteFormModal = ({
     },
   ];
 
-  const availableBuses = buses.filter((b) => {
-    const assignedRoute = typeof b.route === "object" ? b.route?._id : b.route;
-    return !assignedRoute || assignedRoute === form._id;
-  });
+  const busRouteInfo = (bus) => {
+    const route =
+      bus?.route && typeof bus.route === "object" ? bus.route : null;
+    const routeId =
+      route?._id || (typeof bus?.route === "string" ? bus.route : "");
+    return {
+      routeId: routeId ? String(routeId) : "",
+      routeName: route?.name || (routeId ? "another route" : ""),
+    };
+  };
+
+  // Every bus can be selected. A bus already on another route is moved here on
+  // save instead of being hidden, which previously left the dropdown empty once
+  // all buses were assigned.
+  const availableBuses = buses;
+  const selectedBus = buses.find(
+    (bus) => String(bus._id) === String(form.bus),
+  );
+  const selectedBusRoute = selectedBus ? busRouteInfo(selectedBus) : null;
+  const selectedBusOnOtherRoute =
+    selectedBusRoute?.routeId &&
+    selectedBusRoute.routeId !== String(form._id || "");
 
   const busIdOf = (driver) =>
     (typeof driver.bus === "object" ? driver.bus?._id : driver.bus) || "";
@@ -626,12 +645,30 @@ const RouteFormModal = ({
               className="w-full border rounded-lg px-3 py-2 text-sm text-[rgb(var(--text))] bg-[rgb(var(--surface))]"
             >
               <option value="" className="text-[rgb(var(--text))] bg-[rgb(var(--surface))]">Select Bus</option>
-              {availableBuses.map((b) => (
-                <option key={b._id} value={b._id} className="text-[rgb(var(--text))] bg-[rgb(var(--surface))]">
-                  {b.busId}
-                </option>
-              ))}
+              {availableBuses.length === 0 && (
+                <option value="" disabled>No buses available</option>
+              )}
+              {availableBuses.map((b) => {
+                const routeInfo = busRouteInfo(b);
+                const onAnotherRoute =
+                  routeInfo.routeId &&
+                  routeInfo.routeId !== String(form._id || "");
+                return (
+                  <option key={b._id} value={b._id} className="text-[rgb(var(--text))] bg-[rgb(var(--surface))]">
+                    {b.busId}
+                    {b.regNo ? ` · ${b.regNo}` : ""}
+                    {onAnotherRoute ? ` — currently on ${routeInfo.routeName}` : ""}
+                  </option>
+                );
+              })}
             </select>
+            <p className="text-[11px] text-[rgb(var(--text-light))] mt-1">
+              {buses.length === 0
+                ? "No buses found. Add a bus in Bus Management first."
+                : selectedBusOnOtherRoute
+                  ? `This bus is currently on ${selectedBusRoute.routeName}. Saving will move it to this route.`
+                  : "Buses already assigned to another route can be selected; saving will move them here."}
+            </p>
           </div>
 
           <div>

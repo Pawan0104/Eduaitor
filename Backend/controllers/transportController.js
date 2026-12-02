@@ -1701,10 +1701,21 @@ export const updateRoute = async (req, res) => {
     // 🔥 ASSIGN NEW RELATIONS
     if (route.status === "Active") {
       if (busId) {
+        // Move the bus off any other route so no route keeps a stale link.
+        await TransportRoute.updateMany(
+          { bus: busId, _id: { $ne: route._id } },
+          { $set: { bus: null } },
+          { session },
+        );
         await Bus.findByIdAndUpdate(busId, { route: id }, { session });
       }
 
       if (driverId) {
+        await TransportRoute.updateMany(
+          { driver: driverId, _id: { $ne: route._id } },
+          { $set: { driver: null } },
+          { session },
+        );
         await Driver.findByIdAndUpdate(
           driverId,
           {
