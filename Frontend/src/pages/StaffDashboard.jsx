@@ -40,7 +40,7 @@ function StaffDashboard() {
   const staffModules = [
     { label: "Students", path: "/staff/students", icon: FaUserGraduate },
     { label: "Attendance", path: "/staff/attendance", icon: FiCheckSquare },
-    { label: "Fees", path: "/staff/fees", icon: FiCreditCard },
+    { label: "Fees", path: "/staff/fee-management-new?tab=overview", icon: FiCreditCard },
     { label: "Library", path: "/staff/library", icon: FaBook },
     { label: "Transport", path: "/staff/transport", icon: FaBus },
     { label: "Staff", path: "/staff/staff", icon: FaUsers },

@@ -881,17 +881,10 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     // Finance & Office
     {
       name: "Fee Management",
-      path: "/school/fee-management?view=reference&group=payment&screen=installmentpayment",
-      module: "fees",
-      group: "finance",
-      testId: "sidebar-nav-module_fee_management",
-    },
-    {
-      name: "Fee Management (New)",
       path: "/school/fee-management-new?tab=overview",
       module: "fees",
       group: "finance",
-      testId: "sidebar-nav-module_fee_management_new",
+      testId: "sidebar-nav-module_fee_management",
     },
     {
       name: "School Commerce",
@@ -1318,10 +1311,10 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       name: "Fees",
       module: "fees",
       children: [
-        { name: "Fee Collection", path: "/staff/fees" },
-        { name: "Fee History", path: "/staff/fee-history" },
-        { name: "Financial Report", path: "/staff/financial-report" },
-        { name: "Defaulters", path: "/staff/defaulters" },
+        { name: "Fee Management", path: "/staff/fee-management-new?tab=overview" },
+        { name: "Collect Fee", path: "/staff/fee-management-new?tab=collection&screen=collect" },
+        { name: "Fee History", path: "/staff/fee-management-new?tab=collection&screen=payments" },
+        { name: "Financial Reports", path: "/staff/fee-management-new?tab=reports" },
       ],
     },
     {

@@ -16,7 +16,6 @@ import SchoolDetail from "./pages/SchoolDetail";
 import AddSchool from "./pages/AddSchool";
 import FeeReceipt from "./pages/FeeReceipt";
 import FinancialReport from "./pages/FinancialReport";
-import FeeManagement from "./pages/FeeManagement";
 import FeeManagementNew from "./pages/FeeManagementNew";
 import SchoolCommerce from "./pages/SchoolCommerce";
 
@@ -42,12 +41,9 @@ import ClassView from "./components/ClassView";
 import Subject from "./pages/Subject";
 import SubjectsMaster from "./pages/SubjectsMaster";
 import TimeTable from "./pages/TimeTable";
-import FeeStructure from "./pages/FeeStructure";
 import Event from "./pages/Event";
 import EventView from "./components/EventView";
 import Notice from "./pages/Notice";
-import FeeCollection from "./pages/FeeCollection";
-import FeeHistory from "./pages/FeeHistory";
 import Defaulters from "./pages/Defaulters";
 import Transport from "./pages/Transport";
 import DriverManagement from "./pages/DriverManagement";
@@ -295,12 +291,28 @@ const App = () => {
           <Route path="staff-roles" element={<SchoolStaffRoles />} />
           <Route path="settings" element={<SchoolSettings />} />
           <Route path="timetable" element={<TimeTable />} />
-          <Route path="fee-management" element={<FeeManagement />} />
-          <Route path="fees" element={<FeeManagement />} />
+          {/* Old fee workspaces are permanently folded into Fee Management (New). */}
+          <Route
+            path="fee-management"
+            element={<Navigate to="/school/fee-management-new?tab=overview" replace />}
+          />
+          <Route
+            path="fees"
+            element={<Navigate to="/school/fee-management-new?tab=overview" replace />}
+          />
           <Route path="fee-management-new" element={<FeeManagementNew />} />
-          <Route path="fee-structure" element={<FeeStructure />} />
-          <Route path="fee-collection" element={<FeeCollection />} />
-          <Route path="fee-history" element={<FeeHistory />} />
+          <Route
+            path="fee-structure"
+            element={<Navigate to="/school/fee-management-new?tab=configuration&screen=structure" replace />}
+          />
+          <Route
+            path="fee-collection"
+            element={<Navigate to="/school/fee-management-new?tab=collection&screen=collect" replace />}
+          />
+          <Route
+            path="fee-history"
+            element={<Navigate to="/school/fee-management-new?tab=collection&screen=payments" replace />}
+          />
           <Route path="financial-report" element={<FinancialReport />} />
           <Route path="fees/receipt/:paymentId" element={<FeeReceipt />} />
           <Route path="defaulters" element={<Defaulters />} />
@@ -570,8 +582,15 @@ const App = () => {
           <Route path="student-view/:id" element={<StudentView />} />
           <Route path="attendance" element={<StaffSelfAttendance />} />
           <Route path="attendance/manage" element={<StaffAttendance />} />
-          <Route path="fees" element={<FeeCollection />} />
-          <Route path="fee-history" element={<FeeHistory />} />
+          <Route path="fee-management-new" element={<FeeManagementNew />} />
+          <Route
+            path="fees"
+            element={<Navigate to="/staff/fee-management-new?tab=collection&screen=collect" replace />}
+          />
+          <Route
+            path="fee-history"
+            element={<Navigate to="/staff/fee-management-new?tab=collection&screen=payments" replace />}
+          />
           <Route path="financial-report" element={<FinancialReport />} />
           <Route path="fees/receipt/:paymentId" element={<FeeReceipt />} />
           <Route path="defaulters" element={<Defaulters />} />

@@ -381,7 +381,7 @@ const SchoolDashboard = () => {
       label: "Collect Fee",
       helper: "Record a payment quickly",
       icon: <FaFileInvoiceDollar />,
-      to: "/school/fee-collection",
+      to: "/school/fee-management-new?tab=collection&screen=collect",
       tone: "emerald",
     },
     {
@@ -529,7 +529,7 @@ const SchoolDashboard = () => {
             note={`${dashboard.defaulters.length} defaulters need follow-up`}
             icon={<FaFileInvoiceDollar />}
             tone="amber"
-              path="/school/fee-history"
+              path="/school/fee-management-new?tab=collection&screen=payments"
           />
           <StatCard
             title="School capacity"

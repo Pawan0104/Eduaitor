@@ -17,7 +17,7 @@ import RoleCampusDashboard from "./RoleCampusDashboard";
 const MODULE_TILES = [
   { label: "Syllabus", path: "/school/syllabus", icon: FiBook },
   { label: "Attendance", path: "/school/attendance", icon: FiCheckSquare },
-  { label: "Fee Report", path: "/school/fee-history", icon: FiCreditCard },
+  { label: "Fee Report", path: "/school/fee-management-new?tab=reports", icon: FiCreditCard },
   { label: "Transport", path: "/school/transport", icon: FaBus },
   { label: "Notices", path: "/school/notice", icon: FiFileText },
   { label: "Calendar", path: "/school/calendar", icon: FiCalendar },
@@ -56,7 +56,7 @@ export default function SchoolCampusDashboard({
     {
       title: "Fee Summary",
       tone: "blue",
-      path: "/school/fee-history",
+      path: "/school/fee-management-new?tab=reports",
       rows: [
         ["Total Fee", formatCurrency(feeCollected)],
         ["Fee Collected", formatCurrency(feeCollected)],

@@ -6,9 +6,17 @@ const PRIVILEGED_ROLES = ["super_admin", "school_admin"];
 
 // Legacy "Merged" grants still authorize the single Fee Management (New)
 // screen, which now owns the isolated fee-new API.
-const FEE_NEW_ALIASES = {
-  "finance.feeManagementNew": "finance.feeManagementMerged",
-};
+// Legacy grants from the removed classic workspace still authorize New.
+const FEE_NEW_ACCEPTED_IDS = [
+  "finance.feeManagementNew",
+  "finance.feeManagementMerged",
+  "finance.feeManagement",
+  "fees.structure",
+  "fees.collection",
+  "fees.history",
+  "fees.financialReport",
+  "fees.defaulters",
+];
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -85,8 +93,9 @@ export const enforceSubmoduleAccess = async (req, res, next) => {
     }
 
     const acceptedIds = [submodule.id];
-    const aliasId = FEE_NEW_ALIASES[submodule.id];
-    if (aliasId) acceptedIds.push(aliasId);
+    if (submodule.id === "finance.feeManagementNew") {
+      acceptedIds.push(...FEE_NEW_ACCEPTED_IDS);
+    }
 
     const granted =
       fresh.submodulePermissions.includes("*") ||

@@ -151,7 +151,7 @@ const AdminLayout = () => {
   const { tn } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
-  const feeDeskFocus = location.pathname.startsWith("/school/fee-management-new");
+  const feeDeskFocus = location.pathname.includes("fee-management-new");
 
   const menuPath = getMenuPath(user?.role, user?.loginAs);
   const goBack = () => {

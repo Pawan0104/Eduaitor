@@ -67,7 +67,9 @@ function normaliseMeta(body) {
 export default function FeeManagementNew() {
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
-  const focus = location.pathname.startsWith("/school/fee-management-new");
+  const focus =
+    location.pathname.includes("fee-management-new") ||
+    location.pathname.includes("/fee-management");
   const { user } = useAuth();
   const sessionContext = useAcademicSession();
   const [meta, setMeta] = useState(EMPTY_META);

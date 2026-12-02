@@ -7,11 +7,17 @@ import {
 
 const PRIVILEGED_ROLES = ["super_admin", "school_admin"];
 
-// Legacy "Merged" grants still authorize the single Fee Management (New)
-// screen, which now owns the isolated fee-new API.
-const FEE_NEW_ALIASES = {
-  "finance.feeManagementNew": "finance.feeManagementMerged",
-};
+// Legacy grants from the removed classic workspace still authorize New.
+const FEE_NEW_ACCEPTED_IDS = [
+  "finance.feeManagementNew",
+  "finance.feeManagementMerged",
+  "finance.feeManagement",
+  "fees.structure",
+  "fees.collection",
+  "fees.history",
+  "fees.financialReport",
+  "fees.defaulters",
+];
 
 /** Normalize the permission field so both array and malformed values are safe. */
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -29,7 +35,11 @@ export const expandSubmoduleIds = (modulePermissions = [], explicit = null) => {
 
   if (explicit === null || explicit === undefined) return derived;
 
-  const selected = asArray(explicit);
+  const selected = asArray(explicit)
+    .map((id) => {
+      if (FEE_NEW_ACCEPTED_IDS.includes(id)) return "finance.feeManagementNew";
+      return id;
+    });
   if (selected.length === 0) return derived;
 
   // Keep only sub-modules whose parent module is still selected. Sub-modules
@@ -64,9 +74,10 @@ export const canAccessSubmodule = (user, submoduleId) => {
   const explicit = user?.submodulePermissions;
   if (!Array.isArray(explicit) || explicit.length === 0) return true;
   if (explicit.includes("*") || explicit.includes("all")) return true;
-  const acceptedIds = [submoduleId];
-  const aliasId = FEE_NEW_ALIASES[submoduleId];
-  if (aliasId) acceptedIds.push(aliasId);
+  const acceptedIds =
+    submoduleId === "finance.feeManagementNew"
+      ? [submoduleId, ...FEE_NEW_ACCEPTED_IDS]
+      : [submoduleId];
   return (
     acceptedIds.some((id) => explicit.includes(id)) ||
     explicit.includes(submodule.module)
