@@ -30,6 +30,7 @@ import {
   ERP_MODULES,
   MODULE_BY_ID,
   buildDummyStaffFormValues,
+  buildRoleGroups,
   generateDefaultUsername,
   generateNextStaffCode,
   getDefaultRoleIdForCategory,
@@ -282,6 +283,96 @@ function StatCard({ label, value, note, tone, icon }) {
   );
 }
 
+function RoleGroupPicker({ groups, value, onChange, expanded, onToggleGroup }) {
+  return (
+    <div className="rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:border-[#4834b8]">
+      <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+        {groups.map((group) => {
+          const hasChildren = group.children.length > 0;
+          const open = Boolean(expanded[group.key]);
+          const selected = value === group.parent.id;
+          return (
+            <div key={group.key}>
+              <div
+                className={`flex items-center gap-2 px-3 py-2 transition ${
+                  selected ? "bg-indigo-50/70" : "hover:bg-slate-50"
+                }`}
+              >
+                {hasChildren ? (
+                  <button
+                    type="button"
+                    onClick={() => onToggleGroup(group.key)}
+                    aria-expanded={open}
+                    aria-label={`${open ? "Hide" : "Show"} ${group.children.length} sub-role${
+                      group.children.length === 1 ? "" : "s"
+                    } under ${group.parent.title}`}
+                    className="w-5 h-5 shrink-0 inline-flex items-center justify-center rounded border border-slate-300 text-slate-600 bg-white hover:border-[#4834b8] hover:text-[#4834b8] cursor-pointer"
+                  >
+                    <Plus className={`w-3 h-3 transition-transform ${open ? "rotate-45" : ""}`} />
+                  </button>
+                ) : (
+                  <span className="w-5 h-5 shrink-0" aria-hidden="true" />
+                )}
+                <label className="flex-1 min-w-0 flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    onChange={() => onChange(group.parent.id)}
+                    className="rounded border-slate-300 text-[#4834b8] focus:ring-[#4834b8]"
+                  />
+                  <span className="truncate text-sm font-semibold text-slate-800">
+                    {group.parent.title}
+                  </span>
+                  {group.parent.isSchoolRole && (
+                    <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide text-indigo-700 bg-indigo-100 px-1.5 py-0.5 rounded">
+                      School role
+                    </span>
+                  )}
+                </label>
+                {hasChildren && (
+                  <span className="shrink-0 text-[10px] font-semibold text-slate-500">
+                    {group.children.length} sub-role{group.children.length === 1 ? "" : "s"}
+                  </span>
+                )}
+              </div>
+              {hasChildren && open && (
+                <div className="pl-10 pr-3 pb-2 space-y-1">
+                  {group.children.map((child) => {
+                    const childSelected = value === child.id;
+                    return (
+                      <label
+                        key={child.id}
+                        className={`flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer transition ${
+                          childSelected ? "bg-indigo-50/70" : "hover:bg-slate-50"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={childSelected}
+                          onChange={() => onChange(child.id)}
+                          className="rounded border-slate-300 text-[#4834b8] focus:ring-[#4834b8]"
+                        />
+                        <span className="truncate text-sm text-slate-700">
+                          {child.title}
+                        </span>
+                        {child.isSchoolRole && (
+                          <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide text-indigo-700 bg-indigo-100 px-1.5 py-0.5 rounded">
+                            School role
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 const StaffAndTeachers = () => {
   const navigate = useNavigate();
 
@@ -394,6 +485,26 @@ const StaffAndTeachers = () => {
     }
     return categoryRoles;
   }, [activeRolePreset, formState.category, rolesForCategory]);
+  const roleGroups = useMemo(() => buildRoleGroups(availableRoles), [availableRoles]);
+  const [expandedRoleGroups, setExpandedRoleGroups] = useState({});
+
+  // Open the group that owns the selected role so the current sub-role stays
+  // visible while editing an existing staff member.
+  useEffect(() => {
+    const group = roleGroups.find((item) =>
+      item.children.some((child) => child.id === formState.roleId),
+    );
+    if (!group) return;
+    setExpandedRoleGroups((previous) =>
+      previous[group.key] ? previous : { ...previous, [group.key]: true },
+    );
+  }, [roleGroups, formState.roleId]);
+
+  const toggleRoleGroup = (key) =>
+    setExpandedRoleGroups((previous) => ({
+      ...previous,
+      [key]: !previous[key],
+    }));
   const roleAccessDiff = summarizeRoleAccessDiff(
     formState.roleId,
     formState.moduleAccess,
@@ -1488,22 +1599,20 @@ const StaffAndTeachers = () => {
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                   <div className="lg:col-span-5 space-y-3.5">
                     <div>
-                      <label htmlFor="staffRolePreset" className="block font-bold text-slate-700 mb-1">
+                      <div className="block font-bold text-slate-700 mb-1">
                         {formState.category === "Teaching" ? "Predefined Teacher Role *" : "Predefined Non-Teaching Role *"}
-                      </label>
-                      <select
-                        id="staffRolePreset"
+                      </div>
+                      <RoleGroupPicker
+                        groups={roleGroups}
                         value={formState.roleId}
-                        onChange={(event) => handleRoleChange(event.target.value)}
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-semibold text-slate-900 focus:outline-none focus:border-[#4834b8]"
-                      >
-                        {availableRoles.map((preset) => (
-                          <option key={preset.id} value={preset.id}>
-                            {preset.title}
-                            {preset.isSchoolRole ? " (School role)" : ""}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={handleRoleChange}
+                        expanded={expandedRoleGroups}
+                        onToggleGroup={toggleRoleGroup}
+                      />
+                      <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                        Use <span className="font-bold text-slate-700">+</span> to open sub-roles (for example
+                        {" "}Driver under Transport &amp; Fleet Incharge), then tick the exact role for this staff member.
+                      </p>
                     </div>
 
                     {activeRolePreset && (

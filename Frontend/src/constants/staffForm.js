@@ -219,6 +219,98 @@ export const STAFF_ROLE_PRESETS = [
   },
 ];
 
+/**
+ * Department for the built-in presets. School-defined roles carry their own
+ * department, which keeps both sources grouped the same way in the picker.
+ */
+export const STATIC_ROLE_DEPARTMENTS = {
+  principal_vice_principal: "School Leadership",
+  teacher: "Teaching",
+  subject_teacher: "Teaching",
+  academic_coordinator: "Academics",
+  sports_activity_coach: "Sports & Activities",
+  office_assistant: "Front Office",
+  accountant: "Finance & Accounts",
+  librarian: "Library",
+  admission_counselor: "Admissions",
+  transport_manager: "Transport",
+  driver: "Transport",
+  hostel_warden: "Hostel",
+  erp_admin: "IT & ERP",
+  hr_admin: "HR & Administration",
+  student_parent: "Parents",
+  support_staff: "Support Services",
+};
+
+/**
+ * The senior role of a multi-role department. Any other role in the same
+ * department is shown as its sub-role (e.g. Driver under Transport Incharge).
+ */
+const ROLE_DEPARTMENT_LEADS = {
+  transport: "transport & fleet incharge",
+  teaching: "teacher",
+  "front office": "office admin",
+};
+
+const roleDepartment = (role) =>
+  String(role?.department || STATIC_ROLE_DEPARTMENTS[role?.id] || "").trim();
+
+/**
+ * Group roles by department for the dependent role picker. A group contains a
+ * parent role and its sub-roles; single-role departments stay as standalone
+ * entries. All roles remain selectable.
+ */
+export const buildRoleGroups = (roles = []) => {
+  const byDepartment = new Map();
+  const groups = [];
+
+  (Array.isArray(roles) ? roles : []).forEach((role) => {
+    if (!role?.id) return;
+    const department = roleDepartment(role);
+    if (!department) {
+      groups.push({ key: `role:${role.id}`, label: "", parent: role, children: [] });
+      return;
+    }
+    const key = department.toLowerCase();
+    if (!byDepartment.has(key)) {
+      byDepartment.set(key, { key, label: department, roles: [] });
+    }
+    byDepartment.get(key).roles.push(role);
+  });
+
+  byDepartment.forEach((group) => {
+    const leadTitle = ROLE_DEPARTMENT_LEADS[group.key];
+    let parentIndex = leadTitle
+      ? group.roles.findIndex(
+          (role) => String(role.title || "").trim().toLowerCase() === leadTitle,
+        )
+      : -1;
+
+    // Fall back to the role with the widest default access as the lead.
+    if (parentIndex < 0) {
+      parentIndex = group.roles.reduce(
+        (best, role, index, list) =>
+          (role.defaultModules?.length || 0) >
+          (list[best].defaultModules?.length || 0)
+            ? index
+            : best,
+        0,
+      );
+    }
+
+    const parent = group.roles[parentIndex];
+    const children = group.roles
+      .filter((_, index) => index !== parentIndex)
+      .sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
+
+    groups.push({ key: group.key, label: group.label, parent, children });
+  });
+
+  return groups.sort((a, b) =>
+    String(a.parent?.title || "").localeCompare(String(b.parent?.title || "")),
+  );
+};
+
 export const getRolePresetById = (roleId, presets = STAFF_ROLE_PRESETS) =>
   presets.find((preset) => preset.id === roleId);
 
@@ -278,6 +370,7 @@ export const rolePresetFromSchoolRole = (role) => {
     description:
       role?.description ||
       `School-defined access role${role?.department ? ` · ${role.department}` : ""}.`,
+    department: role?.department || "",
     suggestedDesignation: role?.name || "",
     defaultModules: defaultModules.length
       ? defaultModules
