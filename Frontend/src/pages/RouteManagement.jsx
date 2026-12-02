@@ -5,6 +5,7 @@ import {
   FaTrash,
   FaEdit,
   FaRoute,
+  FaExclamationTriangle,
   FaChevronDown,
   FaChevronUp,
 } from "react-icons/fa";
@@ -43,6 +44,7 @@ const RouteManagement = () => {
   const [editId, setEditId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [formLoading, setFormLoading] = useState(false);
+  const [busConflict, setBusConflict] = useState(null);
 
   const [buses, setBuses] = useState([]);
   const [drivers, setDrivers] = useState([]);
@@ -110,8 +112,26 @@ const RouteManagement = () => {
     setFormModal(true);
   };
 
-  const handleFormSubmit = async () => {
-    if (!form.name.trim()) return toast.error("Route name is required");
+  /* A bus can only belong to one route. Tell the user before saving that the
+     bus will be moved off its current route. */
+  const findBusConflict = () => {
+    if (!form.bus) return null;
+    const bus = buses.find((item) => String(item._id) === String(form.bus));
+    if (!bus) return null;
+
+    const route =
+      bus.route && typeof bus.route === "object" ? bus.route : null;
+    const routeId =
+      route?._id || (typeof bus.route === "string" ? bus.route : "");
+    if (!routeId || String(routeId) === String(editId || "")) return null;
+
+    return {
+      busLabel: bus.busId || "This bus",
+      routeName: route?.name || "another route",
+    };
+  };
+
+  const saveRoute = async () => {
     try {
       setFormLoading(true);
       const payload = {
@@ -145,6 +165,18 @@ const RouteManagement = () => {
     } finally {
       setFormLoading(false);
     }
+  };
+
+  const handleFormSubmit = () => {
+    if (!form.name.trim()) return toast.error("Route name is required");
+
+    const conflict = findBusConflict();
+    if (conflict) {
+      setBusConflict(conflict);
+      return;
+    }
+
+    saveRoute();
   };
 
   /* ── DELETE ───────────────────────────────────────────────────────────── */
@@ -482,6 +514,18 @@ const RouteManagement = () => {
           onConfirm={confirmDelete}
         />
       )}
+
+      {busConflict && (
+        <BusConflictModal
+          info={busConflict}
+          loading={formLoading}
+          onCancel={() => setBusConflict(null)}
+          onConfirm={() => {
+            setBusConflict(null);
+            saveRoute();
+          }}
+        />
+      )}
     </div>
   );
 };
@@ -740,6 +784,57 @@ const RouteFormModal = ({
     </div>
   );
 };
+
+/* ── BUS REASSIGNMENT CONFIRMATION ────────────────────────────────────────── */
+
+const BusConflictModal = ({ info, loading, onCancel, onConfirm }) => (
+  <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] overflow-y-auto">
+    <div className="text-[rgb(var(--text))] bg-[rgb(var(--surface))] rounded-xl p-6 w-[28rem] max-w-full mx-4 my-auto max-h-[min(92vh,880px)] overflow-y-auto">
+      <div className="flex items-center gap-3 mb-4">
+        <div className="w-12 h-12 bg-amber-100 rounded-full flex items-center justify-center">
+          <FaExclamationTriangle className="text-amber-600" />
+        </div>
+        <div>
+          <h3 className="text-lg font-semibold">Bus already assigned</h3>
+          <p className="text-sm text-[rgb(var(--text-light))]">
+            This route will take over the bus
+          </p>
+        </div>
+      </div>
+
+      <p className="text-[rgb(var(--text))] text-sm mb-3">
+        Bus <span className="font-semibold">{info.busLabel}</span> is currently
+        assigned to route <span className="font-semibold">{info.routeName}</span>.
+      </p>
+
+      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 leading-relaxed mb-6">
+        Saving this route will remove <span className="font-semibold">{info.busLabel}</span>{" "}
+        from <span className="font-semibold">{info.routeName}</span> and move it
+        to this route. The existing route will remain, but it will no longer have
+        a bus assigned.
+      </div>
+
+      <div className="flex justify-end gap-3">
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={loading}
+          className="px-4 py-2 text-[rgb(var(--text))] bg-[rgb(var(--surface))] cursor-pointer rounded-lg hover:bg-[rgb(var(--surface-light))] transition text-sm disabled:opacity-60"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={onConfirm}
+          disabled={loading}
+          className="px-4 py-2 text-[rgb(var(--text))] bg-[rgb(var(--primary))] cursor-pointer rounded-lg hover:bg-[rgb(var(--primary-light))] transition text-sm font-medium disabled:opacity-60"
+        >
+          {loading ? "Saving..." : "Move bus & save"}
+        </button>
+      </div>
+    </div>
+  </div>
+);
 
 /* ── DELETE MODAL ─────────────────────────────────────────────────────────── */
 
