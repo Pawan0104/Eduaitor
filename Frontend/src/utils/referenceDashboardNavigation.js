@@ -86,6 +86,8 @@ const SUB_TAB_PATHS = {
       fleet_buses: "/school/transport-bus",
       routes_stops: "/school/transport-route",
       drivers_vendors: "/school/transport-driver",
+      vendor_manage: "/school/transport-vendor",
+      transport_fleet: "/school/transport",
       gps_tracking: "/school/transport-gps",
     },
     module_house_allocation: {

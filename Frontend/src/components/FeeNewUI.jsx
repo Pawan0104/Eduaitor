@@ -93,7 +93,7 @@ export function FeeNewShell({
           </div>
         )}
 
-        <div className="p-2 sm:p-3">{children}</div>
+        <div className="px-2 sm:px-3">{children}</div>
       </div>
     );
   }

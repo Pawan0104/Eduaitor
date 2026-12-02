@@ -1478,6 +1478,7 @@ export const createRoute = async (req, res) => {
       primaryDriver,
       backupDriver,
       attendant,
+      vendor,
       routeCapacity,
       occupancy,
       feeCategory,
@@ -1516,6 +1517,7 @@ export const createRoute = async (req, res) => {
       primaryDriver: driverId,
       backupDriver: resolveId(backupDriver),
       attendant: resolveId(attendant),
+      vendor: resolveId(vendor),
       routeCapacity:
         routeCapacity !== undefined ? Number(routeCapacity) || 0 : undefined,
       occupancy: occupancy !== undefined ? Number(occupancy) || 0 : 0,
@@ -1623,6 +1625,7 @@ export const updateRoute = async (req, res) => {
       primaryDriver,
       backupDriver,
       attendant,
+      vendor,
       routeCapacity,
       occupancy,
       feeCategory,
@@ -1676,6 +1679,7 @@ export const updateRoute = async (req, res) => {
     }
     if (backupDriver !== undefined) route.backupDriver = resolveId(backupDriver);
     if (attendant !== undefined) route.attendant = resolveId(attendant);
+    if (vendor !== undefined) route.vendor = resolveId(vendor);
     if (routeCapacity !== undefined) route.routeCapacity = Number(routeCapacity) || 0;
     if (occupancy !== undefined) route.occupancy = Number(occupancy) || 0;
     if (feeCategory !== undefined) route.feeCategory = feeCategory;

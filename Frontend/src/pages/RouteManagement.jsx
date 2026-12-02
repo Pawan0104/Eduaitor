@@ -24,6 +24,7 @@ const EMPTY_FORM = {
   endTime: "",
   stopsList: "",
   status: "Active",
+  vendor: "",
 };
 
 const RouteManagement = () => {
@@ -48,18 +49,21 @@ const RouteManagement = () => {
 
   const [buses, setBuses] = useState([]);
   const [drivers, setDrivers] = useState([]);
+  const [vendors, setVendors] = useState([]);
 
   /* ── FETCH ────────────────────────────────────────────────────────────── */
 
   const fetchMeta = async () => {
     try {
-      const [b, d] = await Promise.all([
+      const [b, d, v] = await Promise.all([
         axios.get(`${API}/transport/buses`, { withCredentials: true }),
         axios.get(`${API}/transport/drivers`, { withCredentials: true }),
+        axios.get(`${API}/transport/vendors`, { withCredentials: true }),
       ]);
 
       setBuses(b.data.data || []);
       setDrivers(d.data.data || []);
+      setVendors(v.data.data || []);
     } catch {
       toast.error("Failed to load buses/drivers");
     }
@@ -99,8 +103,9 @@ const RouteManagement = () => {
     setForm({
       _id: route._id,
       name: route.name || "",
-      bus: route.bus?._id || "",
-      driver: route.driver?._id || "",
+      bus: route.bus?._id || route.bus || "",
+      driver: route.driver?._id || route.driver || "",
+      vendor: route.vendor?._id || route.vendor || "",
       stops: String(route.stops || ""),
       startTime: convertTo24Hour(route.startTime),
       endTime: convertTo24Hour(route.endTime),
@@ -138,6 +143,7 @@ const RouteManagement = () => {
         name: form.name.trim(),
         bus: form.bus || null,
         driver: form.driver || null,
+        vendor: form.vendor || null,
         status: form.status,
         stops: Number(form.stops) || 0,
         startTime: form.startTime.trim(),
@@ -501,6 +507,7 @@ const RouteManagement = () => {
           loading={formLoading}
           buses={buses}
           drivers={drivers}
+          vendors={vendors}
         />
       )}
 
@@ -562,6 +569,7 @@ const RouteFormModal = ({
   loading,
   buses = [],
   drivers = [],
+  vendors = [],
 }) => {
   const fields = [
     {
@@ -740,6 +748,29 @@ const RouteFormModal = ({
                   : "No drivers are assigned to this bus yet. Assign one from Bus Management first."
                 : "Select a bus to see its assigned drivers. Unassigned drivers are listed for setup."}
             </p>
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-[rgb(var(--text-light))] mb-1 block">
+              Transport Vendor
+            </label>
+            <select
+              value={form.vendor}
+              onChange={(e) => setForm((p) => ({ ...p, vendor: e.target.value }))}
+              className="w-full border rounded-lg px-3 py-2 text-sm text-[rgb(var(--text))] bg-[rgb(var(--surface))]"
+            >
+              <option value="">No vendor / owned transport</option>
+              {vendors.map((vendor) => (
+                <option key={vendor._id} value={vendor._id}>
+                  {vendor.vendorName}
+                </option>
+              ))}
+            </select>
+            {vendors.length === 0 && (
+              <p className="text-[11px] text-[rgb(var(--text-light))] mt-1">
+                No vendors found. Add one in Vendor Manage.
+              </p>
+            )}
           </div>
 
           <div>

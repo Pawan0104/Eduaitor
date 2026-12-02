@@ -56,6 +56,8 @@ const routeSchema = new mongoose.Schema(
     driver: { type: mongoose.Schema.Types.ObjectId, ref: "Driver", default: null },
     primaryDriver: { type: mongoose.Schema.Types.ObjectId, ref: "Driver", default: null },
     backupDriver: { type: mongoose.Schema.Types.ObjectId, ref: "Driver", default: null },
+    /** Transport vendor responsible for this route (optional). */
+    vendor: { type: mongoose.Schema.Types.ObjectId, ref: "Vendor", default: null },
     attendant: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Attendant",

@@ -395,10 +395,22 @@ export const DASHBOARD_MODULES = [
         moduleSubTab: "routes_stops",
       },
       {
-        label: "Drivers & Vendors",
+        label: "Drivers",
         actionHint: "view",
         routeId: "module_transport_management",
         moduleSubTab: "drivers_vendors",
+      },
+      {
+        label: "Vendor Manage",
+        actionHint: "view",
+        routeId: "module_transport_management",
+        moduleSubTab: "vendor_manage",
+      },
+      {
+        label: "Transport & GPS Fleet",
+        actionHint: "view",
+        routeId: "module_transport_management",
+        moduleSubTab: "transport_fleet",
       },
       {
         label: "Live Bus GPS Tracking",

@@ -19,7 +19,7 @@ import Student from "../models/student.js";
 import StudentGroup from "../models/studentGroup.js";
 import StudentGroupMembership from "../models/studentGroupMembership.js";
 import StudentGroupSetting from "../models/studentGroupSetting.js";
-import { TransportRoute } from "../models/transport.js";
+import { Bus, TransportRoute } from "../models/transport.js";
 
 import {
   DEFAULT_ENABLED_GROUP_TYPES,
@@ -1101,6 +1101,12 @@ export async function syncStudentServiceEnrollments(req, student = {}) {
       ) {
         update.route = details.route;
       }
+      if (
+        details.bus !== undefined &&
+        String(existing.bus || "") !== String(details.bus || "")
+      ) {
+        update.bus = details.bus;
+      }
       if (!existing.startDate && startDate) update.startDate = startDate;
       if (Object.keys(update).length) {
         await FeeNewServiceEnrollment.updateOne(
@@ -1130,20 +1136,34 @@ export async function syncStudentServiceEnrollments(req, student = {}) {
 
   if (wantsTransport) {
     let routeName = "";
+    let busName = "";
     if (student.transport) {
       try {
         const route = await TransportRoute.findOne({
           _id: student.transport,
           schoolId,
         })
-          .select("name code")
+          .select("name code bus primaryVehicle vendor")
           .lean();
         routeName = route?.name || "";
+        const busId = route?.bus || route?.primaryVehicle;
+        if (busId) {
+          const bus = await Bus.findOne({ _id: busId, schoolId })
+            .select("busId vehicleId regNo registrationNumber")
+            .lean();
+          busName =
+            bus?.busId ||
+            bus?.vehicleId ||
+            bus?.regNo ||
+            bus?.registrationNumber ||
+            "";
+        }
       } catch {
         routeName = "";
+        busName = "";
       }
     }
-    await ensureEnrollment("transport", { route: routeName });
+    await ensureEnrollment("transport", { route: routeName, bus: busName });
   }
 
   // Close auto enrollments for services the student no longer uses. Manual

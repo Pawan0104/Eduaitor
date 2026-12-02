@@ -104,6 +104,13 @@ export const enforceSubmoduleAccess = async (req, res, next) => {
       acceptedIds.push(...FEE_NEW_ACCEPTED_IDS);
     }
 
+    if (
+      submodule.id === "transport.vendors" &&
+      fresh.submodulePermissions.includes("transport_management")
+    ) {
+      return next();
+    }
+
     const granted =
       fresh.submodulePermissions.includes("*") ||
       fresh.submodulePermissions.includes("all") ||

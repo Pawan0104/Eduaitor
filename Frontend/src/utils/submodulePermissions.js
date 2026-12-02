@@ -83,6 +83,9 @@ export const canAccessSubmodule = (user, submoduleId) => {
   const explicit = user?.submodulePermissions;
   if (!Array.isArray(explicit) || explicit.length === 0) return true;
   if (explicit.includes("*") || explicit.includes("all")) return true;
+  if (submoduleId === "transport.vendors" && explicit.includes("transport_management")) {
+    return true;
+  }
   const acceptedIds =
     submoduleId === "finance.feeManagementNew"
       ? [submoduleId, ...FEE_NEW_ACCEPTED_IDS]
