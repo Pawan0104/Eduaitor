@@ -960,16 +960,30 @@ const StudentManagement = () => {
 
   const isBusFeeComponent = (fee) => {
     const feeName = fee?.name?.toLowerCase() || "";
-    return feeName.includes("bus fee") || feeName.includes("transport fee");
+    const category = String(fee?.category || "").toLowerCase();
+    const serviceType = String(fee?.serviceType || "").toLowerCase();
+    return (
+      serviceType === "transport" ||
+      category === "transport" ||
+      feeName.includes("bus fee") ||
+      feeName.includes("transport fee") ||
+      feeName.includes("bus transport")
+    );
   };
 
   const isOptionalFeeSelected = (fee) => {
-    if (!fee?.isOptional) {
-      return true;
+    // Service-linked heads require a matching student service, even when the
+    // structure itself marks the head as mandatory.
+    if (isBusFeeComponent(fee)) {
+      return Boolean(
+        form.transportOpted ||
+          form.transport ||
+          (form.useTransport && form.transport),
+      );
     }
 
-    if (isBusFeeComponent(fee)) {
-      return form.useTransport;
+    if (!fee?.isOptional) {
+      return true;
     }
 
     return (form.selectedOptionalFees || []).includes(String(fee._id));
@@ -977,8 +991,13 @@ const StudentManagement = () => {
 
   const getDisplayAmount = (fee) => {
     const amount = Number(fee?.amount) || 0;
+    const transportSelected = Boolean(
+      form.transportOpted ||
+        form.transport ||
+        (form.useTransport && form.transport),
+    );
 
-    if (isBusFeeComponent(fee) && form.useTransport) {
+    if (isBusFeeComponent(fee) && transportSelected) {
       return calcBusFeeAmount(amount);
     }
 
@@ -2074,6 +2093,8 @@ const StudentManagement = () => {
     form.discountType,
     form.discountValue,
     form.useTransport,
+    form.transport,
+    form.transportOpted,
     form.selectedOptionalFees,
     form.busFeeFrequency,
     form.busFeeQuarter,

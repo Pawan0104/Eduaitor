@@ -560,8 +560,16 @@ export async function findApplicablePublishedStructure({
   if (classId) {
     const classStructure = await FeeNewStructureVersion.findOne({
       ...base,
-      targetType: "class",
       classId,
+      // `targetType` was added after the first structures were written. Older
+      // rows rely on the schema default ("class"), but MongoDB does not apply
+      // schema defaults to query filters, so match an explicit class value or
+      // a missing/null field for legacy rows.
+      $or: [
+        { targetType: "class" },
+        { targetType: null },
+        { targetType: { $exists: false } },
+      ],
     })
       .sort({ version: -1 })
       .lean();

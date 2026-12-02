@@ -5,6 +5,7 @@ import Student from "../models/student.js";
 import Payment from "../models/payment.js";
 import Counter from "../models/receiptCounter.js";
 import School from "../models/school.js";
+import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
 import HostelResident from "../models/hostelResident.js";
 import { createNotificationHelper } from "./notificationController.js";
 import Razorpay from "razorpay";
@@ -45,6 +46,49 @@ export const getFeeStructures = async (req, res) => {
     }).lean();
 
     if (!feeStructure) {
+      // Fee Management (New) publishes `FeeNewStructureVersion` records, not
+      // legacy `FeeStructure` rows. Fall back to a published class structure
+      // so admission step 7 reflects the same fees that will be assigned.
+      const academicYear = String(req.academicYear || "").trim();
+      const newStructure = await FeeNewStructureVersion.findOne({
+        schoolId,
+        classId,
+        status: "Published",
+        ...(academicYear ? { academicYear } : {}),
+        $or: [
+          { targetType: "class" },
+          { targetType: null },
+          { targetType: { $exists: false } },
+        ],
+      })
+        .sort({ version: -1 })
+        .lean();
+
+      if (newStructure) {
+        const fees = (newStructure.lines || []).map((line) => ({
+          name: line.headName,
+          amount: Number(line.amountPaise || 0) / 100,
+          category:
+            line.serviceType === "transport"
+              ? "Transport"
+              : line.serviceType === "hostel"
+                ? "Hostel"
+                : "General",
+          appliesTo: line.appliesTo || "All",
+          isOptional: false,
+          serviceType: line.serviceType || "none",
+        }));
+        return res.json({
+          success: true,
+          fees,
+          frequency: normalizeFeeFrequency(
+            newStructure.lines?.[0]?.frequency || "annually",
+          ),
+          _id: newStructure._id,
+          source: "fee-new",
+        });
+      }
+
       return res.json({
         success: true,
         fees: [],
