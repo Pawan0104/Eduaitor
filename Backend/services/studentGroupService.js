@@ -332,29 +332,45 @@ export async function listStudentGroupStudents(schoolId, filters = {}) {
   const limit = Math.min(200, Math.max(1, Number(filters.limit) || 50));
   const year = String(filters.academicYear || "").trim();
 
-  const query = { schoolId, ...ACTIVE_STUDENT_FILTER };
+  // Keep active-student, academic-year and caller conditions in `$and`.
+  // Using a single `$or` would overwrite the active-student filter when a
+  // session is selected, and Mongo cannot hold two `$or` keys on one object.
+  const andFilters = [
+    { $or: [...ACTIVE_STUDENT_FILTER.$or] },
+  ];
+  const query = { schoolId, $and: andFilters };
   if (filters.classId) query.classId = requireObjectId(filters.classId, "classId");
-  if (year) Object.assign(query, studentYearFilter(year));
+  if (year) andFilters.push(studentYearFilter(year));
   if (filters.groupId) {
     query.studentGroupId = requireObjectId(filters.groupId, "groupId");
   }
-  if (filters.assignmentStatus) {
-    query.groupAssignmentStatus = String(filters.assignmentStatus);
+  const assignmentStatus = String(filters.assignmentStatus || "").trim();
+  if (assignmentStatus === "unassigned") {
+    // Older students predate `groupAssignmentStatus`. They are displayed as
+    // Unassigned in the UI and must match this filter too; missing/null/""
+    // must not fall through to an exact-match query.
+    andFilters.push({
+      $or: [
+        { groupAssignmentStatus: "unassigned" },
+        { groupAssignmentStatus: null },
+        { groupAssignmentStatus: { $exists: false } },
+        { groupAssignmentStatus: "" },
+      ],
+    });
+  } else if (assignmentStatus) {
+    query.groupAssignmentStatus = assignmentStatus;
   }
   if (filters.search) {
     const rx = new RegExp(escapeRegex(String(filters.search).trim()), "i");
-    query.$and = [
-      ...(query.$and || []),
-      {
-        $or: [
-          { firstName: rx },
-          { lastName: rx },
-          { studentId: rx },
-          { fatherName: rx },
-          { motherName: rx },
-        ],
-      },
-    ];
+    andFilters.push({
+      $or: [
+        { firstName: rx },
+        { lastName: rx },
+        { studentId: rx },
+        { fatherName: rx },
+        { motherName: rx },
+      ],
+    });
   }
 
   const [students, total] = await Promise.all([
