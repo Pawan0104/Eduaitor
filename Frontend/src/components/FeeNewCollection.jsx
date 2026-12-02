@@ -34,13 +34,6 @@ import {
   paymentModeRequiresUtr,
 } from "../lib/feePaymentModes";
 
-export const COLLECTION_SCREENS = [
-  { key: "collect", label: "Fee Payment" },
-  { key: "payments", label: "Payment History" },
-  { key: "receipts", label: "Receipts" },
-  { key: "refunds", label: "Refunds & Reversals" },
-];
-
 const dateKey = (value) => (value ? String(value).slice(0, 10) : "");
 
 function formatDateOnly(value) {
@@ -195,7 +188,7 @@ function StudentSearchSelect({
 }) {
   const wrapperRef = useRef(null);
   const inputRef = useRef(null);
-  const [query, setQuery] = useState("");
+  const [draftQuery, setDraftQuery] = useState(null);
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
 
@@ -203,10 +196,8 @@ function StudentSearchSelect({
     () => findById(students, value),
     [students, value],
   );
-
-  useEffect(() => {
-    setQuery(selected ? studentOptionLabel(selected, classes) : "");
-  }, [selected, classes]);
+  const selectedLabel = selected ? studentOptionLabel(selected, classes) : "";
+  const query = draftQuery ?? selectedLabel;
 
   const options = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -228,15 +219,11 @@ function StudentSearchSelect({
   }, [allowAll, classes, query, students]);
 
   useEffect(() => {
-    setHighlight(0);
-  }, [query]);
-
-  useEffect(() => {
     if (!open) return undefined;
     const handleOutside = (event) => {
       if (wrapperRef.current?.contains(event.target)) return;
       setOpen(false);
-      setQuery(selected ? studentOptionLabel(selected, classes) : "");
+      setDraftQuery(null);
     };
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
@@ -244,7 +231,7 @@ function StudentSearchSelect({
 
   const choose = (option) => {
     onChange(option.id || "");
-    setQuery(option.all ? "" : studentOptionLabel(option.student, classes));
+    setDraftQuery(option.all ? "" : null);
     setOpen(false);
     setHighlight(0);
   };
@@ -262,7 +249,7 @@ function StudentSearchSelect({
       choose(options[highlight]);
     } else if (event.key === "Escape") {
       setOpen(false);
-      setQuery(selected ? studentOptionLabel(selected, classes) : "");
+      setDraftQuery(null);
     }
   };
 
@@ -283,7 +270,8 @@ function StudentSearchSelect({
           value={query}
           placeholder={placeholder}
           onChange={(event) => {
-            setQuery(event.target.value);
+            setDraftQuery(event.target.value);
+            setHighlight(0);
             setOpen(true);
           }}
           onFocus={(event) => {
@@ -300,7 +288,7 @@ function StudentSearchSelect({
             title="Clear student"
             onClick={() => {
               onChange("");
-              setQuery("");
+              setDraftQuery("");
               setOpen(false);
               inputRef.current?.focus();
             }}

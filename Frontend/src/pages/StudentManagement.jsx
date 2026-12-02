@@ -3536,7 +3536,9 @@ const StudentManagement = () => {
                     <div className="grid gap-4">
                       {feeStructure.length === 0 && form.classId && (
                         <div className="text-sm text-[rgb(var(--text))]">
-                          No fee structure found for this class
+                          No published matching Fee Management (New)
+                          structure found for this class; totals are not a
+                          paid ₹0
                         </div>
                       )}
 
@@ -3586,21 +3588,22 @@ const StudentManagement = () => {
                         <Input
                           label="Total Annual Fee"
                           name="totalFee"
-                          value={form.totalFee}
+                          value={feeStructure.length === 0 ? "" : form.totalFee}
                           readOnly
                           error={errors.totalFee}
                         />
                         <Input
                           label="Final Fee"
                           name="finalFee"
-                          value={form.finalFee}
+                          value={feeStructure.length === 0 ? "" : form.finalFee}
                           readOnly
                         />
                       </div>
 
                       <p className="text-xs text-[rgb(var(--text-muted))]">
-                        Fees are taken from the class fee structure. They are
-                        shown here for reference and cannot be edited.
+                        Fees are taken from a published Fee Management (New)
+                        class/student-group/fee-group structure. They are shown
+                        here for reference and cannot be edited.
                       </p>
                     </div>
                   )}

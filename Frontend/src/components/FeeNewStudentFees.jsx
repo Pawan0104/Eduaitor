@@ -28,13 +28,6 @@ import {
   studentLabel,
 } from "../lib/feeNewUtils";
 
-export const STUDENT_FEE_SCREENS = [
-  { key: "assignments", label: "Fee Assignment" },
-  { key: "dues", label: "Due Generation & Dues" },
-  { key: "concessions", label: "Student Concession" },
-  { key: "ledger", label: "Student Ledger" },
-];
-
 function displayAmount(row, paiseKeys, rupeesKeys = []) {
   for (const key of paiseKeys) {
     if (row?.[key] !== undefined && row?.[key] !== null) return formatPaise(row[key]);
@@ -56,13 +49,8 @@ function structureLabel(structure, meta) {
   return `${structure.name || "Structure"} · ${structure.academicYear || ""} · ${target}`;
 }
 
-/** Assignments store approval state under `approval`; older cached rows used top-level fields. */
 function assignmentStatus(row) {
-  return String(
-    row?.approval?.status ||
-      row?.status ||
-      (row?.approval?.approvedAt || row?.approvedAt ? "approved" : "draft"),
-  ).toLowerCase();
+  return String(row?.approval?.status || "draft").toLowerCase();
 }
 
 function assignmentStatusLabel(status) {

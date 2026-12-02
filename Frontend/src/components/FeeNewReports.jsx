@@ -15,53 +15,7 @@ import {
 } from "./FeeNewUI";
 import { downloadCsv } from "../lib/financeHelpers";
 import { formatPaise, actorLabel, idOf, statusTone } from "../lib/feeNewUtils";
-
-const REPORT_TYPES = [
-  { key: "daily", label: "Daily Collection" },
-  { key: "class", label: "Class-wise" },
-  { key: "head", label: "Head-wise" },
-  { key: "outstanding", label: "Outstanding" },
-  { key: "defaulters", label: "Defaulters" },
-  { key: "discount", label: "Discount" },
-  { key: "mode", label: "Payment Mode" },
-  { key: "refund", label: "Refund / Reversal" },
-  { key: "ledger", label: "Student Ledger" },
-  { key: "transport_route", label: "Transport · Route-wise" },
-  { key: "transport_bus", label: "Transport · Bus-wise" },
-  { key: "hostel", label: "Hostel-wise" },
-];
-
-const PREFERRED_KEYS = {
-  daily: ["date", "receiptNo", "studentName", "mode", "amountPaise", "count"],
-  class: ["className", "studentName", "amountPaise", "outstandingPaise", "count"],
-  head: ["headName", "headId", "amountPaise", "count", "className"],
-  outstanding: ["studentName", "className", "dueDate", "netPaise", "concessionPaise", "outstandingPaise", "status"],
-  defaulters: ["studentName", "admissionNumber", "className", "outstandingPaise", "dueDate", "status"],
-  discount: ["kind", "studentName", "headName", "discountPaise", "amountPaise", "reason", "status"],
-  mode: ["mode", "count", "amountPaise", "date"],
-  refund: ["date", "paymentId", "type", "amountPaise", "reason", "approvedBy"],
-  ledger: ["date", "description", "kind", "amountPaise", "creditPaise", "signedPaise", "referenceId"],
-  transport_route: ["route", "studentCount", "dueCount", "billedPaise", "collectedPaise", "outstandingPaise"],
-  transport_bus: ["bus", "studentCount", "dueCount", "billedPaise", "collectedPaise", "outstandingPaise"],
-  hostel: ["hostel", "studentCount", "dueCount", "billedPaise", "collectedPaise", "outstandingPaise"],
-};
-
-const SKIP_KEYS = new Set(["_id", "id", "__v", "studentId", "classId", "headId"]);
-
-export function reportColumns(rows, type) {
-  const available = new Set(rows.flatMap((row) => Object.keys(row || {})));
-  const preferred = (PREFERRED_KEYS[type] || []).filter((key) => available.has(key));
-  const extras = [...available].filter(
-    (key) => !preferred.includes(key) && !SKIP_KEYS.has(key),
-  );
-  return [...preferred, ...extras].slice(0, 14);
-}
-
-export const columnLabel = (key) =>
-  String(key)
-    .replace(/Paise/gi, "")
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/^./, (char) => char.toUpperCase());
+import { REPORT_TYPES, columnLabel, reportColumns } from "./FeeNewReportUtils.js";
 
 function cellValue(row, key) {
   const value = row?.[key];
@@ -217,50 +171,6 @@ export default function FeeNewReports({ meta }) {
         totalPages={report.totalPages}
         onPage={report.goToPage}
         onLimit={report.changeLimit}
-      />
-    </FeeNewCard>
-  );
-}
-
-export function FeeNewAudit() {
-  const loader = useCallback(({ page, limit }) => feeNewApi.listAudit({ page, limit }), []);
-  const audit = useFeeNewPagedList(loader);
-
-  return (
-    <FeeNewCard title="Audit Trail" description="Server-paginated log of every change made in the new fee workspace.">
-      <FeeNewTable headers={["Timestamp", "Actor", "Action", "Entity", "Details"]}>
-        {audit.rows.map((row, index) => (
-          <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
-            <td className="px-3 py-2.5 text-slate-500">
-              {String(row.createdAt || row.timestamp || row.at || "").replace("T", " ").slice(0, 19) || "—"}
-            </td>
-            <td className="px-3 py-2.5 font-semibold text-slate-800">
-              {row.actorName ||
-                row.userName ||
-                actorLabel(row.actor, "") ||
-                idOf(row.actorId) ||
-                "System"}
-            </td>
-            <td className="px-3 py-2.5"><FeeNewPill tone="indigo">{row.action || row.event || "—"}</FeeNewPill></td>
-            <td className="px-3 py-2.5">{row.entity || row.entityType || row.module || "—"}</td>
-            <td className="px-3 py-2.5 text-slate-500 max-w-[420px] truncate">
-              {typeof row.details === "string"
-                ? row.details
-                : row.details || row.description || row.message
-                  ? JSON.stringify(row.details || row.description || row.message)
-                  : "—"}
-            </td>
-          </tr>
-        ))}
-      </FeeNewTable>
-      <FeeNewState loading={audit.loading} empty={!audit.loading && audit.rows.length === 0} emptyText="No audit entries found." />
-      <FeeNewPager
-        page={audit.page}
-        limit={audit.limit}
-        total={audit.total}
-        totalPages={audit.totalPages}
-        onPage={audit.goToPage}
-        onLimit={audit.changeLimit}
       />
     </FeeNewCard>
   );

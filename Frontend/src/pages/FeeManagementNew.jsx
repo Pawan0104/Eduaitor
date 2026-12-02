@@ -9,10 +9,16 @@ import { feeNewApi, feeNewList } from "../lib/feeNewApi";
 import { SUBMODULE_BY_ID } from "../constants/submodules";
 import { FeeNewButton, FeeNewShell, FeeNewState } from "../components/FeeNewUI";
 import FeeNewOverview from "../components/FeeNewOverview";
-import FeeNewConfiguration, { CONFIG_SCREENS } from "../components/FeeNewConfiguration";
-import FeeNewStudentFees, { STUDENT_FEE_SCREENS } from "../components/FeeNewStudentFees";
-import FeeNewCollection, { COLLECTION_SCREENS } from "../components/FeeNewCollection";
-import FeeNewReports, { FeeNewAudit } from "../components/FeeNewReports";
+import FeeNewConfiguration from "../components/FeeNewConfiguration";
+import {
+  COLLECTION_SCREENS,
+  CONFIG_SCREENS,
+  STUDENT_FEE_SCREENS,
+} from "../components/FeeNewConstants";
+import FeeNewStudentFees from "../components/FeeNewStudentFees";
+import FeeNewCollection from "../components/FeeNewCollection";
+import FeeNewReports from "../components/FeeNewReports";
+import FeeNewAudit from "../components/FeeNewAudit";
 
 const TABS = [
   { key: "overview", label: "Overview" },

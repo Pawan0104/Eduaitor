@@ -32,15 +32,6 @@ import {
   normalizeFeePaymentModes,
 } from "../lib/feePaymentModes";
 
-export const CONFIG_SCREENS = [
-  { key: "categories", label: "Fee Categories" },
-  { key: "payment-modes", label: "Payment Modes" },
-  { key: "heads", label: "Fee Heads" },
-  { key: "structure", label: "Fee Structure" },
-  { key: "student-groups", label: "Student Groups" },
-  { key: "discounts", label: "Discount Rules" },
-];
-
 function RowActions({ onView, onEdit, onDelete }) {
   return (
     <div className="flex items-center gap-1">

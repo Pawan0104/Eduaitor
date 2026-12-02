@@ -483,40 +483,9 @@ const StudentView = () => {
                 </p>
               </>
             ) : (
-              <>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                  <StatCard
-                    label="Total Fee"
-                    value={`₹${Number(student.totalFee || 0).toLocaleString("en-IN")}`}
-                    color="bg-blue-100 text-blue-900"
-                  />
-                  <StatCard
-                    label="Discount"
-                    value={
-                      student.discountValue
-                        ? student.discountType === "Percentage"
-                          ? `${student.discountValue}%`
-                          : `₹${student.discountValue}`
-                        : "—"
-                    }
-                    color="bg-amber-100 text-amber-900"
-                  />
-                  <StatCard
-                    label="Final Fee"
-                    value={`₹${Number(student.finalFee || 0).toLocaleString("en-IN")}`}
-                    color="bg-green-100 text-green-900"
-                  />
-                  <StatCard
-                    label="Total Paid"
-                    value={`₹${Number(student.totalPaid || 0).toLocaleString("en-IN")}`}
-                    color="bg-indigo-100 text-indigo-900"
-                  />
-                </div>
-                <p className="mt-2 text-xs text-[rgb(var(--text-muted))]">
-                  No new Fee Management assignment found yet; showing the
-                  legacy fee record.
-                </p>
-              </>
+              <p className="text-xs text-[rgb(var(--text-muted))]">
+                No published matching Fee Management (New) structure or assignment found. Open Fee Management (New) to assign and reconcile fees; no classic fee record is shown.
+              </p>
             )}
           </div>
         )}
