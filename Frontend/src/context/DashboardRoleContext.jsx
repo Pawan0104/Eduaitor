@@ -293,12 +293,34 @@ export const DashboardRoleProvider = ({ children }) => {
   );
 };
 
+const emptyDashboardRoleValue = (user) => {
+  const roleId = getDefaultDashboardRoleId(user);
+  const role = getDashboardRole(roleId);
+  return {
+    activeActorKey: role.id,
+    setActiveActor: () => {},
+    activeRole: role,
+    activeRoleId: role.id,
+    activeStaffMember: null,
+    activeSchoolRole: null,
+    schoolRoles: [],
+    activeActorStaffId: null,
+    activePermissionKey: null,
+    userOverrides: {},
+    roleMatrix: DASHBOARD_ROLE_MATRIX,
+    staffMembers: [],
+    isPreviewingRole: false,
+  };
+};
+
 export const useDashboardRole = () => {
   const context = useContext(DashboardRoleContext);
-  if (!context) {
-    throw new Error("useDashboardRole must be used inside DashboardRoleProvider");
-  }
-  return context;
+  const { user } = useAuth();
+  // A dev hot-update can briefly mount a consumer (Topbar/Sidebar) before the
+  // provider is recreated, which used to blank the whole UI. Fall back to the
+  // signed-in user's default role instead of throwing.
+  const fallback = useMemo(() => emptyDashboardRoleValue(user), [user]);
+  return context || fallback;
 };
 
 export default DashboardRoleContext;
