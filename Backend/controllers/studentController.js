@@ -91,6 +91,60 @@ const toBool = (value) =>
   value === "on" ||
   value === 1;
 
+/**
+ * Map the admission form's residence + transport choices onto the preference
+ * flags used by the student-group / fee automation engine.
+ *
+ * `studentType` is the source of truth for hostel vs day scholar (and legacy
+ * day-boarder values). We only derive transport for students who are not
+ * hostellers, mirroring the form which disables transport for hostellers.
+ */
+const deriveResidencePreferences = (safeBody, existing = {}) => {
+  const hasStudentTypeField = safeBody.studentType !== undefined;
+  const rawType = hasStudentTypeField
+    ? safeBody.studentType
+    : existing.studentType;
+  const type = String(rawType || "")
+    .trim()
+    .toLowerCase();
+
+  const isHosteller = [
+    "hosteller",
+    "boarder",
+    "hostel",
+    "resident",
+  ].includes(type);
+  const isDayBoarder = [
+    "day boarder",
+    "day boarding",
+    "day-boarder",
+    "dayboarding",
+  ].includes(type);
+
+  const transportProvided = safeBody.transport !== undefined;
+
+  if (hasStudentTypeField && type) {
+    // The admission form omits empty FormData values, so an absent `transport`
+    // on a full form save means "no route selected" — clear any old route.
+    const transportId = transportProvided ? safeBody.transport : null;
+
+    safeBody.hostelOpted = isHosteller;
+    safeBody.dayBoardingOpted = !isHosteller && isDayBoarder;
+    safeBody.transportOpted = isHosteller ? false : Boolean(transportId);
+    if (isHosteller || !transportId) {
+      safeBody.transport = null;
+    }
+    return;
+  }
+
+  // Transport changed without an explicit residence-mode change: keep hostel
+  // status, but hostellers still never count as transport users.
+  if (transportProvided) {
+    safeBody.transportOpted =
+      existing.hostelOpted === true ? false : Boolean(safeBody.transport);
+  }
+};
+
 const normalizeStudentFeeFields = (safeBody) => {
   ["isSpecialChild", "isEws", "isPhysicallyDisabled"].forEach((key) => {
     if (safeBody[key] !== undefined) {
@@ -412,6 +466,8 @@ export const createStudent = async (req, res) => {
         message: idErrors[0],
       });
     }
+
+    deriveResidencePreferences(safeBody);
 
     const totalDue = Number(safeBody.finalFee) || 0;
 
@@ -1521,6 +1577,10 @@ export const updateStudent = async (req, res) => {
     }
 
     const oldStudent = student.toObject(); // Reference for group sync
+
+    // Re-derive preference flags from the submitted residence mode / transport
+    // so group + fee automation sees the new selection immediately.
+    deriveResidencePreferences(safeBody, student);
 
     const rawFiles = req.files || [];
     const files = Array.isArray(rawFiles)

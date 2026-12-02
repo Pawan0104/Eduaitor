@@ -13,11 +13,13 @@ import Class from "../models/class.js";
 import FeeNewAssignment from "../models/feeNewAssignment.js";
 import FeeNewDue from "../models/feeNewDue.js";
 import FeeNewGroup from "../models/feeNewGroup.js";
+import FeeNewServiceEnrollment from "../models/feeNewServiceEnrollment.js";
 import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
 import Student from "../models/student.js";
 import StudentGroup from "../models/studentGroup.js";
 import StudentGroupMembership from "../models/studentGroupMembership.js";
 import StudentGroupSetting from "../models/studentGroupSetting.js";
+import { TransportRoute } from "../models/transport.js";
 
 import {
   DEFAULT_ENABLED_GROUP_TYPES,
@@ -744,6 +746,19 @@ export async function assignStudentToGroup(req, studentId, body = {}) {
 
   let fee = { status: "not_started" };
   const settings = await readStudentGroupSettings(schoolId);
+
+  // Make sure transport / hostel enrollments reflect the resolved preferences
+  // before any fee mapping runs. This covers create/update, the new-fee
+  // preferences screen, bulk assignment and reconciliation alike.
+  try {
+    await syncStudentServiceEnrollments(req, recorded.student);
+  } catch (enrollmentError) {
+    console.error("[student-groups] service enrollment sync failed:", {
+      studentId: String(student._id),
+      message: enrollmentError?.message,
+    });
+  }
+
   if (settings.autoApplyFeeMapping) {
     try {
       fee = await applyPublishedFeeMapping(req, recorded.student);
@@ -968,6 +983,115 @@ export async function reconcileStudentGroups(req, body = {}) {
 }
 
 /**
+ * Keep transport / hostel service enrollments in sync with the student's
+ * preferences. Fee structures only generate their service-linked heads when an
+ * active overlapping `FeeNewServiceEnrollment` exists, so a student who selects
+ * transport or hostel on the admission form needs one before the fee mapping
+ * runs.
+ *
+ * Manual enrollments are never modified. Auto-created enrollments are tagged
+ * with `AUTO_ENROLLMENT_REFERENCE` so they can be closed when the student opts
+ * back out of the service.
+ */
+const AUTO_ENROLLMENT_REFERENCE = "AUTO:STUDENT_PROFILE";
+
+export async function syncStudentServiceEnrollments(req, student = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const studentId = student?._id;
+  if (!schoolId || !studentId) return { created: 0, closed: 0 };
+
+  // Enrollments and fee dues are academic-session scoped. Prefer the request
+  // session (the fee desk's active session) so due generation can see the
+  // enrollment; fall back to the student record when the request has none.
+  let academicYear = "";
+  try {
+    academicYear = academicYearFromReq(req);
+  } catch {
+    academicYear = String(student.academicYear || "").trim();
+  }
+  const prefs = studentGroupPreferences(student);
+  const wantsHostel = prefs.hostelOpted === true;
+  const wantsTransport =
+    prefs.transportOpted === true && Boolean(student.transport);
+
+  const filter = { schoolId, studentId };
+  if (academicYear) filter.academicYear = academicYear;
+
+  const activeEnrollments = await FeeNewServiceEnrollment.find({
+    ...filter,
+    active: true,
+  })
+    .setOptions({ skipSession: true })
+    .lean();
+
+  const hasActive = (type) =>
+    activeEnrollments.some((doc) => doc.type === type);
+
+  const rawStart = student.admissionDate
+    ? new Date(student.admissionDate)
+    : new Date();
+  const startDate = Number.isNaN(rawStart.getTime()) ? new Date() : rawStart;
+
+  let created = 0;
+  let closed = 0;
+
+  const ensureEnrollment = async (type, details = {}) => {
+    if (hasActive(type)) return;
+    await FeeNewServiceEnrollment.create({
+      schoolId,
+      academicYear,
+      studentId,
+      type,
+      startDate,
+      endDate: null,
+      active: true,
+      referenceNo: AUTO_ENROLLMENT_REFERENCE,
+      ...details,
+    });
+    created += 1;
+  };
+
+  if (wantsHostel) {
+    await ensureEnrollment("hostel");
+  }
+
+  if (wantsTransport) {
+    let routeName = "";
+    try {
+      const route = await TransportRoute.findOne({
+        _id: student.transport,
+        schoolId,
+      })
+        .select("name code")
+        .lean();
+      routeName = route?.name || "";
+    } catch {
+      routeName = "";
+    }
+    await ensureEnrollment("transport", { route: routeName });
+  }
+
+  // Close auto enrollments for services the student no longer uses. Manual
+  // enrollments stay untouched and are managed on the Fee desk.
+  const stale = activeEnrollments.filter(
+    (doc) =>
+      doc.referenceNo === AUTO_ENROLLMENT_REFERENCE &&
+      ((doc.type === "hostel" && !wantsHostel) ||
+        (doc.type === "transport" && !wantsTransport)),
+  );
+
+  for (const doc of stale) {
+    await FeeNewServiceEnrollment.updateOne(
+      { _id: doc._id, schoolId },
+      { $set: { active: false, endDate: new Date() } },
+    ).setOptions({ skipSession: true });
+    closed += 1;
+  }
+
+  return { created, closed };
+}
+
+/**
  * Fire-and-forget hook used by student create/update controllers.
  * Never throws into the caller; logs errors instead.
  */
@@ -982,6 +1106,7 @@ export async function autoAssignStudentAfterChange(
       new mongoose.Types.ObjectId(String(req.user.school_id)),
     );
     if (!settings.autoAssign) return null;
+
     const result = await assignStudentToGroup(req, student._id, {
       source,
       reason: "Automatic assignment after student profile change",
