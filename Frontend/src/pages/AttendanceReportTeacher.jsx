@@ -49,7 +49,6 @@ function TabBar({ active, onChange }) {
                   : "border-transparent text-[rgb(var(--text))] hover:text-[rgb(var(--primary))] hover:border-slate-300"
                 }`}
             >
-              
               <span className="hidden sm:inline">{label}</span>
               <span className="sm:hidden">{short}</span>
             </button>
