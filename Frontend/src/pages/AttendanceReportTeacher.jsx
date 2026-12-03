@@ -3,7 +3,7 @@ import React, { useState, useEffect, lazy, Suspense } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
-import { FaArrowLeft, FaSearch, FaTimes, FaChevronRight, FaClipboardList, FaUserCheck } from "react-icons/fa";
+import { FaArrowLeft, FaSearch, FaTimes, FaChevronRight } from "react-icons/fa";
 import UserAvatar from "../components/UserAvatar";
 
 const ClassAttendanceReportTeacher = lazy(() => import("./ClassAttendanceReportTeacher"));
@@ -31,14 +31,14 @@ const STATUS_STYLE = {
 /* ─── Tab Bar ────────────────────────────────────────────────── */
 function TabBar({ active, onChange }) {
   const tabs = [
-    { id: "subject", label: "Subject-wise",     short: "Subject", icon: FaClipboardList },
-    { id: "class",   label: "Class Attendance", short: "Class",   icon: FaUserCheck     },
+    { id: "subject", label: "Subject-wise",     short: "Subject" },
+    { id: "class",   label: "Class Attendance", short: "Class" },
   ];
   return (
     <div className="bg-[rgb(var(--surface))] border-b border-slate-200 sticky top-0 z-30">
       <div className="max-w-2xl mx-auto px-3 sm:px-6">
         <div className="flex">
-          {tabs.map(({ id, label, short, icon: Icon }) => (
+          {tabs.map(({ id, label, short }) => (
             <button
               key={id}
               onClick={() => onChange(id)}
@@ -49,7 +49,7 @@ function TabBar({ active, onChange }) {
                   : "border-transparent text-[rgb(var(--text))] hover:text-[rgb(var(--primary))] hover:border-slate-300"
                 }`}
             >
-              <Icon size={13} />
+              
               <span className="hidden sm:inline">{label}</span>
               <span className="sm:hidden">{short}</span>
             </button>
@@ -224,7 +224,6 @@ function Sel({ label, value, onChange, disabled, children }) {
 ══════════════════════════════════════════════════════════════ */
 function SubjectWiseReport() {
   const navigate = useNavigate();
-  const isMobile = window.innerWidth <= 768;
 
   const [classes,  setClasses]  = useState([]);
   const [subjects, setSubjects] = useState([]);

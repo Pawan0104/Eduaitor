@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { FaArrowLeft, FaSyncAlt } from "react-icons/fa";
-import { useNavigate } from "react-router-dom";
 
 const API = import.meta.env.VITE_API_URL;
 const TODAY = new Date().toISOString().split("T")[0];
@@ -22,14 +21,12 @@ const formatDate = (date) => {
 };
 
 export default function StaffAttendance() {
-  const navigate = useNavigate();
 
   const [staffList, setStaffList] = useState([]);
   const [selectedStaffId, setSelectedStaffId] = useState("");
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [attendanceRecords, setAttendanceRecords] = useState([]);
-  const [summary, setSummary] = useState({ Present: 0, Absent: 0, Leave: 0, "Half Day": 0 });
   const [selectedDate, setSelectedDate] = useState(TODAY);
   const [status, setStatus] = useState("Present");
   const [note, setNote] = useState("");
@@ -71,37 +68,25 @@ export default function StaffAttendance() {
   useEffect(() => {
     if (!selectedStaffId) {
       setAttendanceRecords([]);
-      setSummary({ Present: 0, Absent: 0, Leave: 0, "Half Day": 0 });
       return;
     }
 
     const fetchRecords = async () => {
       try {
         setDetailLoading(true);
-        const [recordsRes, summaryRes] = await Promise.all([
-          axios.get(`${API}/staff-attendance/records`, {
-            params: {
-              staffId: selectedStaffId,
-              month: selectedMonth,
-              year: selectedYear,
-            },
-            withCredentials: true,
-          }),
-          axios.get(`${API}/staff-attendance/summary`, {
-            params: {
-              staffId: selectedStaffId,
-              month: selectedMonth,
-              year: selectedYear,
-            },
-            withCredentials: true,
-          }),
-        ]);
+        const recordsRes = await axios.get(`${API}/staff-attendance/records`, {
+          params: {
+            staffId: selectedStaffId,
+            month: selectedMonth,
+            year: selectedYear,
+          },
+          withCredentials: true,
+        });
 
         const sorted = (recordsRes.data.data || []).sort(
           (a, b) => new Date(a.date) - new Date(b.date),
         );
         setAttendanceRecords(sorted);
-        setSummary(summaryRes.data.data || { Present: 0, Absent: 0, Leave: 0, "Half Day": 0 });
 
         const match = sorted.find((record) => formatDate(record.date) === selectedDate);
         if (match) {
@@ -116,7 +101,6 @@ export default function StaffAttendance() {
       } catch (err) {
         toast.error(err?.response?.data?.message || "Failed to load details");
         setAttendanceRecords([]);
-        setSummary({ Present: 0, Absent: 0, Leave: 0, "Half Day": 0 });
       } finally {
         setDetailLoading(false);
       }

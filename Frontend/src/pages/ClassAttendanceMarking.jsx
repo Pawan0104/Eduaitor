@@ -178,13 +178,8 @@ export default function ClassAttendanceMarking() {
     }
   };
 
-  /* ── 3. When assignedClass/Section ready, fetch students + check existing for selDate ── */
-  useEffect(() => {
-    if (!assignedClass || !assignedSection) return;
-    fetchStudentsAndCheck();
-  }, [assignedClass, assignedSection, selDate]);
 
-  const fetchStudentsAndCheck = async () => {
+  const fetchStudentsAndCheck = useCallback(async () => {
     try {
       setCheckingExist(true);
 
@@ -234,7 +229,13 @@ export default function ClassAttendanceMarking() {
     } finally {
       setCheckingExist(false);
     }
-  };
+  }, [assignedClass, assignedSection, selDate]);
+
+  /* ── 3. When assignedClass/Section ready, fetch students + check existing for selDate ── */
+  useEffect(() => {
+    if (!assignedClass || !assignedSection) return;
+    fetchStudentsAndCheck();
+  }, [assignedClass, assignedSection, fetchStudentsAndCheck]);
 
   /* ── Mark single student ── */
   const markStudent = useCallback((id, status) => {

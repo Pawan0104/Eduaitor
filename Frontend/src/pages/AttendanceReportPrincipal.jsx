@@ -18,7 +18,7 @@ import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
 import {
   FaArrowLeft, FaSearch, FaTimes,
-  FaChevronRight, FaClipboardList, FaUserCheck,
+  FaChevronRight,
   FaPrint, FaFilePdf,
 } from "react-icons/fa";
 import UserAvatar from "../components/UserAvatar";
@@ -49,14 +49,14 @@ const STATUS_STYLE = {
 /* ─── Tab Bar ── */
 function TabBar({ active, onChange }) {
   const tabs = [
-    { id: "subject", label: "Subject-wise",     short: "Subject", icon: FaClipboardList },
-    { id: "class",   label: "Class Attendance", short: "Class",   icon: FaUserCheck     },
+    { id: "subject", label: "Subject-wise",     short: "Subject" },
+    { id: "class",   label: "Class Attendance", short: "Class" },
   ];
   return (
     <div className="bg-[rgb(var(--surface))] border-b border-slate-200 sticky top-0 z-30">
       <div className="max-w-2xl mx-auto px-3 sm:px-6">
         <div className="flex">
-          {tabs.map(({ id, label, short, icon: Icon }) => (
+          {tabs.map(({ id, label, short }) => (
             <button key={id} onClick={() => onChange(id)}
               className={`flex items-center gap-2 px-4 sm:px-6 py-3.5 text-sm font-semibold
                 border-b-2 transition-all duration-150 whitespace-nowrap

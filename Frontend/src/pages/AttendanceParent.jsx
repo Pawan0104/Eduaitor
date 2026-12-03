@@ -552,12 +552,8 @@ export default function AttendanceParent() {
   }, []);
 
   /* ── 2. Fetch attendance + calendar when student/month/year/tab changes ── */
-  useEffect(() => {
+  const fetchMonthData = useCallback(async () => {
     if (!student) return;
-    fetchMonthData();
-  }, [student, month, year, activeTab]);
-
-  const fetchMonthData = async () => {
     setLoadingData(true);
     try {
       const monthStart = `${year}-${String(month).padStart(2,"0")}-01`;
@@ -621,7 +617,11 @@ export default function AttendanceParent() {
     } finally {
       setLoadingData(false);
     }
-  };
+  }, [activeTab, month, student, year]);
+
+  useEffect(() => {
+    fetchMonthData();
+  }, [fetchMonthData]);
 
   /* ── Month navigation ── */
   const prevMonth = () => {
