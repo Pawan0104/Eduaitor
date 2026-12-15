@@ -20,11 +20,9 @@ import {
   FileText,
   Flag,
   FlaskConical,
-  Gauge,
   GraduationCap,
   Layers,
   MapPin,
-  Microscope,
   NotebookPen,
   Search,
   ShieldCheck,
@@ -397,17 +395,6 @@ const QUICK_ACTION_CATALOG = [
     routeId: "student_reports",
   },
   {
-    id: "science-labs",
-    testId: "quick-action-science-labs",
-    label: "Science Lab Overview",
-    icon: FlaskConical,
-    tone: "text-[#4834b8]",
-    moduleId: "inventory_assets",
-    action: "view",
-    routeId: "module_inventory_assets",
-    subTab: "projects",
-  },
-  {
     id: "staff-directory",
     testId: "quick-action-staff-directory",
     label: "Staff Directory",
@@ -730,7 +717,6 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
 
   const hasStudents = canOpenModule("student_management");
   const hasAdmissions = canOpenModule("admissions_registrations");
-  const hasScience = canOpenModule("inventory_assets");
   const hasHostel = canOpenModule("hostel_management");
   const hasTransport =
     canOpenModule("transport_management") ||
@@ -746,76 +732,55 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
   if (hasStudents || hasAdmissions) {
     overviewCards.push({
       id: "students-admissions",
-      title: hasStudents
-        ? "Students & Direct Admissions"
-        : "Direct Admissions",
+      title: hasStudents ? "Students" : "Registrations",
       icon: Users,
       iconTone: "text-[#4834b8]",
       value: hasStudents
         ? metricValue(counts.students)
         : metricValue(counts.registrations),
       detail: countsLoading
-        ? "Loading live school counts…"
+        ? "Loading live school counts..."
         : hasAdmissions
-          ? `${metricValue(counts.registrations)} Without-Exam Leads (${metricValue(counts.dueFollowUps)} Due)`
-          : `${metricValue(counts.classes)} Classes · ${metricValue(counts.subjects)} Subjects`,
+          ? `${metricValue(counts.registrations)} Registrations (${metricValue(counts.dueFollowUps)} follow-ups due)`
+          : `${metricValue(counts.classes)} Classes - ${metricValue(counts.subjects)} Subjects`,
       detailTone: "text-amber-700",
       routeId: hasStudents ? "manage_student" : "registrations",
     });
   }
 
-  if (hasScience) {
-    overviewCards.push(
-      {
-        id: "science-projects",
-        title: "Science Labs & Research Projects",
-        icon: Microscope,
-        iconTone: "text-[#4834b8]",
-        value: "—",
-        detail: "Open Science Labs",
-        detailTone: "text-[#4834b8]",
-        routeId: "module_inventory_assets",
-        subTab: "projects",
-      },
-      {
-        id: "reagents-qc",
-        title: "SI Reagents & Calibration QC",
-        icon: Gauge,
-        iconTone: "text-teal-700",
-        value: "—",
-        detail: "Open Reagents & QC",
-        detailTone: "text-rose-600",
-        routeId: "module_inventory_assets",
-        subTab: "reagents_inventory",
-      },
-    );
-  }
-
-  if (hasHostel || hasTransport) {
+  if (hasHostel) {
     const hostelDetail = Number.isFinite(counts.hostels)
       ? `${counts.hostels} Hostel${counts.hostels === 1 ? "" : "s"}`
       : null;
+    overviewCards.push({
+      id: "hostel-overview",
+      title: "Hostel",
+      icon: GraduationCap,
+      iconTone: "text-emerald-700",
+      value: metricValue(counts.boarders),
+      detail:
+        hostelDetail ||
+        (countsLoading ? "Loading live school counts..." : "Live data unavailable"),
+      detailTone: "text-emerald-700",
+      routeId: "module_hostel_management",
+    });
+  }
+
+  if (hasTransport) {
     const fleetDetail = Number.isFinite(counts.buses)
       ? `${counts.buses} GPS Bus${counts.buses === 1 ? "" : "es"}`
       : null;
     overviewCards.push({
-      id: "hostel-fleet",
-      title:
-        hasHostel && hasTransport
-          ? "Hostel & GPS Fleet"
-          : hasHostel
-            ? "Hostel Boarders & Rooms"
-            : "Transport & GPS Fleet",
-      icon: hasHostel ? GraduationCap : Bus,
-      iconTone: hasHostel ? "text-emerald-700" : "text-amber-800",
-      value: hasHostel ? metricValue(counts.boarders) : metricValue(counts.buses),
+      id: "transport-fleet",
+      title: "Transport & GPS Fleet",
+      icon: Bus,
+      iconTone: "text-amber-800",
+      value: metricValue(counts.buses),
       detail:
-        [hasHostel ? hostelDetail : null, fleetDetail].filter(Boolean).join(" · ") ||
-        (countsLoading ? "Loading live school counts…" : "Live data unavailable"),
+        fleetDetail ||
+        (countsLoading ? "Loading live school counts..." : "Live data unavailable"),
       detailTone: "text-emerald-700",
-      routeId: hasHostel
-        ? "module_hostel_management"
-        : "module_transport_management",
+      routeId: "module_transport_management",
     });
   }
 

@@ -84,11 +84,12 @@ const TeacherGatepass = () => {
   const [actionNote, setActionNote]         = useState("");
   const [actioning, setActioning]           = useState(false);
 
-  // pickup code verification
+  // gate verification (post-approval): code + government ID + OTP
   const [verifyCode, setVerifyCode]         = useState("");
+  const [verifyIdNumber, setVerifyIdNumber] = useState("");
+  const [verifyOtp, setVerifyOtp]           = useState("");
   const [verifying, setVerifying]           = useState(false);
   const [verifyError, setVerifyError]       = useState("");
-  const [verifiedPass, setVerifiedPass]     = useState(null);
 
   /* ── FETCH ──────────────────────────────────────── */
   const fetchGatepasses = async () => {
@@ -134,18 +135,31 @@ const TeacherGatepass = () => {
     setActionItem(item);
     setActionType(type);
     setActionNote("");
-    setVerifyCode("");
+    setVerifyCode(item?.passCode || "");
+    setVerifyIdNumber("");
+    setVerifyOtp("");
     setVerifyError("");
-    setVerifiedPass(type === "approved" && item.verified ? item : null);
     setShowAction(true);
   };
 
-  /* ── VERIFY PICKUP BARCODE / CODE ───────────────── */
+  /* ── VERIFY AT GATE (code + govt ID + OTP) ──────── */
   const verifyPassCode = async (expectedId = null) => {
     const code = String(verifyCode || "").trim();
+    const idProofNumber = String(verifyIdNumber || "").trim();
+    const otp = String(verifyOtp || "").trim();
     if (!code) {
       setVerifyError("Scan the barcode or enter the pickup code");
       toast.error("Scan the barcode or enter the pickup code");
+      return null;
+    }
+    if (!idProofNumber) {
+      setVerifyError("Enter the government ID number from the request");
+      toast.error("Enter the government ID number");
+      return null;
+    }
+    if (!/^\d{4}$/.test(otp)) {
+      setVerifyError("Enter the 4-digit OTP shared by parent");
+      toast.error("Enter the 4-digit OTP");
       return null;
     }
 
@@ -155,7 +169,7 @@ const TeacherGatepass = () => {
 
       const res = await axios.post(
         `${API}/gatepass/verify`,
-        { code },
+        { code, idProofNumber, otp },
         { withCredentials: true }
       );
 
@@ -171,7 +185,6 @@ const TeacherGatepass = () => {
         return null;
       }
 
-      setVerifiedPass(pass);
       setActionItem((prev) =>
         prev && prev._id === pass._id ? { ...prev, ...pass } : prev
       );
@@ -182,13 +195,13 @@ const TeacherGatepass = () => {
         prev && prev._id === pass._id ? { ...prev, ...pass } : prev
       );
 
-      toast.success("Pickup barcode/code verified");
+      toast.success(res.data?.message || "Verified successfully");
       return pass;
     } catch (err) {
       const message =
         err.response?.data?.message ||
         err.message ||
-        "Could not verify the pickup code";
+        "Could not verify the gate pass";
       setVerifyError(message);
       toast.error(message);
       return null;
@@ -197,14 +210,21 @@ const TeacherGatepass = () => {
     }
   };
 
-  /* ── SCANNER / TOP VERIFY ───────────────────────── */
+  /* ── SCANNER / TOP VERIFY (opens action modal context) ─ */
   const handleVerifyFromScanner = async (e) => {
     e?.preventDefault?.();
-    const pass = await verifyPassCode();
-    if (!pass) return;
-    openAction(pass, "approved");
-    setVerifyCode(pass.passCode || "");
-    setVerifiedPass(pass);
+    // Top form is only a convenience to prefill code; full verification requires ID+OTP
+    // so we ask user to open the request and verify there.
+    const code = String(verifyCode || "").trim();
+    if (!code) return toast.error("Scan the barcode or enter the pickup code");
+    const match = gatepasses.find((g) => String(g.passCode || "").toUpperCase() === code.toUpperCase());
+    if (match) {
+      openAction(match, "approved");
+      setVerifyCode(match.passCode || code);
+      toast.info("Enter government ID number and OTP to confirm gate verification.");
+    } else {
+      toast.info("Code entered. Find the matching request below and verify with ID number + OTP.");
+    }
   };
 
   /* ── SUBMIT ACTION ──────────────────────────────── */
@@ -213,45 +233,39 @@ const TeacherGatepass = () => {
       return toast.error("Please provide a reason for rejection");
     }
 
-    if (actionType === "approved" && actionItem?.passCode) {
-      const isVerified =
-        verifiedPass && String(verifiedPass._id) === String(actionItem._id);
-      if (!isVerified && !actionItem.verified) {
-        return toast.error(
-          "Verify the pickup barcode or code before approving"
-        );
-      }
-    }
-
     try {
       setActioning(true);
-      await axios.patch(
+      const res = await axios.patch(
         `${API}/gatepass/${actionItem._id}/action`,
         { action: actionType, note: actionNote },
         { withCredentials: true }
       );
 
+      const updated = res.data?.data;
       toast.success(
-        `Gate pass ${actionType === "approved" ? "approved" : "rejected"} successfully`
+        res.data?.message ||
+          `Gate pass ${actionType === "approved" ? "approved" : "rejected"} successfully`
       );
       setShowAction(false);
       setActionItem(null);
       setActionNote("");
       setVerifyCode("");
+      setVerifyIdNumber("");
+      setVerifyOtp("");
       setVerifyError("");
-      setVerifiedPass(null);
 
-      // update local state immediately — no refetch needed
+      // update local state immediately
       setGatepasses((prev) =>
         prev.map((g) =>
           g._id === actionItem._id
             ? {
                 ...g,
-                status:       actionType,
-                actionByName: user.name,
-                actionByRole: user.role,
-                actionNote:   actionNote || null,
-                actionAt:     new Date().toISOString(),
+                ...(updated || {}),
+                status: actionType,
+                actionByName: updated?.actionByName || user.name,
+                actionByRole: updated?.actionByRole || user.role,
+                actionNote: actionNote || null,
+                actionAt: updated?.actionAt || new Date().toISOString(),
               }
             : g
         )
@@ -261,10 +275,11 @@ const TeacherGatepass = () => {
       if (showView && viewItem?._id === actionItem._id) {
         setViewItem((prev) => ({
           ...prev,
-          status:       actionType,
-          actionByName: user.name,
-          actionNote:   actionNote || null,
-          actionAt:     new Date().toISOString(),
+          ...(updated || {}),
+          status: actionType,
+          actionByName: updated?.actionByName || user.name,
+          actionNote: actionNote || null,
+          actionAt: updated?.actionAt || new Date().toISOString(),
         }));
       }
     } catch (err) {
@@ -336,7 +351,7 @@ const TeacherGatepass = () => {
 
       <WorkflowTabs active={activeTab} onChange={setActiveTab} />
 
-      {/* ── PICKUP CODE VERIFICATION ─────────────── */}
+      {/* ── GATE VERIFICATION (APPROVED PASSES) ─── */}
       {!notClassTeacher && (
         <form
           onSubmit={handleVerifyFromScanner}
@@ -347,7 +362,7 @@ const TeacherGatepass = () => {
             <div className="flex-1">
               <label className="text-xs font-semibold
                 text-[rgb(var(--text-muted))] mb-1.5 block">
-                Verify Pickup Barcode / Code
+                Find Pass by Barcode / Code (for gate verification)
               </label>
               <div className="relative">
                 <FaBarcode className="absolute left-3 top-1/2
@@ -371,15 +386,15 @@ const TeacherGatepass = () => {
                 text-white text-sm font-medium hover:opacity-90
                 transition disabled:opacity-50 whitespace-nowrap"
             >
-              {verifying ? "Verifying…" : "Verify Code"}
+              Open for Verification
             </button>
           </div>
           {verifyError && !showAction && (
             <p className="mt-2 text-xs text-red-500">{verifyError}</p>
           )}
           <p className="mt-2 text-[11px] text-[rgb(var(--text-muted))]">
-            A barcode scanner can type directly into this field. Verify first,
-            then approve the matching request.
+            Scan/enter code to locate the approved request, then confirm entry/exit by verifying
+            government ID number + OTP shared by parent.
           </p>
         </form>
       )}
@@ -588,6 +603,17 @@ const TeacherGatepass = () => {
                           </button>
                         </>
                       )}
+                      {g.status === "approved" && !g.exitConfirmedAt && (
+                        <button
+                          onClick={() => openAction(g, "approved")}
+                          className="px-2.5 py-1.5 rounded-lg
+                            bg-[rgba(var(--primary),0.1)]
+                            text-[rgb(var(--primary))] text-xs font-medium
+                            hover:opacity-80 transition"
+                          title="Verify at gate">
+                          {g.entryConfirmedAt ? "Confirm Exit" : "Verify at Gate"}
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -689,9 +715,13 @@ const TeacherGatepass = () => {
                     showActions={false}
                   />
                   <p className="mt-2 text-[11px] text-green-700">
-                    {viewItem.verified
-                      ? `Verified by ${viewItem.verifiedByName || "school"} on ${viewItem.verifiedAt ? new Date(viewItem.verifiedAt).toLocaleString() : "—"}`
-                      : "Not verified yet. Verify the barcode/code before approval."}
+                    {viewItem.exitConfirmedAt
+                      ? `Exit confirmed by ${viewItem.verifiedByName || "school"} on ${new Date(viewItem.exitConfirmedAt).toLocaleString()}`
+                      : viewItem.entryConfirmedAt
+                        ? `Entry confirmed by ${viewItem.verifiedByName || "school"} on ${new Date(viewItem.entryConfirmedAt).toLocaleString()}. Exit pending.`
+                        : viewItem.status === "approved"
+                          ? "Approved. Verify government ID + OTP at gate to confirm entry/exit."
+                          : "Pending approval."}
                   </p>
                 </ViewSection>
               )}
@@ -783,6 +813,15 @@ const TeacherGatepass = () => {
                   </button>
                 </div>
               )}
+              {viewItem.status === "approved" && !viewItem.exitConfirmedAt && (
+                <button
+                  onClick={() => { setShowView(false); openAction(viewItem, "approved"); }}
+                  className="flex items-center gap-1.5 px-3 py-2
+                    bg-[rgba(var(--primary),0.1)] text-[rgb(var(--primary))]
+                    rounded-lg text-sm font-medium hover:opacity-80 transition">
+                  <FaShieldAlt size={12}/> {viewItem.entryConfirmedAt ? "Confirm Exit" : "Verify at Gate"}
+                </button>
+              )}
               <button
                 onClick={() => setShowView(false)}
                 className="ml-auto px-4 py-2
@@ -811,9 +850,11 @@ const TeacherGatepass = () => {
             <div className="flex items-center justify-between
               px-6 py-4 border-b border-[rgb(var(--border))]">
               <h2 className="text-base font-semibold">
-                {actionType === "approved"
-                  ? "Approve Gate Pass"
-                  : "Reject Gate Pass"}
+                {actionType === "rejected"
+                  ? "Reject Gate Pass"
+                  : actionItem.status === "approved"
+                    ? "Gate Verification (Entry / Exit)"
+                    : "Approve Gate Pass"}
               </h2>
               <button
                 onClick={() => setShowAction(false)}
@@ -848,71 +889,94 @@ const TeacherGatepass = () => {
                 </p>
               </div>
 
-              {/* code verification — approvals only */}
-              {actionType === "approved" && actionItem.passCode && (
+              {/* gate verification — approved passes (ID + OTP) */}
+              {actionType === "approved" && actionItem.status === "approved" && actionItem.passCode && (
                 <div className="mb-4">
-                  {verifiedPass || actionItem.verified ? (
-                    <div className="p-3 rounded-xl border
-                      border-green-200 bg-green-50">
-                      <p className="text-xs font-semibold
-                        text-green-700 mb-2 flex items-center gap-1.5">
-                        <FaCheckCircle size={12}/>
-                        Pickup barcode/code verified
-                      </p>
-                      <PassBarcode
-                        code={actionItem.passCode}
-                        studentName={`${actionItem.studentId?.firstName || ""} ${actionItem.studentId?.lastName || ""}`.trim()}
-                        pickupName={actionItem.pickupPerson?.name}
-                        compact
-                        showActions={false}
-                      />
-                    </div>
-                  ) : (
-                    <div className="p-3 rounded-xl border
-                      border-yellow-200 bg-yellow-50">
-                      <p className="text-xs font-semibold
-                        text-yellow-700 mb-2 flex items-center gap-1.5">
-                        <FaBarcode size={12}/>
-                        Verify pickup barcode / code first
-                      </p>
-                      <div className="flex gap-2">
-                        <input
-                          value={verifyCode}
-                          onChange={(e) => setVerifyCode(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              verifyPassCode(actionItem._id);
-                            }
-                          }}
-                          placeholder={actionItem.passCode}
-                          className="flex-1 min-w-0 px-3 py-2 rounded-lg
-                            border border-yellow-200 bg-white text-sm
-                            font-mono focus:outline-none focus:ring-2
-                            focus:ring-yellow-400"
-                        />
+                  <div className={`p-3 rounded-xl border ${actionItem.exitConfirmedAt ? "border-green-200 bg-green-50" : actionItem.entryConfirmedAt ? "border-blue-200 bg-blue-50" : "border-yellow-200 bg-yellow-50"}`}>
+                    <p className={`text-xs font-semibold mb-2 flex items-center gap-1.5 ${actionItem.exitConfirmedAt ? "text-green-700" : actionItem.entryConfirmedAt ? "text-blue-700" : "text-yellow-700"}`}>
+                      <FaShieldAlt size={12}/>
+                      {actionItem.exitConfirmedAt
+                        ? "Exit already confirmed"
+                        : actionItem.entryConfirmedAt
+                          ? "Entry confirmed — verify again to confirm exit"
+                          : "Confirm entry: verify code + government ID + OTP"}
+                    </p>
+                    <PassBarcode
+                      code={actionItem.passCode}
+                      studentName={`${actionItem.studentId?.firstName || ""} ${actionItem.studentId?.lastName || ""}`.trim()}
+                      pickupName={actionItem.pickupPerson?.name}
+                      compact
+                      showActions={false}
+                    />
+                    {!actionItem.exitConfirmedAt && (
+                      <div className="mt-3 space-y-2">
+                        <div>
+                          <label className="text-[11px] font-medium text-[rgb(var(--text-muted))] block mb-1">
+                            Pickup code
+                          </label>
+                          <input
+                            value={verifyCode}
+                            onChange={(e) => setVerifyCode(e.target.value)}
+                            placeholder={actionItem.passCode}
+                            className="w-full px-3 py-2 rounded-lg border border-[rgb(var(--border))] bg-white text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[rgb(var(--primary))]"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-medium text-[rgb(var(--text-muted))] block mb-1">
+                            Government ID number (from pickup person) <span className="text-red-500">*</span>
+                          </label>
+                          <input
+                            value={verifyIdNumber}
+                            onChange={(e) => setVerifyIdNumber(e.target.value)}
+                            placeholder={`Enter ${govtIdLabel(actionItem.pickupPerson?.idProofType)} number`}
+                            className="w-full px-3 py-2 rounded-lg border border-[rgb(var(--border))] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[rgb(var(--primary))]"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-medium text-[rgb(var(--text-muted))] block mb-1">
+                            OTP (shared by parent) <span className="text-red-500">*</span>
+                          </label>
+                          <input
+                            value={verifyOtp}
+                            onChange={(e) => setVerifyOtp(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                            placeholder="4-digit OTP"
+                            inputMode="numeric"
+                            className="w-full px-3 py-2 rounded-lg border border-[rgb(var(--border))] bg-white text-sm font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-[rgb(var(--primary))]"
+                          />
+                        </div>
+                        {verifyError && (
+                          <p className="text-xs text-red-500">{verifyError}</p>
+                        )}
                         <button
                           type="button"
                           onClick={() => verifyPassCode(actionItem._id)}
                           disabled={verifying}
-                          className="px-3 py-2 rounded-lg bg-yellow-600
-                            text-white text-xs font-semibold
-                            hover:opacity-90 disabled:opacity-50"
+                          className="w-full px-3 py-2 rounded-lg bg-[rgb(var(--primary))] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50"
                         >
-                          {verifying ? "Checking…" : "Verify"}
+                          {verifying ? "Verifying…" : actionItem.entryConfirmedAt ? "Confirm Exit" : "Confirm Entry"}
                         </button>
                       </div>
-                      {verifyError && (
-                        <p className="mt-2 text-xs text-red-500">
-                          {verifyError}
-                        </p>
-                      )}
-                    </div>
-                  )}
+                    )}
+                    {actionItem.exitConfirmedAt && (
+                      <p className="mt-2 text-[11px] text-green-700">
+                        Exit confirmed at {new Date(actionItem.exitConfirmedAt).toLocaleString()}.
+                      </p>
+                    )}
+                  </div>
                 </div>
               )}
 
-              {/* note */}
+              {/* For pending passes: show info that approval generates OTP (no pre-verify) */}
+              {actionType === "approved" && actionItem.status === "pending" && (
+                <div className="mb-4 p-3 rounded-xl border border-blue-200 bg-blue-50">
+                  <p className="text-xs text-blue-700">
+                    Approving will generate an OTP in the parent app. Security will verify the pickup code, government ID number, and OTP at the gate before entry/exit.
+                  </p>
+                </div>
+              )}
+
+              {/* note (only for pending approve/reject) */}
+              {!(actionType === "approved" && actionItem.status === "approved") && (
               <div>
                 <label className="text-xs font-medium
                   text-[rgb(var(--text-muted))] mb-1 block">
@@ -937,6 +1001,7 @@ const TeacherGatepass = () => {
                     transition resize-none"
                 />
               </div>
+              )}
             </div>
 
             {/* footer */}
@@ -949,17 +1014,12 @@ const TeacherGatepass = () => {
                   rounded-lg text-sm
                   hover:bg-[rgba(var(--primary),0.06)]
                   transition">
-                Cancel
+                Close
               </button>
+              {!(actionType === "approved" && actionItem.status === "approved") && (
               <button
                 onClick={handleAction}
-                disabled={
-                  actioning ||
-                  (actionType === "approved" &&
-                    actionItem.passCode &&
-                    !verifiedPass &&
-                    !actionItem.verified)
-                }
+                disabled={actioning}
                 className={`px-5 py-2 text-white rounded-lg
                   text-sm font-medium shadow-sm
                   hover:opacity-90 transition
@@ -973,6 +1033,7 @@ const TeacherGatepass = () => {
                     ? "Confirm Approve"
                     : "Confirm Reject"}
               </button>
+              )}
             </div>
           </div>
         </div>

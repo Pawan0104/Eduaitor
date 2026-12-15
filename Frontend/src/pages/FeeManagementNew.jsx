@@ -1,13 +1,35 @@
 import React, { lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
-import { RefreshCw } from "lucide-react";
+import { BedDouble, Bus, Pencil, Plus, RefreshCw, Search, Trash2, Users } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useAcademicSession } from "../context/AcademicSessionContext";
 import { readStoredSession } from "../lib/academicSession";
+import { financeHttp } from "../lib/financeApi";
 import { feeNewApi, feeNewList } from "../lib/feeNewApi";
+import { formatPaise, headLabel, idOf, studentLabel } from "../lib/feeNewUtils";
+import {
+  classLabel,
+  deriveFeeStatus,
+  feeLateFeeInfo,
+  formatDateDisplay,
+  studentMobile,
+  studentName,
+  todayISO,
+} from "../lib/financeHelpers";
 import { SUBMODULE_BY_ID } from "../constants/submodules";
-import { FeeNewButton, FeeNewShell, FeeNewState } from "../components/FeeNewUI";
+import {
+  feeNewFieldClass,
+  FeeNewButton,
+  FeeNewCard,
+  FeeNewConfirm,
+  FeeNewField,
+  FeeNewModal,
+  FeeNewPill,
+  FeeNewShell,
+  FeeNewState,
+  FeeNewTable,
+} from "../components/FeeNewUI";
 const FeeNewOverview = lazy(() => import("../components/FeeNewOverview"));
 const FeeNewConfiguration = lazy(() => import("../components/FeeNewConfiguration"));
 import {
@@ -16,6 +38,7 @@ import {
   STUDENT_FEE_SCREENS,
 } from "../components/FeeNewConstants";
 const FeeNewStudentFees = lazy(() => import("../components/FeeNewStudentFees"));
+const FeeNewStudentGroups = lazy(() => import("../components/FeeNewStudentGroups"));
 const FeeNewCollection = lazy(() => import("../components/FeeNewCollection"));
 const FeeNewReports = lazy(() => import("../components/FeeNewReports"));
 const FeeNewAudit = lazy(() => import("../components/FeeNewAudit"));
@@ -24,7 +47,9 @@ const TABS = [
   { key: "overview", label: "Overview" },
   { key: "configuration", label: "Configuration" },
   { key: "student-fees", label: "Student Fees" },
+  { key: "student-groups", label: "Student Groups" },
   { key: "collection", label: "Collection" },
+  { key: "enrollments", label: "Transport / Hostel Enrollment" },
   { key: "reports", label: "Reports" },
   { key: "audit", label: "Audit Trail" },
 ];
@@ -50,6 +75,49 @@ const EMPTY_META = {
   paymentModes: [],
 };
 
+const APPLIES_TO_OPTIONS = [
+  "All",
+  "Day Scholar",
+  "Day Scholar with Transport",
+  "Residential",
+  "Day Boarding",
+  "Day Boarding with Transport",
+];
+
+const EMPTY_HEAD_FORM = {
+  name: "",
+  categoryId: "",
+  appliesTo: "All",
+  collectionType: "Recurring",
+  isRefundable: false,
+  active: true,
+};
+
+const COLLECTION_STATUS_TONES = {
+  paid: "green",
+  upcoming: "slate",
+  due: "amber",
+  late: "red",
+};
+
+const SERVICE_REPORT_SECTIONS = [
+  {
+    key: "transport_route",
+    label: "Transport · Route-wise",
+    columns: ["route", "studentCount", "dueCount", "billedPaise", "collectedPaise", "outstandingPaise"],
+  },
+  {
+    key: "transport_bus",
+    label: "Transport · Bus-wise",
+    columns: ["bus", "studentCount", "dueCount", "billedPaise", "collectedPaise", "outstandingPaise"],
+  },
+  {
+    key: "hostel",
+    label: "Hostel-wise",
+    columns: ["hostel", "studentCount", "dueCount", "billedPaise", "collectedPaise", "outstandingPaise"],
+  },
+];
+
 function normaliseMeta(body) {
   const data = body?.data ?? body ?? {};
   const pick = (key) => feeNewList(data[key] ?? body?.[key], []);
@@ -68,6 +136,913 @@ function normaliseMeta(body) {
     classes: pick("classes"),
     paymentModes: pick("paymentModes"),
   };
+}
+
+const asArray = (value) => (Array.isArray(value) ? value : []);
+const numberOrZero = (value) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+function studentClassFrom(student, classes = []) {
+  const raw = student?.classId;
+  const classDoc =
+    raw && typeof raw === "object"
+      ? raw
+      : classes.find((item) => idOf(item) === idOf(raw));
+  return classLabel(classDoc) || classLabel(student) || "—";
+}
+
+const approvalText = (status) => {
+  const value = String(status || "").toLowerCase();
+  if (["verified", "approved", "applied"].includes(value)) return "Approved";
+  if (value) return "Pending";
+  return "Not required";
+};
+
+const approvalTone = (status) => {
+  const value = String(status || "").toLowerCase();
+  if (["verified", "approved", "applied"].includes(value)) return "green";
+  return value ? "amber" : "slate";
+};
+
+/**
+ * Fee Heads are managed here (instead of relying on the generic Configuration
+ * screen) so "Applies to" is a real select whose value is kept in the form and
+ * persisted with the head. No new endpoints: the existing fee-new head CRUD is
+ * reused.
+ */
+function FeeHeadsScreen({ meta, refreshMeta }) {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState(EMPTY_HEAD_FORM);
+  const [editing, setEditing] = useState(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirmRow, setConfirmRow] = useState(null);
+  const categories = asArray(meta.categories);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const body = await feeNewApi.listHeads();
+      setRows(feeNewList(body, []));
+    } catch (error) {
+      toast.error(error.message);
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const categoryName = (categoryId) =>
+    categories.find((item) => idOf(item) === idOf(categoryId))?.name || "—";
+
+  const openForm = (row) => {
+    setForm(
+      row
+        ? {
+            name: row.name || "",
+            categoryId: idOf(row.categoryId),
+            appliesTo: APPLIES_TO_OPTIONS.includes(row.appliesTo)
+              ? row.appliesTo
+              : "All",
+            collectionType: row.collectionType || "Recurring",
+            isRefundable: Boolean(row.isRefundable),
+            active: row.active !== false,
+          }
+        : EMPTY_HEAD_FORM,
+    );
+    setEditing(row || null);
+    setOpen(true);
+  };
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!form.name.trim() || !form.categoryId) {
+      toast.error("Name and fee category are required");
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = {
+        name: form.name.trim(),
+        categoryId: form.categoryId,
+        appliesTo: form.appliesTo,
+        collectionType: form.collectionType,
+        isRefundable: Boolean(form.isRefundable),
+        active: Boolean(form.active),
+      };
+      if (editing) await feeNewApi.updateHead(idOf(editing), payload);
+      else await feeNewApi.createHead(payload);
+      toast.success(editing ? "Fee head updated" : "Fee head created");
+      setOpen(false);
+      await Promise.all([load(), refreshMeta?.()]);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    try {
+      await feeNewApi.deleteHead(idOf(confirmRow));
+      toast.success("Fee head deleted");
+      setConfirmRow(null);
+      await Promise.all([load(), refreshMeta?.()]);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <FeeNewCard
+      title="Fee Heads"
+      description="Each head records who it applies to. The value is saved on the head and shown in the list below."
+      actions={
+        <FeeNewButton variant="primary" onClick={() => openForm(null)}>
+          <Plus size={14} /> Add Head
+        </FeeNewButton>
+      }
+    >
+      <FeeNewTable
+        headers={[
+          "Head",
+          "Fee Category",
+          "Applies To",
+          "Collection Type",
+          "Refundable",
+          "Active",
+          "Actions",
+        ]}
+      >
+        {rows.map((row) => (
+          <tr key={idOf(row)} className="hover:bg-slate-50/60">
+            <td className="px-3 py-2.5 font-semibold text-slate-800">{row.name}</td>
+            <td className="px-3 py-2.5 text-slate-600">
+              {row.categoryName || categoryName(row.categoryId)}
+            </td>
+            <td className="px-3 py-2.5">{row.appliesTo || "All"}</td>
+            <td className="px-3 py-2.5">{row.collectionType || "Recurring"}</td>
+            <td className="px-3 py-2.5">{row.isRefundable ? "Yes" : "No"}</td>
+            <td className="px-3 py-2.5">
+              <FeeNewPill tone={row.active === false ? "slate" : "green"}>
+                {row.active === false ? "Inactive" : "Active"}
+              </FeeNewPill>
+            </td>
+            <td className="px-3 py-2.5">
+              <div className="flex items-center gap-1">
+                <FeeNewButton size="sm" title="Edit" onClick={() => openForm(row)}>
+                  <Pencil size={13} />
+                </FeeNewButton>
+                <FeeNewButton
+                  size="sm"
+                  variant="danger"
+                  title="Delete"
+                  onClick={() => setConfirmRow(row)}
+                >
+                  <Trash2 size={13} />
+                </FeeNewButton>
+              </div>
+            </td>
+          </tr>
+        ))}
+      </FeeNewTable>
+      <FeeNewState loading={loading} empty={!loading && rows.length === 0} emptyText="No fee heads yet." />
+
+      <FeeNewModal
+        open={open}
+        title={editing ? "Edit Fee Head" : "New Fee Head"}
+        onClose={() => setOpen(false)}
+        width="max-w-2xl"
+        footer={
+          <>
+            <FeeNewButton onClick={() => setOpen(false)}>Cancel</FeeNewButton>
+            <FeeNewButton
+              type="submit"
+              variant="primary"
+              form="fee-head-applies-to-form"
+              disabled={busy}
+            >
+              {busy ? "Saving…" : "Save"}
+            </FeeNewButton>
+          </>
+        }
+      >
+        <form
+          id="fee-head-applies-to-form"
+          onSubmit={submit}
+          className="grid sm:grid-cols-2 gap-3"
+        >
+          <FeeNewField label="Name" required>
+            <input
+              className={feeNewFieldClass}
+              value={form.name}
+              onChange={(event) => setForm({ ...form, name: event.target.value })}
+              placeholder="e.g. Tuition Fee"
+            />
+          </FeeNewField>
+          <FeeNewField label="Fee Category" required>
+            <select
+              className={feeNewFieldClass}
+              value={form.categoryId}
+              onChange={(event) => setForm({ ...form, categoryId: event.target.value })}
+            >
+              <option value="">Select category</option>
+              {categories.map((item) => (
+                <option key={idOf(item)} value={idOf(item)}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </FeeNewField>
+          <FeeNewField label="Applies To">
+            <select
+              className={feeNewFieldClass}
+              value={form.appliesTo}
+              onChange={(event) => setForm({ ...form, appliesTo: event.target.value })}
+              aria-label="Applies to"
+            >
+              {APPLIES_TO_OPTIONS.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          </FeeNewField>
+          <FeeNewField label="Collection Type">
+            <select
+              className={feeNewFieldClass}
+              value={form.collectionType}
+              onChange={(event) =>
+                setForm({ ...form, collectionType: event.target.value })
+              }
+            >
+              <option value="Recurring">Recurring</option>
+              <option value="One Time">One Time</option>
+            </select>
+          </FeeNewField>
+          <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+            <input
+              type="checkbox"
+              className="accent-[#4834b8]"
+              checked={form.isRefundable}
+              onChange={(event) =>
+                setForm({ ...form, isRefundable: event.target.checked })
+              }
+            />
+            Is Refundable
+          </label>
+          <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+            <input
+              type="checkbox"
+              className="accent-[#4834b8]"
+              checked={form.active}
+              onChange={(event) => setForm({ ...form, active: event.target.checked })}
+            />
+            Active
+          </label>
+        </form>
+      </FeeNewModal>
+
+      <FeeNewConfirm
+        open={Boolean(confirmRow)}
+        title="Delete fee head?"
+        message={`Delete “${confirmRow?.name || ""}”? This cannot be undone.`}
+        confirmLabel="Delete"
+        busy={busy}
+        onClose={() => setConfirmRow(null)}
+        onConfirm={remove}
+      />
+    </FeeNewCard>
+  );
+}
+
+const AMOUNT_KEYS = [
+  "totalAmountPaise",
+  "netPaise",
+  "grossPaise",
+  "totalPaise",
+  "amountPaise",
+  "installmentAmountPaise",
+];
+const OUTSTANDING_KEYS = [
+  "outstandingPaise",
+  "balancePaise",
+  "remainingPaise",
+  "netAmountPaise",
+];
+
+function amountOfRow(row) {
+  for (const key of AMOUNT_KEYS) {
+    if (row?.[key] !== undefined && row?.[key] !== null) return numberOrZero(row[key]);
+  }
+  return 0;
+}
+
+function outstandingOfRow(row, fallback) {
+  for (const key of OUTSTANDING_KEYS) {
+    if (row?.[key] !== undefined && row?.[key] !== null) return numberOrZero(row[key]);
+  }
+  return fallback;
+}
+
+/**
+ * Read-only dues register for the collection desk. It uses the same student,
+ * due, approval and collection lists as the existing payment form and adds the
+ * columns required by the reference layout (dates, totals, late fee, approval,
+ * payment/receipt dates and the four collection statuses).
+ */
+function FeeCollectionRegister({ meta }) {
+  const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [studentId, setStudentId] = useState("");
+  const [dues, setDues] = useState([]);
+  const [approvals, setApprovals] = useState([]);
+  const [collections, setCollections] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+
+  const students = asArray(meta.students);
+  const classes = asArray(meta.classes);
+  const heads = asArray(meta.heads);
+
+  const matches = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (!term) return [];
+    const digits = term.replace(/\D/g, "");
+    return students
+      .filter((student) => {
+        const text = [
+          studentName(student),
+          studentMobile(student),
+          studentClassFrom(student, classes),
+          student?.studentId,
+          student?.admissionNumber,
+          student?.rollNo,
+        ]
+          .map((value) => String(value || "").trim().toLowerCase())
+          .filter(Boolean)
+          .join(" ");
+        const mobileDigits = studentMobile(student).replace(/\D/g, "");
+        return (
+          text.includes(term) ||
+          (digits.length >= 3 && mobileDigits.includes(digits))
+        );
+      })
+      .slice(0, 12);
+  }, [classes, query, students]);
+
+  const selectedStudent = students.find((item) => idOf(item) === studentId) || null;
+
+  useEffect(() => {
+    if (!studentId) return undefined;
+    let cancelled = false;
+    Promise.allSettled([
+      feeNewApi.listDues({ studentId, page: 1, limit: 100 }),
+      feeNewApi.listDiscountApprovals({ studentId, limit: 100 }),
+      feeNewApi.listCollections({ studentId, page: 1, limit: 100 }),
+    ]).then(([duesResult, approvalsResult, collectionsResult]) => {
+      if (cancelled) return;
+      if (duesResult.status === "fulfilled") setDues(feeNewList(duesResult.value, []));
+      else {
+        setDues([]);
+        setLoadError(duesResult.reason?.message || "Dues could not be loaded");
+      }
+      setApprovals(
+        approvalsResult.status === "fulfilled"
+          ? feeNewList(approvalsResult.value, [])
+          : [],
+      );
+      setCollections(
+        collectionsResult.status === "fulfilled"
+          ? feeNewList(collectionsResult.value, [])
+          : [],
+      );
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [studentId]);
+
+  const lateFeeConfig = useMemo(() => {
+    const settings = meta.settings || meta.feeSettings || meta.config || {};
+    const dailyLine = asArray(meta.structures)
+      .flatMap((structure) => asArray(structure.lines))
+      .find(
+        (line) =>
+          line?.lateFee?.enabled &&
+          String(line.lateFee.frequency || "").toLowerCase() === "daily",
+      );
+    return {
+      lateFeePerDay: settings.lateFeePerDay,
+      lateFeePerDayPaise:
+        settings.lateFeePerDayPaise ?? dailyLine?.lateFee?.amountPaise,
+    };
+  }, [meta]);
+
+  const collectionByDue = useMemo(() => {
+    const map = new Map();
+    collections.forEach((collection) => {
+      if (collection?.dueId) map.set(idOf(collection.dueId), collection);
+      asArray(collection?.allocations).forEach((allocation) => {
+        const key = idOf(allocation?.dueId || allocation?.due);
+        if (key) map.set(key, collection);
+      });
+    });
+    return map;
+  }, [collections]);
+
+  const approvalByDue = useMemo(() => {
+    const map = new Map();
+    approvals.forEach((approval) => {
+      [approval?.dueId, ...asArray(approval?.dueIds)].filter(Boolean).forEach((id) => {
+        map.set(idOf(id), approval);
+      });
+    });
+    return map;
+  }, [approvals]);
+
+  const chooseStudent = (student) => {
+    setStudentId(idOf(student));
+    setQuery("");
+    setSearchOpen(false);
+    setDues([]);
+    setCollections([]);
+    setApprovals([]);
+    setLoadError("");
+    setLoading(true);
+  };
+
+  const clearStudent = () => {
+    setStudentId("");
+    setQuery("");
+    setSearchOpen(false);
+    setDues([]);
+    setCollections([]);
+    setApprovals([]);
+    setLoadError("");
+    setLoading(false);
+  };
+
+  return (
+    <FeeNewCard
+      title="Collection Register · Dues & Status"
+      description="Search by student name, mobile number or class. Dates use DD MMM YYYY. Paid rows have no selection checkbox in the Fee Payment panel below."
+      actions={
+        selectedStudent ? (
+          <FeeNewButton size="sm" onClick={clearStudent}>
+            Change student
+          </FeeNewButton>
+        ) : null
+      }
+    >
+      <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative w-full max-w-md">
+            <div className={`${feeNewFieldClass} flex items-center gap-2`}>
+              <Search size={14} className="shrink-0 text-slate-400" />
+              <input
+                type="text"
+                className="min-w-0 flex-1 border-0 bg-transparent p-0 text-xs text-slate-800 outline-none placeholder:text-slate-400"
+                placeholder="Search student name, mobile number or class…"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setSearchOpen(true);
+                }}
+                onFocus={() => setSearchOpen(true)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && matches.length) chooseStudent(matches[0]);
+                  if (event.key === "Escape") setSearchOpen(false);
+                }}
+                aria-label="Search students by name, mobile number or class"
+                autoComplete="off"
+              />
+            </div>
+            {searchOpen && query.trim() && (
+              <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
+                {matches.length === 0 ? (
+                  <p className="px-3 py-2 text-[11px] text-slate-400">
+                    No student matches “{query}”.
+                  </p>
+                ) : (
+                  matches.map((student) => (
+                    <button
+                      key={idOf(student)}
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => chooseStudent(student)}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-slate-700 hover:bg-indigo-50"
+                    >
+                      <span className="min-w-0">
+                        <span className="block font-semibold">{studentName(student)}</span>
+                        <span className="block truncate text-[10px] text-slate-500">
+                          {[
+                            studentClassFrom(student, classes),
+                            studentMobile(student),
+                            student?.studentId,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+          {selectedStudent && (
+            <span className="text-[11px] text-slate-600">
+              <span className="font-semibold text-slate-800">
+                {studentName(selectedStudent)}
+              </span>{" "}
+              · {studentClassFrom(selectedStudent, classes)} ·{" "}
+              {studentMobile(selectedStudent) || "—"}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {loadError && (
+        <p className="mb-2 text-[11px] font-semibold text-rose-600">{loadError}</p>
+      )}
+
+      <FeeNewTable
+        minWidth="min-w-[1180px]"
+        ariaLabel="Fee collection dues register"
+        headers={[
+          "Sr. No.",
+          "Student",
+          "Class",
+          "Fee Head",
+          "Due Date",
+          "Total Amount",
+          "Outstanding",
+          "Late Fee",
+          "Approval",
+          "Payment Date",
+          "Receipt Date",
+          "Status",
+        ]}
+      >
+        {dues.map((due, index) => {
+          const key = idOf(due) || `due-${index}`;
+          const amountPaise = amountOfRow(due);
+          const outstandingPaise = outstandingOfRow(due, amountPaise);
+          const status = deriveFeeStatus(
+            { ...due, outstandingPaise },
+            todayISO(),
+          );
+          const collection = collectionByDue.get(key);
+          const approval = approvalByDue.get(key);
+          const customDiscount =
+            due?.discount?.isCustom ||
+            String(due?.discountType || "").toLowerCase() === "custom" ||
+            String(due?.discount?.label || "")
+              .toLowerCase()
+              .includes("custom");
+          const approvalStatus = approval
+            ? approval.status
+            : customDiscount
+              ? "pending"
+              : "";
+          const paymentDate =
+            due?.paymentDate || due?.paidAt || collection?.paymentDate || collection?.date;
+          const receiptDate =
+            due?.receiptDate ||
+            due?.receipt?.createdAt ||
+            collection?.receiptDate ||
+            collection?.createdAt;
+          const late = feeLateFeeInfo(
+            { ...due, lateFeePaise: numberOrZero(due?.lateFeePaise) },
+            lateFeeConfig,
+            todayISO(),
+          );
+          const student = students.find(
+            (item) => idOf(item) === idOf(due?.studentId),
+          ) || selectedStudent;
+
+          return (
+            <tr key={key} className="hover:bg-slate-50/60">
+              <td className="px-3 py-2.5 text-slate-500">{index + 1}</td>
+              <td className="px-3 py-2.5 font-semibold text-slate-800">
+                {student ? studentName(student) : studentLabel(due?.studentId)}
+              </td>
+              <td className="px-3 py-2.5 text-slate-600">
+                {student ? studentClassFrom(student, classes) : "—"}
+              </td>
+              <td className="px-3 py-2.5">
+                {headLabel(heads, due, due?.label || due?.name || "Fee due")}
+              </td>
+              <td className="px-3 py-2.5 whitespace-nowrap">
+                {formatDateDisplay(due?.dueDate || due?.due_on)}
+              </td>
+              <td className="px-3 py-2.5 text-right font-semibold">
+                {formatPaise(amountPaise)}
+              </td>
+              <td className="px-3 py-2.5 text-right font-semibold">
+                {formatPaise(outstandingPaise)}
+              </td>
+              <td className="px-3 py-2.5">
+                {late.configured ? (
+                  <div>
+                    <div className="font-semibold text-slate-800">
+                      {formatPaise(late.postedPaise || late.amountPaise)}
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      {formatPaise(late.perDayPaise)}/day
+                      {late.days ? ` × ${late.days} day(s)` : ""}
+                    </div>
+                  </div>
+                ) : (
+                  <span className="text-[10px] font-semibold text-amber-600">
+                    Late fee: configure per-day amount
+                  </span>
+                )}
+              </td>
+              <td className="px-3 py-2.5">
+                <FeeNewPill tone={approvalTone(approvalStatus)}>
+                  {approvalText(approvalStatus)}
+                </FeeNewPill>
+              </td>
+              <td className="px-3 py-2.5 whitespace-nowrap">
+                {paymentDate ? formatDateDisplay(paymentDate) : "—"}
+              </td>
+              <td className="px-3 py-2.5 whitespace-nowrap">
+                {receiptDate ? (
+                  formatDateDisplay(receiptDate)
+                ) : paymentDate ? (
+                  <div>
+                    {formatDateDisplay(paymentDate)}
+                    <div className="text-[10px] text-slate-400">from payment date</div>
+                  </div>
+                ) : (
+                  "—"
+                )}
+              </td>
+              <td className="px-3 py-2.5">
+                <FeeNewPill tone={COLLECTION_STATUS_TONES[status] || "slate"}>
+                  {status}
+                </FeeNewPill>
+              </td>
+            </tr>
+          );
+        })}
+      </FeeNewTable>
+      <FeeNewState
+        loading={loading}
+        empty={!loading && Boolean(studentId) && dues.length === 0}
+        emptyText="No dues found for this student."
+      />
+      <FeeNewState
+        loading={false}
+        empty={!studentId}
+        emptyText="Select a student to view their fee collection dues."
+      />
+    </FeeNewCard>
+  );
+}
+
+function serviceReportCell(row, key) {
+  const value = row?.[key];
+  if (value === undefined || value === null || value === "") return "—";
+  if (/Paise$/i.test(key)) return formatPaise(value);
+  if (/date/i.test(key)) return formatDateDisplay(value);
+  if (typeof value === "object") return value.name || value.label || idOf(value);
+  return String(value);
+}
+
+/**
+ * Route-wise / bus-wise / hostel-wise fee reports use the existing fee report
+ * endpoint; when the endpoint has no rows each section names itself clearly.
+ */
+function TransportHostelFeeReports() {
+  const [sectionKey, setSectionKey] = useState(SERVICE_REPORT_SECTIONS[0].key);
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const section =
+    SERVICE_REPORT_SECTIONS.find((item) => item.key === sectionKey) ||
+    SERVICE_REPORT_SECTIONS[0];
+
+  useEffect(() => {
+    let cancelled = false;
+    feeNewApi
+      .listReports({ type: section.key, page: 1, limit: 50 })
+      .then((body) => {
+        if (!cancelled) setRows(feeNewList(body, []));
+      })
+      .catch(() => {
+        if (!cancelled) setRows([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [section.key]);
+
+  const columns = useMemo(() => {
+    const available = section.columns.filter((key) =>
+      rows.some((row) => row?.[key] !== undefined),
+    );
+    const extras = rows.length
+      ? Object.keys(rows[0] || {})
+          .filter(
+            (key) =>
+              !available.includes(key) &&
+              !["_id", "id", "__v", "studentId", "classId"].includes(key),
+          )
+          .slice(0, 4)
+      : [];
+    return [...available, ...extras].slice(0, 10);
+  }, [rows, section.columns]);
+
+  return (
+    <FeeNewCard
+      title="Transport & Hostel Fee Reports"
+      description="Route-wise and bus-wise transport collections, plus hostel-wise fee summaries, from the existing fee report data."
+    >
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        {SERVICE_REPORT_SECTIONS.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => {
+              if (item.key === sectionKey) return;
+              setRows([]);
+              setLoading(true);
+              setSectionKey(item.key);
+            }}
+            className={`rounded-full px-3 py-1.5 text-[11px] font-semibold cursor-pointer transition ${
+              sectionKey === item.key
+                ? "bg-[#4834b8] text-white"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {columns.length > 0 && rows.length > 0 && (
+        <FeeNewTable headers={columns} minWidth="min-w-[760px]">
+          {rows.map((row, index) => (
+            <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
+              {columns.map((key) => (
+                <td key={key} className="px-3 py-2.5">
+                  {serviceReportCell(row, key)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </FeeNewTable>
+      )}
+      <FeeNewState
+        loading={loading}
+        empty={!loading && rows.length === 0}
+        emptyText={`No ${section.label} fee report data available.`}
+      />
+    </FeeNewCard>
+  );
+}
+
+/** Exposes the existing fee-new transport/hostel enrollment records. */
+function FeeServiceEnrollments({ meta, onStudentGroups }) {
+  const [rows, setRows] = useState([]);
+  const [filter, setFilter] = useState("all");
+  const [loading, setLoading] = useState(false);
+  const students = asArray(meta.students);
+  const classes = asArray(meta.classes);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await financeHttp.get("/fee-new/enrollments", {
+        params: { limit: 100 },
+      });
+      const data = response?.data?.data ?? response?.data;
+      setRows(Array.isArray(data) ? data : []);
+    } catch {
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const visibleRows = rows.filter((row) => {
+    const type = String(row?.type || "").toLowerCase();
+    return filter === "all" || type === filter;
+  });
+
+  return (
+    <FeeNewCard
+      title="Transport / Hostel Enrollment Fee Management"
+      description="Enrollment records used to decide transport and hostel fee heads. These are maintained by the existing fee APIs and Student Groups, not duplicated here."
+      actions={
+        <>
+          <FeeNewButton size="sm" onClick={load}>
+            <RefreshCw size={13} /> Refresh
+          </FeeNewButton>
+          <FeeNewButton size="sm" variant="primary" onClick={onStudentGroups}>
+            <Users size={13} /> Student Groups
+          </FeeNewButton>
+        </>
+      }
+    >
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        {[
+          { key: "all", label: "All enrollments" },
+          { key: "transport", label: "Transport" },
+          { key: "hostel", label: "Hostel" },
+        ].map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => setFilter(item.key)}
+            className={`rounded-full px-3 py-1.5 text-[11px] font-semibold cursor-pointer transition ${
+              filter === item.key
+                ? "bg-[#4834b8] text-white"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      <FeeNewTable
+        headers={[
+          "Service",
+          "Student",
+          "Class",
+          "Route / Bus / Hostel",
+          "Start Date",
+          "End Date",
+          "Status",
+          "Reference",
+        ]}
+      >
+        {visibleRows.map((row, index) => {
+          const student = students.find(
+            (item) => idOf(item) === idOf(row?.studentId),
+          );
+          const type = String(row?.type || "").toLowerCase();
+          const detail =
+            type === "transport"
+              ? [row?.route, row?.bus].filter(Boolean).join(" · ")
+              : [row?.hostel, row?.roomType].filter(Boolean).join(" · ");
+          const active = row?.active !== false;
+          return (
+            <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
+              <td className="px-3 py-2.5 font-semibold capitalize">
+                {type || "—"}
+              </td>
+              <td className="px-3 py-2.5">
+                {student ? studentName(student) : studentLabel(row?.studentId)}
+              </td>
+              <td className="px-3 py-2.5">
+                {student ? studentClassFrom(student, classes) : "—"}
+              </td>
+              <td className="px-3 py-2.5">{detail || "—"}</td>
+              <td className="px-3 py-2.5 whitespace-nowrap">
+                {formatDateDisplay(row?.startDate)}
+              </td>
+              <td className="px-3 py-2.5 whitespace-nowrap">
+                {formatDateDisplay(row?.endDate)}
+              </td>
+              <td className="px-3 py-2.5">
+                <FeeNewPill tone={active ? "green" : "slate"}>
+                  {active ? "Active" : "Inactive"}
+                </FeeNewPill>
+              </td>
+              <td className="px-3 py-2.5 text-slate-500">
+                {row?.referenceNo || "—"}
+              </td>
+            </tr>
+          );
+        })}
+      </FeeNewTable>
+      <FeeNewState
+        loading={loading}
+        empty={!loading && visibleRows.length === 0}
+        emptyText="No transport / hostel enrollment fee records available."
+      />
+    </FeeNewCard>
+  );
 }
 
 export default function FeeManagementNew() {
@@ -151,6 +1126,11 @@ export default function FeeManagementNew() {
     }
     switch (activeTab) {
       case "configuration":
+        if (activeScreen === "heads") {
+          return (
+            <FeeHeadsScreen meta={meta} refreshMeta={() => loadMeta(false)} />
+          );
+        }
         return (
           <FeeNewConfiguration
             screen={activeScreen}
@@ -161,17 +1141,34 @@ export default function FeeManagementNew() {
         );
       case "student-fees":
         return <FeeNewStudentFees screen={activeScreen} meta={meta} session={session} />;
+      case "student-groups":
+        return <FeeNewStudentGroups meta={meta} session={session} />;
       case "collection":
         return (
-          <FeeNewCollection
-            screen={activeScreen}
+          <div className="space-y-3">
+            {activeScreen === "collect" && <FeeCollectionRegister meta={meta} />}
+            <FeeNewCollection
+              screen={activeScreen}
+              meta={meta}
+              session={session}
+              onCollected={() => loadMeta(false)}
+            />
+          </div>
+        );
+      case "enrollments":
+        return (
+          <FeeServiceEnrollments
             meta={meta}
-            session={session}
-            onCollected={() => loadMeta(false)}
+            onStudentGroups={() => changeTab("student-groups")}
           />
         );
       case "reports":
-        return <FeeNewReports meta={meta} />;
+        return (
+          <div className="space-y-3">
+            <TransportHostelFeeReports />
+            <FeeNewReports meta={meta} />
+          </div>
+        );
       case "audit":
         return <FeeNewAudit />;
       case "overview":
@@ -205,9 +1202,20 @@ export default function FeeManagementNew() {
       permissions={permissions}
       focus={focus}
       actions={
-        <FeeNewButton size="sm" onClick={() => loadMeta(true)}>
-          <RefreshCw size={13} /> Refresh master data
-        </FeeNewButton>
+        <>
+          <FeeNewButton size="sm" onClick={() => changeTab("student-groups")}>
+            <Users size={13} /> Student Groups
+          </FeeNewButton>
+          <FeeNewButton size="sm" onClick={() => changeTab("enrollments")}>
+            <BedDouble size={13} /> Transport / Hostel Fee
+          </FeeNewButton>
+          <FeeNewButton size="sm" onClick={() => changeTab("enrollments")}>
+            <Bus size={13} /> Enrollments
+          </FeeNewButton>
+          <FeeNewButton size="sm" onClick={() => loadMeta(true)}>
+            <RefreshCw size={13} /> Refresh master data
+          </FeeNewButton>
+        </>
       }
     >
       <React.Suspense fallback={<FeeNewState loading empty={false} />}>

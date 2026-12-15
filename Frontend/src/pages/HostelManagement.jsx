@@ -55,7 +55,8 @@ const HostelManagement = () => {
       descKey: "hostel.recordsDesc",
       icon: <FaClipboardList size={20} />,
       tone: "bg-rose-50 text-rose-600",
-      ready: false,
+      path: `${base}/hostel-attendance?tab=reports`,
+      ready: true,
     },
   ];
 

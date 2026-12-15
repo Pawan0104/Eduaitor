@@ -139,8 +139,8 @@ export default function PassBarcode({
       </div>
 
       <p className="mt-2 text-[11px] text-center text-[rgb(var(--text-muted))]">
-        Share this barcode/code with the pickup person. The school will scan or
-        enter it to verify before approval.
+        Share this barcode/code with the pickup person. After approval, security will
+        verify this code along with government ID and OTP at the gate.
       </p>
     </div>
   );

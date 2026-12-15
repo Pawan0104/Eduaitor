@@ -259,6 +259,10 @@ export const createVisitor = async (req, res, next) => {
       visitorRelation: relationRaw,
     } = req.body;
 
+    const normalizedPhone = String(phone || "").trim();
+    const normalizedIdProofNumber = String(idProofNumber || "").trim();
+    const normalizedIdProofType = String(idProofType || "").trim() || "Other";
+
     if (!hostelId) {
       return res.status(400).json({
         success: false,
@@ -269,6 +273,18 @@ export const createVisitor = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: "Visitor name is required.",
+      });
+    }
+    if (!/^\d{10}$/.test(normalizedPhone)) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid 10-digit mobile number is required.",
+      });
+    }
+    if (!normalizedIdProofNumber) {
+      return res.status(400).json({
+        success: false,
+        message: "ID proof number is required.",
       });
     }
 
@@ -335,21 +351,16 @@ export const createVisitor = async (req, res, next) => {
         ? "Parent"
         : "Other";
 
-    const match = matchRegisteredGuardian(
-      studentDoc,
-      visitorName,
-      phone,
-    );
+    const match = matchRegisteredGuardian(studentDoc, visitorName, normalizedPhone);
 
-    const isParentVisit =
-      declaredRelation === "Parent" || match.matched === true;
+    const isParentVisit = declaredRelation === "Parent" || match.matched === true;
 
-    // Unknown / new visitor must be linked to a resident so parent can authorize
-    if (!isParentVisit && !studentId) {
+    // Resident is mandatory for all gate entries (verification + audit context).
+    if (!studentId) {
       return res.status(400).json({
         success: false,
         message:
-          "Select the hostel resident being visited. New visitors need parent authorization first.",
+          "Select the resident/student being visited. This is required for both parent and new visitor entries.",
       });
     }
 
@@ -360,9 +371,9 @@ export const createVisitor = async (req, res, next) => {
       schoolId,
       hostelId,
       visitorName: String(visitorName).trim(),
-      phone: String(phone || "").trim(),
-      idProofType: idProofType || "Other",
-      idProofNumber: String(idProofNumber || "").trim(),
+      phone: normalizedPhone,
+      idProofType: normalizedIdProofType,
+      idProofNumber: normalizedIdProofNumber,
       purpose: String(purpose || "").trim(),
       whomVisiting: resolvedWhom,
       visitorRelation: isParentVisit ? "Parent" : "Other",
@@ -652,30 +663,13 @@ export const checkoutVisitor = async (req, res, next) => {
   }
 };
 
-/* ---------------- DELETE ---------------- */
-export const deleteVisitor = async (req, res, next) => {
-  try {
-    const schoolId = getSchoolId(req);
-    const { id } = req.params;
-
-    const visitor = await HostelVisitor.findOneAndDelete({
-      _id: id,
-      schoolId,
-    });
-    if (!visitor) {
-      return res.status(404).json({
-        success: false,
-        message: "Visitor record not found.",
-      });
-    }
-
-    return res.json({
-      success: true,
-      message: "Visitor record deleted.",
-    });
-  } catch (error) {
-    next(error);
-  }
+/* ---------------- DELETE (disabled: visitor logs are immutable) ---------------- */
+export const deleteVisitor = async (req, res) => {
+  return res.status(403).json({
+    success: false,
+    message:
+      "Visitor logs are immutable and cannot be deleted. Use checkout/rejection records for audit history.",
+  });
 };
 
 

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import {
   FaPlus,
-  FaTrash,
   FaEdit,
   FaUserFriends,
   FaArrowLeft,
@@ -44,9 +43,6 @@ const HostelResidents = () => {
   const [editId, setEditId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [formLoading, setFormLoading] = useState(false);
-
-  const [deleteModal, setDeleteModal] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const [assignedStudentIds, setAssignedStudentIds] = useState([]);
   const [studentSearch, setStudentSearch] = useState("");
@@ -105,13 +101,25 @@ const HostelResidents = () => {
     return true; // Co-ed
   };
 
+  const hasHostelOpted = (s) => {
+    if (typeof s?.hostelOpted === "boolean") return s.hostelOpted;
+    if (typeof s?.isHosteller === "boolean") return s.isHosteller;
+    const type = String(s?.studentType || s?.admissionType || "")
+      .trim()
+      .toLowerCase();
+    if (!type) return true; // legacy records without explicit flag
+    return ["hosteller", "hostel", "residential", "boarder", "boarding"].some((k) =>
+      type.includes(k)
+    );
+  };
+
   const availableStudents = useMemo(() => {
     const assigned = new Set(assignedStudentIds);
     return students.filter((s) => {
       if (isEdit && form.studentId && String(s._id) === String(form.studentId)) {
         return true;
       }
-      return !assigned.has(String(s._id));
+      return !assigned.has(String(s._id)) && hasHostelOpted(s);
     });
   }, [students, assignedStudentIds, isEdit, form.studentId]);
 
@@ -231,31 +239,17 @@ const HostelResidents = () => {
     }
   };
 
-  const handleCheckout = async (resident) => {
+  const handleRemoveStudent = async (resident) => {
     try {
       await axios.post(
         `${API}/hostel/residents/${resident._id}/checkout`,
         {},
         { withCredentials: true }
       );
-      toast.success("Student checked out");
+      toast.success("Student removed from hostel");
       fetchAll();
     } catch (err) {
-      toast.error(err.response?.data?.message || "Checkout failed");
-    }
-  };
-
-  const confirmDelete = async () => {
-    try {
-      await axios.delete(`${API}/hostel/residents/${deleteTarget._id}`, {
-        withCredentials: true,
-      });
-      toast.success("Resident record deleted");
-      setDeleteModal(false);
-      setDeleteTarget(null);
-      fetchAll();
-    } catch (err) {
-      toast.error(err.response?.data?.message || "Delete failed");
+      toast.error(err.response?.data?.message || "Could not remove student");
     }
   };
 
@@ -380,7 +374,7 @@ const HostelResidents = () => {
                 <th className="p-4 text-left">Student</th>
                 <th className="p-4 text-left">Hostel</th>
                 <th className="p-4 text-left">Room / Bed</th>
-                <th className="p-4 text-left">Check-in</th>
+                <th className="p-4 text-left">Allotment Date</th>
                 <th className="p-4 text-left">Status</th>
                 <th className="p-4 text-center">Actions</th>
               </tr>
@@ -461,24 +455,14 @@ const HostelResidents = () => {
                               Edit
                             </button>
                             <button
-                              onClick={() => handleCheckout(resident)}
+                              onClick={() => handleRemoveStudent(resident)}
                               className="px-3 py-1 bg-amber-100 text-amber-700 rounded text-xs font-medium flex items-center gap-1"
                             >
                               <FaSignOutAlt className="text-xs" />
-                              Checkout
+                              Remove Student
                             </button>
                           </>
                         )}
-                        <button
-                          onClick={() => {
-                            setDeleteTarget(resident);
-                            setDeleteModal(true);
-                          }}
-                          className="px-3 py-1 bg-red-100 text-red-600 rounded text-xs font-medium flex items-center gap-1"
-                        >
-                          <FaTrash className="text-xs" />
-                          Delete
-                        </button>
                       </div>
                     </td>
                   </tr>
@@ -641,7 +625,7 @@ const HostelResidents = () => {
 
               <div>
                 <label className="block text-xs font-semibold uppercase mb-1 text-[rgb(var(--text-muted))]">
-                  Check-in Date
+                  Allotment Date
                 </label>
                 <input
                   type="date"
@@ -693,38 +677,6 @@ const HostelResidents = () => {
         </div>
       )}
 
-      {deleteModal && deleteTarget && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 overflow-y-auto">
-          <div className="bg-[rgb(var(--surface))] rounded-xl p-6 w-full max-w-md mx-4 my-auto max-h-[min(92vh,880px)] overflow-y-auto">
-            <h3 className="text-lg font-semibold mb-2">Delete Resident?</h3>
-            <p className="text-sm text-[rgb(var(--text-muted))] mb-5">
-              Remove allocation for{" "}
-              <span className="font-semibold text-[rgb(var(--text))]">
-                {deleteTarget.studentId?.firstName}{" "}
-                {deleteTarget.studentId?.lastName}
-              </span>
-              ? The bed will be freed if still active.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => {
-                  setDeleteModal(false);
-                  setDeleteTarget(null);
-                }}
-                className="px-4 py-2 rounded-lg border text-sm font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={confirmDelete}
-                className="px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-medium"
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

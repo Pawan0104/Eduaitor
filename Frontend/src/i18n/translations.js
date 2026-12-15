@@ -443,8 +443,8 @@ export const translations = {
     "hostel.residentsDesc": "Assign students to hostel rooms",
     "hostel.visitors": "Visitors",
     "hostel.visitorsDesc": "Guard submits visitor + photo; warden approves entry",
-    "hostel.records": "Records",
-    "hostel.recordsDesc": "Attendance, leave and fee records",
+    "hostel.records": "Reports",
+    "hostel.recordsDesc": "Hostel attendance, outing and related reports",
 
     "commerce.title": "School Commerce Suite",
     "commerce.subtitle":
@@ -929,8 +929,8 @@ export const translations = {
     "hostel.residentsDesc": "विद्यार्थियों को हॉस्टल कमरों में असाइन करें",
     "hostel.visitors": "आगंतुक",
     "hostel.visitorsDesc": "गार्ड विज़िटर + फोटो भेजता है; वार्डन प्रवेश स्वीकृत करता है",
-    "hostel.records": "रिकॉर्ड",
-    "hostel.recordsDesc": "उपस्थिति, अवकाश और शुल्क रिकॉर्ड",
+    "hostel.records": "रिपोर्ट",
+    "hostel.recordsDesc": "हॉस्टल उपस्थिति, आउटिंग और संबंधित रिपोर्ट",
 
     "commerce.title": "स्कूल कॉमर्स सूट",
     "commerce.subtitle":

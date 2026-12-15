@@ -92,6 +92,31 @@ const gatepassSchema = new mongoose.Schema(
     verifiedByRole:  { type: String, default: null },
     verificationNote:{ type: String, default: null },
 
+    // ── OTP (for gate security verification) ──────
+    // Never expose hash/salt/cipher in admin/security APIs.
+    otpHash:          { type: String, default: null, select: false },
+    otpSalt:          { type: String, default: null, select: false },
+    otpCipher: {
+      type: new mongoose.Schema(
+        {
+          iv:      { type: String },
+          authTag: { type: String },
+          data:    { type: String },
+        },
+        { _id: false }
+      ),
+      default: null,
+      select: false,
+    },
+    otpGeneratedAt:   { type: Date, default: null },
+    otpExpiresAt:     { type: Date, default: null },
+    otpUsed:          { type: Boolean, default: false },
+    otpLocked:        { type: Boolean, default: false },
+    otpAttempts:      { type: Number, default: 0 },
+    otpDeliveryStatus:{ type: String, default: null }, // e.g. "READY_IN_APP"
+    entryConfirmedAt: { type: Date, default: null },
+    exitConfirmedAt:  { type: Date, default: null },
+
     // ── CANCEL ────────────────────────────────────
     cancelledAt:  { type: Date,   default: null  },
   },

@@ -4,6 +4,18 @@ import Student from "../models/student.js";
 import Class from "../models/class.js";
 import { uploadToCloudinary } from "../utils/uploadToCloudinary.js";
 import { createNotificationHelper } from "./notificationController.js";
+import {
+  generateOtp,
+  createOtpSalt,
+  hashOtp,
+  verifyOtpHash,
+  encryptOtp,
+  decryptOtp,
+  otpExpiryDate,
+  isWithinOtpCooldown,
+  OTP_MAX_ATTEMPTS,
+  OTP_EXPIRY_MINUTES,
+} from "../utils/pickupOtp.js";
 
 const GOVT_ID_TYPES = {
   AADHAAR: "Aadhaar",
@@ -94,6 +106,92 @@ const generateUniquePassCode = async (schoolId) => {
     if (!existing) return candidate;
   }
   throw new Error("Could not generate a unique gate pass code");
+};
+
+/* ═══════════════════════════════════════════════════
+   OTP / SAFE SERIALIZATION HELPERS
+═══════════════════════════════════════════════════ */
+const OTP_SENSITIVE_FIELDS = [
+  "otpHash",
+  "otpSalt",
+  "otpCipher",
+  "__v",
+];
+
+const toPlain = (doc) => (doc?.toObject ? doc.toObject() : { ...(doc || {}) });
+
+const stripOtpSecrets = (doc) => {
+  const obj = toPlain(doc);
+  for (const key of OTP_SENSITIVE_FIELDS) delete obj[key];
+  return obj;
+};
+
+const buildOtpState = (gatepass) => {
+  const now = Date.now();
+  const expiresAt = gatepass?.otpExpiresAt ? new Date(gatepass.otpExpiresAt) : null;
+  const hasOtp = Boolean(gatepass?.otpCipher && gatepass?.otpHash && expiresAt);
+  const expired = hasOtp && expiresAt.getTime() <= now;
+  const active = hasOtp && !gatepass.otpUsed && !gatepass.otpLocked && !expired;
+  const canRegenerate =
+    gatepass?.status === "approved" &&
+    !gatepass?.otpUsed &&
+    !gatepass?.exitConfirmedAt &&
+    !gatepass?.otpLocked &&
+    (!gatepass?.otpGeneratedAt || !isWithinOtpCooldown(gatepass.otpGeneratedAt));
+  return { hasOtp, expired, active, canRegenerate, expiresAt };
+};
+
+const serializeParentGatePass = (doc) => {
+  const obj = stripOtpSecrets(doc);
+  const otpState = buildOtpState(doc);
+  // Decrypt OTP only for the parent's own API and only while active/visible.
+  const otp =
+    otpState.active && doc?.otpCipher
+      ? decryptOtp(doc.otpCipher, String(doc._id))
+      : null;
+  return {
+    ...obj,
+    otp: otp || null,
+    otpVisible: Boolean(otp),
+    otpVisibleUntil: otpState.active && otpState.expiresAt ? otpState.expiresAt.toISOString() : null,
+    otpExpired: otpState.expired,
+    otpCanRegenerate: otpState.canRegenerate,
+    otpAttemptsLeft:
+      typeof doc?.otpAttempts === "number"
+        ? Math.max(0, OTP_MAX_ATTEMPTS - doc.otpAttempts)
+        : OTP_MAX_ATTEMPTS,
+  };
+};
+
+const serializeManagedGatePass = (doc) => {
+  const obj = stripOtpSecrets(doc);
+  // Minimal status for staff UI; never include OTP value/hash/cipher.
+  const otpState = buildOtpState(doc);
+  obj.otpStatus = !obj.otpGeneratedAt
+    ? "not_generated"
+    : obj.otpUsed
+      ? "used"
+      : obj.otpLocked
+        ? "locked"
+        : otpState.expired
+          ? "expired"
+          : "active";
+  return obj;
+};
+
+const issueGatePassOtp = (gatepass) => {
+  const otp = generateOtp();
+  const salt = createOtpSalt();
+  gatepass.otpHash = hashOtp(otp, salt);
+  gatepass.otpSalt = salt;
+  gatepass.otpCipher = encryptOtp(otp, String(gatepass._id));
+  gatepass.otpGeneratedAt = new Date();
+  gatepass.otpExpiresAt = otpExpiryDate(gatepass.otpGeneratedAt);
+  gatepass.otpUsed = false;
+  gatepass.otpLocked = false;
+  gatepass.otpAttempts = 0;
+  gatepass.otpDeliveryStatus = "READY_IN_APP";
+  return otp;
 };
 
 /* ═══════════════════════════════════════════════════
@@ -308,11 +406,12 @@ export const getMyGatePasses = async (req, res, next) => {
 
     const gatepasses = await GatePass
       .find(filter)
+      .select("+otpCipher +otpHash +otpSalt")
       .sort({ createdAt: -1 });
 
     return res.json({
       success: true,
-      data: gatepasses,
+      data: gatepasses.map(serializeParentGatePass),
     });
 
   } catch (error) {
@@ -436,7 +535,7 @@ export const getManageGatePasses = async (req, res, next) => {
 
     return res.json({
       success: true,
-      data: gatepasses,
+      data: gatepasses.map(serializeManagedGatePass),
     });
 
   } catch (error) {
@@ -455,11 +554,25 @@ export const verifyGatePassCode = async (req, res, next) => {
       req.body.code || req.params.code || req.query.code
     );
     const code = normalizePassCode(rawCode);
+    const idProofNumber = normalizeIdNumber(req.body.idProofNumber);
+    const otp = String(req.body.otp || "").trim();
 
     if (!code) {
       return res.status(400).json({
         success: false,
         message: "Scan the barcode or enter the pickup code",
+      });
+    }
+    if (!idProofNumber) {
+      return res.status(400).json({
+        success: false,
+        message: "Government ID number is required for verification",
+      });
+    }
+    if (!/^\d{4}$/.test(otp)) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid 4-digit OTP is required for verification",
       });
     }
 
@@ -480,6 +593,7 @@ export const verifyGatePassCode = async (req, res, next) => {
           { barcodeValue: code },
         ],
       })
+      .select("+otpHash +otpSalt +otpCipher")
       .populate("studentId", "firstName lastName studentId classId sectionId");
 
     if (!gatepass) {
@@ -489,11 +603,27 @@ export const verifyGatePassCode = async (req, res, next) => {
       });
     }
 
-    if (gatepass.status !== "pending") {
+    // Only approved passes can be verified at gate. Allow a second verification
+    // for an already-entered pass (exit confirmation) but not after exit/cancel.
+    const isExitVerification =
+      gatepass.status === "approved" &&
+      gatepass.entryConfirmedAt &&
+      !gatepass.exitConfirmedAt;
+    if (gatepass.status !== "approved" && !isExitVerification) {
       return res.status(400).json({
         success: false,
-        message: `This gate pass is already ${gatepass.status}`,
-        data: gatepass,
+        message:
+          gatepass.status === "pending"
+            ? "This gate pass is not approved yet"
+            : `This gate pass is already ${gatepass.status}`,
+        data: serializeManagedGatePass(gatepass),
+      });
+    }
+    if (gatepass.exitConfirmedAt) {
+      return res.status(400).json({
+        success: false,
+        message: "Exit has already been confirmed for this gate pass",
+        data: serializeManagedGatePass(gatepass),
       });
     }
 
@@ -514,18 +644,85 @@ export const verifyGatePassCode = async (req, res, next) => {
       }
     }
 
-    gatepass.verified         = true;
-    gatepass.verifiedAt       = new Date();
-    gatepass.verifiedBy       = req.user._id;
-    gatepass.verifiedByName   = req.user.name;
-    gatepass.verifiedByRole   = req.user.role;
-    gatepass.verificationNote = "Pickup barcode/code verified at school";
+    // ID number must match the one on the request.
+    const expectedId = normalizeIdNumber(gatepass.pickupPerson?.idProofNumber);
+    if (!expectedId || expectedId.toUpperCase() !== idProofNumber.toUpperCase()) {
+      return res.status(400).json({
+        success: false,
+        message: "Government ID number does not match this gate pass",
+      });
+    }
+
+    // OTP checks: must exist, not used/locked/expired, and hash must match.
+    if (!gatepass.otpHash || !gatepass.otpSalt || !gatepass.otpCipher) {
+      return res.status(400).json({
+        success: false,
+        message: "OTP is not available. Ask the parent to generate/regenerate OTP.",
+      });
+    }
+    if (gatepass.otpUsed) {
+      return res.status(400).json({
+        success: false,
+        message: "This OTP has already been used. Ask the parent to regenerate OTP.",
+      });
+    }
+    if (gatepass.otpLocked) {
+      return res.status(400).json({
+        success: false,
+        message: "OTP is locked due to too many wrong attempts. Ask the parent to regenerate OTP.",
+      });
+    }
+    if (!gatepass.otpExpiresAt || new Date(gatepass.otpExpiresAt).getTime() <= Date.now()) {
+      return res.status(400).json({
+        success: false,
+        message: "OTP has expired. Ask the parent to regenerate OTP.",
+      });
+    }
+
+    const otpOk = verifyOtpHash(otp, gatepass.otpSalt, gatepass.otpHash);
+    if (!otpOk) {
+      gatepass.otpAttempts = (gatepass.otpAttempts || 0) + 1;
+      if (gatepass.otpAttempts >= OTP_MAX_ATTEMPTS) {
+        gatepass.otpLocked = true;
+      }
+      await gatepass.save();
+      const attemptsLeft = Math.max(0, OTP_MAX_ATTEMPTS - gatepass.otpAttempts);
+      return res.status(400).json({
+        success: false,
+        message: gatepass.otpLocked
+          ? "Incorrect OTP. OTP is now locked; ask the parent to regenerate it."
+          : `Incorrect OTP. ${attemptsLeft} attempt(s) left.`,
+      });
+    }
+
+    const now = new Date();
+    gatepass.verified = true;
+    gatepass.verifiedAt = now;
+    gatepass.verifiedBy = req.user._id;
+    gatepass.verifiedByName = req.user.name;
+    gatepass.verifiedByRole = req.user.role;
+    gatepass.otpAttempts = 0;
+
+    if (!gatepass.entryConfirmedAt) {
+      gatepass.entryConfirmedAt = now;
+      gatepass.verificationNote = "Entry confirmed: pickup code, government ID and OTP verified at gate";
+      // Keep OTP usable for exit confirmation? We mark as used on exit confirmation below by second verify.
+      // For single-use overall, mark used now and require regen for exit; but better: keep active until exit.
+      // We'll mark used only when exit is confirmed (second verification). 
+    } else {
+      gatepass.exitConfirmedAt = now;
+      gatepass.otpUsed = true; // consumed after exit confirmation
+      gatepass.verificationNote = "Exit confirmed: pickup code, government ID and OTP verified at gate";
+    }
+
     await gatepass.save();
 
     return res.json({
       success: true,
-      message: "Pickup barcode/code verified successfully",
-      data: gatepass,
+      message: gatepass.exitConfirmedAt
+        ? "Exit confirmed successfully"
+        : "Entry verified successfully. OTP remains valid for exit confirmation until expiry.",
+      data: serializeManagedGatePass(gatepass),
     });
   } catch (error) {
     next(error);
@@ -597,15 +794,6 @@ export const actionGatePass = async (req, res, next) => {
       }
     }
 
-    // ── VERIFY BEFORE APPROVAL ────────────────────
-    // Legacy passes without a code can still be actioned normally.
-    if (action === "approved" && gatepass.passCode && !gatepass.verified) {
-      return res.status(400).json({
-        success: false,
-        message: "Verify the pickup barcode or code before approving",
-      });
-    }
-
     // ── 5. UPDATE GATEPASS ────────────────────────
     gatepass.status       = action;
     gatepass.actionBy     = req.user._id;
@@ -614,16 +802,26 @@ export const actionGatePass = async (req, res, next) => {
     gatepass.actionNote   = note || null;
     gatepass.actionAt     = new Date();
 
+    // On approval: generate OTP for gate verification (visible in parent app).
+    // Do NOT expose OTP in notifications or non-parent APIs.
+    if (action === "approved") {
+      issueGatePassOtp(gatepass);
+    }
+
     await gatepass.save();
 
     // ── 6. NOTIFY PARENT ──────────────────────────
     try {
       const studentName = `${gatepass.studentId?.firstName} ${gatepass.studentId?.lastName}`;
       const actionWord  = action === "approved" ? "Approved" : "Rejected";
+      const message =
+        action === "approved"
+          ? `Gate pass for ${studentName} has been approved. OTP is ready in the parent app. Share it with the pickup person for gate verification.`
+          : `Gate pass for ${studentName} has been rejected. Reason: ${note}`;
 
       await createNotificationHelper({
         title:            `Gate Pass ${actionWord}`,
-        message:          `Gate pass for ${studentName} has been ${action}${action === "rejected" ? `. Reason: ${note}` : "."}`,
+        message,
         notificationType: "gatepass",
         eventType:        "PARENT.GATE_PASS",
         schoolId,
@@ -638,7 +836,7 @@ export const actionGatePass = async (req, res, next) => {
         payloadExtras: {
           studentId: gatepass.studentId._id,
           studentName,
-          message: `Gate pass ${action}`,
+          message,
           status: action,
         },
       });
@@ -648,8 +846,11 @@ export const actionGatePass = async (req, res, next) => {
 
     return res.json({
       success: true,
-      message: `Gate pass ${action} successfully`,
-      data: gatepass,
+      message:
+        action === "approved"
+          ? "Gate pass approved. OTP is ready in the parent app."
+          : "Gate pass rejected successfully",
+      data: serializeManagedGatePass(gatepass),
     });
 
   } catch (error) {
@@ -658,7 +859,59 @@ export const actionGatePass = async (req, res, next) => {
 };
 
 /* ═══════════════════════════════════════════════════
-   5. CANCEL — parent cancels pending gatepass
+   5. GET/REGENERATE OTP — parent only (own pass)
+   POST /gatepass/my/:id/otp
+═══════════════════════════════════════════════════ */
+export const regenerateGatePassOtp = async (req, res, next) => {
+  try {
+    const studentId = req.user.student_id;
+    const schoolId = req.user.school_id;
+
+    const gatepass = await GatePass.findOne({
+      _id: req.params.id,
+      studentId,
+      schoolId,
+    }).select("+otpCipher +otpHash +otpSalt");
+
+    if (!gatepass) {
+      return res.status(404).json({ success: false, message: "Gate pass not found" });
+    }
+
+    if (gatepass.status !== "approved") {
+      return res.status(400).json({
+        success: false,
+        message: "OTP is available only for approved gate passes",
+      });
+    }
+    if (gatepass.exitConfirmedAt) {
+      return res.status(400).json({
+        success: false,
+        message: "This gate pass has already completed exit confirmation",
+      });
+    }
+    if (gatepass.otpGeneratedAt && isWithinOtpCooldown(gatepass.otpGeneratedAt)) {
+      return res.status(429).json({
+        success: false,
+        message: "Please wait before regenerating OTP",
+      });
+    }
+
+    issueGatePassOtp(gatepass);
+    // If regenerating after entry (e.g. expired before exit), keep entry state.
+    await gatepass.save();
+
+    return res.json({
+      success: true,
+      message: "OTP regenerated. Share it with the pickup person.",
+      data: serializeParentGatePass(gatepass),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/* ═══════════════════════════════════════════════════
+   6. CANCEL — parent cancels pending gatepass
 ═══════════════════════════════════════════════════ */
 export const cancelGatePass = async (req, res, next) => {
   try {

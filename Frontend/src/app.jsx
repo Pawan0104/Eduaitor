@@ -604,6 +604,8 @@ const App = () => {
           <Route path="transport-route" element={<RouteManagement />} />
           <Route path="transport-stop" element={<TransportStops />} />
           <Route path="transport-attendant" element={<TransportAttendants />} />
+          <Route path="transport-attendance" element={<TransportAttendance />} />
+          <Route path="transport-gps" element={<BusGpsTracking />} />
           <Route path="transport-vendor" element={<TransportVendors />} />
           <Route path="hostel" element={<HostelManagement />} />
           <Route path="hostel/buildings" element={<HostelBuildings />} />

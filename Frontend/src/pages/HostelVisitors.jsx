@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
   FaPlus,
-  FaTrash,
   FaEdit,
   FaIdCard,
   FaArrowLeft,
@@ -71,7 +70,7 @@ const statusStyle = (status) => {
 const statusLabel = (status) => {
   switch (status) {
     case "PendingParentAuth":
-      return "Awaiting parent";
+      return "Awaiting parent authorization";
     case "Pending":
       return "Awaiting warden";
     case "CheckedIn":
@@ -81,7 +80,7 @@ const statusLabel = (status) => {
     case "CheckedOut":
       return "Checked out";
     default:
-      return status || "—";
+      return status || "-";
   }
 };
 
@@ -231,8 +230,16 @@ const HostelVisitors = () => {
   const navigate = useNavigate();
   const isMobile = window.innerWidth <= 768;
   const basePath = user?.role === "staff_admin" ? "/staff" : "/school";
-  const canApprove =
-    user?.role === "school_admin" || user?.role === "staff_admin";
+  const role = String(user?.role || "");
+  const designation = String(user?.designation || user?.staffType || "").toLowerCase();
+  const isSchoolAdmin = role === "school_admin";
+  const isStaffAdmin = role === "staff_admin";
+  const isCounselor = designation.includes("counselor");
+  const isSecurity = designation.includes("security");
+  // PDF: school admin sees details only. Entry/approval handled by counselor/security guard/staff_admin.
+  // If counselor is not a separate role, staff_admin + counselor designation is supported.
+  const canManageVisitors = !isSchoolAdmin && (isStaffAdmin || isCounselor || isSecurity);
+  const canApprove = !isSchoolAdmin && (isStaffAdmin || isCounselor);
 
   const [hostels, setHostels] = useState([]);
   const [residents, setResidents] = useState([]);
@@ -242,6 +249,7 @@ const HostelVisitors = () => {
   const [search, setSearch] = useState("");
   const [filterHostel, setFilterHostel] = useState("");
   const [filterStatus, setFilterStatus] = useState("Pending");
+  const [residentQuery, setResidentQuery] = useState("");
 
   const [formModal, setFormModal] = useState(false);
   const [isEdit, setIsEdit] = useState(false);
@@ -251,8 +259,6 @@ const HostelVisitors = () => {
   const [photoBlob, setPhotoBlob] = useState(null);
   const [existingPhotoUrl, setExistingPhotoUrl] = useState("");
 
-  const [deleteModal, setDeleteModal] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState(null);
   const [rejectModal, setRejectModal] = useState(false);
   const [rejectTarget, setRejectTarget] = useState(null);
   const [rejectReason, setRejectReason] = useState("");
@@ -272,11 +278,21 @@ const HostelVisitors = () => {
           params: { status: filterStatus === "" ? "all" : filterStatus },
         }),
       ]);
-      setHostels(h.data.data || []);
-      setResidents(r.data.data || []);
-      setVisitors(v.data.data || []);
+      const hostelList = h.data.data || [];
+      const residentList = r.data.data || [];
+      const visitorList = v.data.data || [];
+      setHostels(hostelList);
+      setResidents(residentList);
+      setVisitors(visitorList);
+      // keep form hostel valid after refresh
+      setForm((f) => {
+        if (f.hostelId && hostelList.some((x) => String(x._id) === String(f.hostelId))) return f;
+        return { ...f, hostelId: filterHostel || hostelList[0]?._id || "" };
+      });
+      return { visitorList };
     } catch (err) {
       toast.error(err.response?.data?.message || "Failed to load visitors");
+      return { visitorList: [] };
     } finally {
       setLoading(false);
     }
@@ -329,10 +345,14 @@ const HostelVisitors = () => {
   const handleFormSubmit = async () => {
     if (!form.hostelId) return toast.error("Select a hostel");
     if (!form.visitorName.trim()) return toast.error("Enter visitor name");
-    if (form.visitorRelation === "Other" && !form.residentId) {
-      return toast.error(
-        "Select the resident being visited — new visitors need parent authorization",
-      );
+    if (!form.residentId) {
+      return toast.error("Select the resident/student being visited");
+    }
+    if (!/^\d{10}$/.test(form.phone.trim())) {
+      return toast.error("Enter a valid 10-digit mobile number");
+    }
+    if (!form.idProofNumber.trim()) {
+      return toast.error("Enter the ID proof number");
     }
     if (!isEdit && !photoBlob) {
       return toast.error("Capture live visitor photo before submitting");
@@ -437,20 +457,6 @@ const HostelVisitors = () => {
     }
   };
 
-  const confirmDelete = async () => {
-    try {
-      await axios.delete(`${API}/hostel/visitors/${deleteTarget._id}`, {
-        withCredentials: true,
-      });
-      toast.success("Visitor record deleted");
-      setDeleteModal(false);
-      setDeleteTarget(null);
-      fetchAll();
-    } catch (err) {
-      toast.error(err.response?.data?.message || "Delete failed");
-    }
-  };
-
   const filtered = visitors.filter((v) => {
     const s = search.toLowerCase();
     const student = v.studentId || v.residentId?.studentId;
@@ -519,14 +525,16 @@ const HostelVisitors = () => {
             Parents → warden approval. New visitors → parent authorize first, then warden.
           </p>
         </div>
-        <button
-          onClick={openAdd}
-          disabled={hostels.length === 0}
-          className="text-[rgb(var(--text))] bg-[rgb(var(--primary))] px-4 py-2 rounded-lg flex items-center gap-2 shadow transition disabled:opacity-50"
-        >
-          <FaPlus />
-          New visitor request
-        </button>
+        {canManageVisitors && (
+          <button
+            onClick={openAdd}
+            disabled={hostels.length === 0}
+            className="text-[rgb(var(--text))] bg-[rgb(var(--primary))] px-4 py-2 rounded-lg flex items-center gap-2 shadow transition disabled:opacity-50"
+          >
+            <FaPlus />
+            New visitor request
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
@@ -652,7 +660,12 @@ const HostelVisitors = () => {
                     )}
                     {v.checkInAt && (
                       <p className="text-emerald-700 mt-0.5">
-                        In: {fmtDateTime(v.checkInAt)}
+                        Check-in: {fmtDateTime(v.checkInAt)}
+                      </p>
+                    )}
+                    {v.checkOutAt && (
+                      <p className="text-amber-700 mt-0.5">
+                        Check-out: {fmtDateTime(v.checkOutAt)}
                       </p>
                     )}
                     {v.rejectionReason && (
@@ -721,7 +734,7 @@ const HostelVisitors = () => {
                           <FaSignOutAlt size={13} />
                         </button>
                       )}
-                      {(v.status === "Pending" || v.status === "CheckedIn") && (
+                      {canManageVisitors && (v.status === "Pending" || v.status === "CheckedIn") && (
                         <button
                           type="button"
                           onClick={() => openEdit(v)}
@@ -731,17 +744,6 @@ const HostelVisitors = () => {
                           <FaEdit size={13} />
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDeleteTarget(v);
-                          setDeleteModal(true);
-                        }}
-                        className="p-2 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100"
-                        title="Delete"
-                      >
-                        <FaTrash size={13} />
-                      </button>
                     </div>
                   </td>
                 </tr>
@@ -762,7 +764,7 @@ const HostelVisitors = () => {
       </div>
 
       {/* Form modal — security guard */}
-      {formModal && (
+      {formModal && canManageVisitors && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-[rgb(var(--surface))] rounded-2xl w-full max-w-lg shadow-xl max-h-[90vh] overflow-y-auto">
             <div className="p-5 border-b border-slate-100 flex items-center gap-2">
@@ -884,7 +886,13 @@ const HostelVisitors = () => {
               </label>
 
               <label className="sm:col-span-2 text-xs font-bold uppercase text-[rgb(var(--text-muted))]">
-                Visiting resident (optional)
+                Home visiting *
+                <input
+                  value={residentQuery}
+                  onChange={(e) => setResidentQuery(e.target.value)}
+                  placeholder="Search resident by name, admission no or room..."
+                  className="mt-1 mb-2 w-full border rounded-lg px-3 py-2 text-sm bg-[rgb(var(--bg))]"
+                />
                 <select
                   value={form.residentId}
                   onChange={(e) => {
@@ -904,7 +912,17 @@ const HostelVisitors = () => {
                   className="mt-1 w-full border rounded-lg px-3 py-2 text-sm bg-[rgb(var(--bg))]"
                 >
                   <option value="">— Select resident —</option>
-                  {residentsForHostel.map((r) => (
+                  {residentsForHostel
+                    .filter((r) => {
+                      const q = residentQuery.trim().toLowerCase();
+                      if (!q) return true;
+                      const st = r.studentId || {};
+                      return [
+                        st.firstName, st.lastName, st.studentId,
+                        r.roomId?.roomNumber, r.bedNumber,
+                      ].filter(Boolean).join(" ").toLowerCase().includes(q);
+                    })
+                    .map((r) => (
                     <option key={r._id} value={r._id}>
                       {r.studentId?.firstName} {r.studentId?.lastName}
                       {r.roomId?.roomNumber
@@ -917,6 +935,41 @@ const HostelVisitors = () => {
               </label>
 
               <label className="sm:col-span-2 text-xs font-bold uppercase text-[rgb(var(--text-muted))]">
+                {form.visitorRelation === "Parent" && (() => {
+                  const res = residentsForHostel.find(
+                    (r) => String(r._id) === String(form.residentId),
+                  );
+                  const st = res?.studentId;
+                  if (!st) return null;
+                  const rows = [
+                    ["Father", st.fatherName, st.fatherMobile],
+                    ["Mother", st.motherName, st.motherMobile],
+                    ["Guardian", st.guardianName, st.guardianMobile],
+                  ].filter(([, name]) => name);
+                  return (
+                    <div className="sm:col-span-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+                      <p className="text-xs font-bold uppercase text-emerald-800 mb-1">
+                        Registered parent / guardian on record
+                      </p>
+                      {rows.length === 0 ? (
+                        <p className="text-xs text-emerald-800">
+                          No registered parent/guardian details on this student record.
+                        </p>
+                      ) : (
+                        rows.map(([rel, name, mobile]) => (
+                          <p key={rel} className="text-xs text-emerald-900">
+                            <span className="font-semibold">{rel}:</span> {name}
+                            {mobile ? ` - ${mobile}` : ""}
+                          </p>
+                        ))
+                      )}
+                      <p className="text-[11px] text-emerald-700 mt-1">
+                        Security/reception must verify the visitor's photo and ID against these details.
+                      </p>
+                    </div>
+                  );
+                })()}
+
                 Whom visiting
                 <input
                   value={form.whomVisiting}
@@ -1013,36 +1066,6 @@ const HostelVisitors = () => {
         </div>
       )}
 
-      {deleteModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-[rgb(var(--surface))] rounded-2xl w-full max-w-sm p-5 shadow-xl my-auto max-h-[min(92vh,880px)] overflow-y-auto">
-            <h3 className="font-bold text-lg mb-2">Delete visitor record?</h3>
-            <p className="text-sm text-[rgb(var(--text-muted))] mb-4">
-              This will permanently remove{" "}
-              <span className="font-semibold text-[rgb(var(--text))]">
-                {deleteTarget?.visitorName}
-              </span>
-              .
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDeleteModal(false)}
-                className="px-4 py-2 rounded-lg border text-sm"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={confirmDelete}
-                className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm"
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

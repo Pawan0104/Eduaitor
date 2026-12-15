@@ -9,7 +9,7 @@ import {
   FaCheckCircle, FaTimesCircle, FaClock,
   FaBan, FaEye, FaArrowLeft, FaCamera,
   FaCalendarAlt, FaUser, FaPhone, FaInfoCircle,
-  FaIdCard, FaBarcode, FaShieldAlt,
+  FaIdCard, FaBarcode, FaShieldAlt, FaKey, FaSyncAlt,
 } from "react-icons/fa";
 
 const API = import.meta.env.VITE_API_URL;
@@ -70,6 +70,8 @@ const ParentGatepass = () => {
   const [student, setStudent]             = useState(null);
   const [loading, setLoading]             = useState(true);
   const [saving, setSaving]               = useState(false);
+  const [resendingOtpId, setResendingOtpId] = useState(null);
+  const [nowTick, setNowTick]               = useState(Date.now());
 
   const [showForm, setShowForm]           = useState(false);
   const [showView, setShowView]           = useState(false);
@@ -138,6 +140,12 @@ const ParentGatepass = () => {
   useEffect(() => {
     fetchGatepasses();
   }, [filterStatus, filterDate]);
+
+  // tick for OTP countdown display
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   /* ── PICKUP PERSON OPTIONS ──────────────────────── */
   // built from student data
@@ -283,6 +291,41 @@ const ParentGatepass = () => {
     } catch (err) {
       toast.error(err.response?.data?.message || "Failed to cancel");
     }
+  };
+
+  /* ── REGENERATE OTP (parent only) ───────────────── */
+  const handleRegenerateOtp = async (id) => {
+    try {
+      setResendingOtpId(id);
+      const res = await axios.post(
+        `${API}/gatepass/my/${id}/otp`,
+        {},
+        { withCredentials: true }
+      );
+      const updated = res.data?.data;
+      if (updated?._id) {
+        setGatepasses((prev) => prev.map((g) => (g._id === updated._id ? { ...g, ...updated } : g)));
+        setViewItem((prev) => (prev?._id === updated._id ? { ...prev, ...updated } : prev));
+        setCreatedPass((prev) => (prev?._id === updated._id ? { ...prev, ...updated } : prev));
+      } else {
+        fetchGatepasses();
+      }
+      toast.success(res.data?.message || "OTP regenerated");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to regenerate OTP");
+    } finally {
+      setResendingOtpId(null);
+    }
+  };
+
+  const formatCountdown = (iso) => {
+    if (!iso) return null;
+    const ms = new Date(iso).getTime() - nowTick;
+    if (ms <= 0) return "Expired";
+    const totalSec = Math.floor(ms / 1000);
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
   };
 
   /* ── STATUS BADGE ───────────────────────────────── */
@@ -530,6 +573,65 @@ const ParentGatepass = () => {
                       Approved by {g.actionByName}
                     </span>
                     {g.actionAt && ` on ${new Date(g.actionAt).toLocaleDateString()}`}
+                  </p>
+                </div>
+              )}
+
+              {/* OTP panel for approved passes */}
+              {g.status === "approved" && (
+                <div className="mt-2 px-3 py-3 rounded-lg
+                  bg-[rgba(var(--primary),0.04)] border border-[rgb(var(--border))]">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <p className="text-xs font-semibold text-[rgb(var(--text))] flex items-center gap-1.5">
+                      <FaKey size={11} className="text-[rgb(var(--primary))]" />
+                      Gate OTP (share with pickup person)
+                    </p>
+                    {g.otpVisible && g.otpVisibleUntil && (
+                      <span className="text-[10px] text-[rgb(var(--text-muted))]">
+                        Expires in {formatCountdown(g.otpVisibleUntil)}
+                      </span>
+                    )}
+                  </div>
+                  {g.otpVisible && g.otp ? (
+                    <div className="mt-2 flex items-center gap-3">
+                      <span className="font-mono text-xl font-bold tracking-[0.25em]
+                        text-[rgb(var(--primary))] bg-white px-3 py-1.5 rounded-lg
+                        border border-[rgb(var(--border))]">
+                        {g.otp}
+                      </span>
+                      <button
+                        onClick={() => handleRegenerateOtp(g._id)}
+                        disabled={!g.otpCanRegenerate || resendingOtpId === g._id}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg
+                          text-xs font-medium border border-[rgb(var(--border))]
+                          bg-[rgb(var(--surface))] text-[rgb(var(--text))]
+                          hover:bg-[rgba(var(--primary),0.06)] transition
+                          disabled:opacity-50"
+                        title={g.otpCanRegenerate ? "Regenerate OTP" : "Wait before regenerating"}
+                      >
+                        <FaSyncAlt size={10} className={resendingOtpId === g._id ? "animate-spin" : ""} />
+                        {resendingOtpId === g._id ? "Sending..." : "Resend OTP"}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="mt-2 flex items-center gap-3 flex-wrap">
+                      <p className="text-xs text-[rgb(var(--text-muted))]">
+                        {g.otpExpired ? "OTP expired." : g.otpUsed ? "OTP was used." : g.otpLocked ? "OTP locked due to wrong attempts." : "OTP not active."}
+                      </p>
+                      <button
+                        onClick={() => handleRegenerateOtp(g._id)}
+                        disabled={resendingOtpId === g._id}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg
+                          text-xs font-medium bg-[rgb(var(--primary))] text-white
+                          hover:opacity-90 transition disabled:opacity-50"
+                      >
+                        <FaSyncAlt size={10} className={resendingOtpId === g._id ? "animate-spin" : ""} />
+                        {resendingOtpId === g._id ? "Sending..." : "Generate OTP"}
+                      </button>
+                    </div>
+                  )}
+                  <p className="mt-2 text-[10px] text-[rgb(var(--text-muted))]">
+                    Security will verify this OTP and the government ID number at the gate. Do not share publicly.
                   </p>
                 </div>
               )}
@@ -965,6 +1067,55 @@ const ParentGatepass = () => {
                     pickupName={viewItem.pickupPerson.name}
                     compact
                   />
+                </ViewSection>
+              )}
+
+              {/* OTP for approved passes (parent-only view) */}
+              {viewItem.status === "approved" && (
+                <ViewSection title="Gate OTP (share with pickup person)" color="green">
+                  {viewItem.otpVisible && viewItem.otp ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-3 flex-wrap">
+                        <span className="font-mono text-xl font-bold tracking-[0.25em]
+                          text-green-700 bg-white px-3 py-1.5 rounded-lg border border-green-200">
+                          {viewItem.otp}
+                        </span>
+                        {viewItem.otpVisibleUntil && (
+                          <span className="text-xs text-green-700">
+                            Expires in {formatCountdown(viewItem.otpVisibleUntil)}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        onClick={() => handleRegenerateOtp(viewItem._id)}
+                        disabled={!viewItem.otpCanRegenerate || resendingOtpId === viewItem._id}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs
+                          font-medium border border-green-200 bg-white text-green-700
+                          hover:bg-green-50 transition disabled:opacity-50"
+                      >
+                        <FaSyncAlt size={10} className={resendingOtpId === viewItem._id ? "animate-spin" : ""} />
+                        {resendingOtpId === viewItem._id ? "Sending..." : "Resend OTP"}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <p className="text-xs text-green-700">
+                        {viewItem.otpExpired ? "OTP expired." : viewItem.otpUsed ? "OTP was used." : viewItem.otpLocked ? "OTP locked due to wrong attempts." : "OTP not active."}
+                      </p>
+                      <button
+                        onClick={() => handleRegenerateOtp(viewItem._id)}
+                        disabled={resendingOtpId === viewItem._id}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs
+                          font-medium bg-green-600 text-white hover:opacity-90 transition disabled:opacity-50"
+                      >
+                        <FaSyncAlt size={10} className={resendingOtpId === viewItem._id ? "animate-spin" : ""} />
+                        {resendingOtpId === viewItem._id ? "Sending..." : "Generate OTP"}
+                      </button>
+                    </div>
+                  )}
+                  <p className="mt-2 text-[10px] text-green-700">
+                    Share OTP with the pickup person. Security will verify OTP + government ID number at the gate.
+                  </p>
                 </ViewSection>
               )}
 

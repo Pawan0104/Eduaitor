@@ -234,6 +234,20 @@ const Transport = () => {
                 <FaArrowRotateRight className="text-xs" />
                 Refresh
               </button>
+              <button
+                onClick={() => navigate("transport-gps")}
+                className="inline-flex items-center justify-center gap-2 rounded-2xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm font-bold text-cyan-800 transition hover:bg-cyan-100"
+              >
+                <FaBus className="text-xs" />
+                Live Tracking
+              </button>
+              <button
+                onClick={() => navigate("transport-attendance")}
+                className="inline-flex items-center justify-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800 transition hover:bg-emerald-100"
+              >
+                <FaClock className="text-xs" />
+                Start / End Trip
+              </button>
             </div>
           </div>
         </div>

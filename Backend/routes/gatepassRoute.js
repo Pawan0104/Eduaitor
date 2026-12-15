@@ -9,6 +9,7 @@ import {
   verifyGatePassCode,
   actionGatePass,
   cancelGatePass,
+  regenerateGatePassOtp,
 } from "../controllers/gatepassController.js";
 
 const router = express.Router();
@@ -28,6 +29,13 @@ router.get(
   authMiddleware,
 
   getMyGatePasses
+);
+
+// parent regenerates OTP for an approved gatepass (cooldown enforced)
+router.post(
+  "/my/:id/otp",
+  authMiddleware,
+  regenerateGatePassOtp
 );
 
 // school scans the barcode or enters the unique pickup code
