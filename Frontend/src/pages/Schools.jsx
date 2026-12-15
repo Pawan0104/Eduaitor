@@ -26,6 +26,25 @@ const Schools = () => {
     fetchSchools();
   }, []);
 
+  const toggleStatus = async (school) => {
+    const nextStatus = school.status === "Active" ? "Inactive" : "Active";
+    const ok = window.confirm(
+      nextStatus === "Active"
+        ? "Activate this school? Its users will regain access."
+        : "Deactivate this school? All its users will be blocked until it is reactivated."
+    );
+    if (!ok) return;
+    try {
+      await api.put(`/schools/${school._id}`, { status: nextStatus });
+      toast.success(
+        `School ${nextStatus === "Active" ? "activated" : "deactivated"}`
+      );
+      fetchSchools();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to update school status");
+    }
+  };
+
   /* ---------------- STATS ---------------- */
 
   const totalSchools = schools.length;
@@ -204,7 +223,18 @@ const Schools = () => {
 
             {/* ACTION */}
 
-            <div className="flex justify-end mt-5">
+            <div className="flex items-center justify-between mt-5 gap-3">
+
+              <button
+                onClick={() => toggleStatus(school)}
+                className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition ${
+                  school.status === "Active"
+                    ? "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                }`}
+              >
+                {school.status === "Active" ? "Deactivate" : "Activate"}
+              </button>
 
               <button
                 onClick={() => navigate(`/school-view/${school._id}`)}
