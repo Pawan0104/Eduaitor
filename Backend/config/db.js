@@ -205,6 +205,23 @@ const logAtlasConnectFailure = (label, err) => {
 
 /* ===== end [ATLAS-DIAGNOSTIC] ===== */
 
+const getMongoTargetMeta = (uri) => {
+  try {
+    const parsed = new URL(uri);
+    return {
+      host: parsed.hostname || "(unknown-host)",
+      dbName: (parsed.pathname || "").replace(/^\//, "") || "(default)",
+      srv: parsed.protocol === "mongodb+srv:",
+    };
+  } catch {
+    return {
+      host: "(invalid-uri)",
+      dbName: "(unknown)",
+      srv: String(uri || "").startsWith("mongodb+srv://"),
+    };
+  }
+};
+
 const expandSrvUri = async (uri) => {
   if (!uri || !uri.startsWith("mongodb+srv://")) {
     return uri;
@@ -230,7 +247,10 @@ const expandSrvUri = async (uri) => {
     }
   }
 
-  const authPart = `${encodeURIComponent(parsed.username)}:${encodeURIComponent(parsed.password)}@`;
+  // Use URL components as-is: URL parsing keeps userinfo percent-encoded.
+  // Re-encoding here would double-encode passwords that are already URL-encoded.
+  const hasUserInfo = Boolean(parsed.username || parsed.password);
+  const authPart = hasUserInfo ? `${parsed.username}:${parsed.password}@` : "";
   const pathname = parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : "";
   const query = params.toString();
 
@@ -252,6 +272,11 @@ const connectDB = async () => {
       if (!atlasUri) {
         throw new Error("MONGO_URI is missing while USE_ATLAS_DB=true");
       }
+
+      const target = getMongoTargetMeta(atlasUri);
+      console.log(
+        `MongoDB target (safe): host=${target.host} db=${target.dbName} srv=${target.srv}`,
+      );
 
       // [ATLAS-DIAGNOSTIC] TEMPORARY - standalone startup reachability
       // diagnostic (SRV + TXT + DNS lookup + TCP). Reads MONGO_URI from
