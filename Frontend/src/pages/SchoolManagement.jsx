@@ -211,6 +211,25 @@ const SchoolManagement = () => {
   };
 
   /* ── RESET + CLOSE ──────────────────────────────── */
+  const toggleSchoolStatus = (school) => {
+    const nextStatus = school.status === "Active" ? "Inactive" : "Active";
+    setConfirmMessage(
+      nextStatus === "Active"
+        ? "Activate this school? Its users will regain access."
+        : "Deactivate this school? All its users will be blocked until it is reactivated.",
+    );
+    setConfirmAction(() => async () => {
+      try {
+        await api.put(`/schools/${school._id}`, { status: nextStatus });
+        toast.success(`School ${nextStatus === "Active" ? "activated" : "deactivated"}`);
+        fetchSchools();
+      } catch (err) {
+        toast.error(err.response?.data?.message || "Failed to update school status");
+      }
+    });
+    setConfirmModal(true);
+  };
+
   const resetModal = () => {
     setForm(emptyForm);
     setSelectedModules([]);
@@ -377,6 +396,15 @@ const SchoolManagement = () => {
                         title="Edit"
                       >
                         <FaEdit />
+                      </button>
+                      <button
+                        onClick={() => toggleSchoolStatus(school)}
+                        className={school.status === "Active"
+                          ? "text-amber-500 hover:text-amber-700 transition hover:scale-110"
+                          : "text-emerald-500 hover:text-emerald-700 transition hover:scale-110"}
+                        title={school.status === "Active" ? "Deactivate" : "Activate"}
+                      >
+                        <FaLock />
                       </button>
                       <button
                         onClick={() => deleteSchool(school._id)}

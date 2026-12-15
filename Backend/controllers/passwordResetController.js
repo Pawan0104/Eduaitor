@@ -30,7 +30,10 @@ async function findAccountByEmail(email) {
   const school = await School.findOne({
     admin_email: { $regex: new RegExp(`^${escapeRegex(email)}$`, "i") },
   }).select("_id school_name admin_email admin_name");
-  if (school?.admin_email) {
+  const isPlatformAdmin =
+    normalizeEmail(school?.admin_email) ===
+    normalizeEmail(process.env.SUPER_ADMIN_EMAIL);
+  if (school?.admin_email && !isPlatformAdmin) {
     return {
       accountType: "school",
       accountId: school._id,

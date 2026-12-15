@@ -32,6 +32,22 @@ const findSchoolByAdminName = async (adminName, excludeId = null) => {
   return School.findOne(query).select("_id admin_name school_name");
 };
 
+/**
+ * The platform Super Admin is an environment account, not a School record.
+ * A school admin must never reuse that email, otherwise login always resolves
+ * to the Super Admin and the school admin can never sign in.
+ */
+const superAdminEmail = () =>
+  String(process.env.SUPER_ADMIN_EMAIL || "").trim().toLowerCase();
+
+const isSuperAdminEmail = (email) => {
+  const value = String(email || "").trim().toLowerCase();
+  return Boolean(value) && value === superAdminEmail();
+};
+
+const SUPER_ADMIN_EMAIL_MESSAGE =
+  "This email belongs to the platform Super Admin. Use a different email for the school admin.";
+
 const duplicateKeyMessage = (error) => {
   const key = Object.keys(error?.keyPattern || {})[0];
   if (key === "admin_name") {
@@ -83,6 +99,46 @@ export const createSchool = async (req, res, next) => {
         success: false,
         message:
           "Admin name already used by another school. Choose a unique admin name.",
+      });
+    }
+
+    if (isSuperAdminEmail(admin_email)) {
+      return res.status(400).json({
+        success: false,
+        message: SUPER_ADMIN_EMAIL_MESSAGE,
+      });
+    }
+
+    // Required by the School schema; validate here so the API returns a clear
+    // 400 instead of a Mongoose validation error (HTTP 500).
+    if (!String(school_name || "").trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "School name is required",
+      });
+    }
+    if (!String(slug || "").trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "School slug is required",
+      });
+    }
+    if (!String(admin_email || "").trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Admin email is required",
+      });
+    }
+    if (!String(admin_password || "").trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Admin password is required",
+      });
+    }
+    if (!subscription_plan) {
+      return res.status(400).json({
+        success: false,
+        message: "Subscription plan is required",
       });
     }
 
@@ -282,6 +338,13 @@ export const updateSchool = async (req, res, next) => {
         });
       }
       updateData.admin_name = adminName;
+    }
+
+    if (admin_email !== undefined && isSuperAdminEmail(admin_email)) {
+      return res.status(400).json({
+        success: false,
+        message: SUPER_ADMIN_EMAIL_MESSAGE,
+      });
     }
 
     // ── 2. HANDLE PASSWORD ────────────────────────────

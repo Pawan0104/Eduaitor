@@ -416,6 +416,93 @@ const QUICK_ACTION_CATALOG = [
   },
 ];
 
+// Per-role task metrics: each role sees the numbers it is responsible for.
+const TASK_METRIC_DEFS = {
+  timetableSlots: { moduleId: "timetable", label: "Timetable Slots" },
+  homework: { moduleId: "homework", label: "Homework" },
+  diary: { moduleId: "diary", label: "Diary Notices" },
+  students: { moduleId: "student_management", label: "Students" },
+  classes: { moduleId: "classes_sections", label: "Classes" },
+  subjects: { moduleId: "subjects_groups", label: "Subjects" },
+  dueFollowUps: {
+    moduleId: "admissions_registrations",
+    label: "Follow-ups Due",
+    onlyPositive: true,
+  },
+  staff: { moduleId: "staff", label: "Staff" },
+  hostels: { moduleId: "hostel_management", label: "Hostels" },
+  boarders: { moduleId: "hostel_management", label: "Boarders" },
+  buses: { moduleId: "transport_management", label: "Buses" },
+  books: { moduleId: "library", label: "Books" },
+  feeDefaulters: { moduleId: "fee_management", label: "Fee Defaulters" },
+};
+
+const DEFAULT_TASK_METRIC_ORDER = [
+  "timetableSlots",
+  "homework",
+  "diary",
+  "students",
+  "classes",
+  "subjects",
+  "dueFollowUps",
+];
+
+// Each role lists its responsibilities first; the default order fills the rest.
+const ROLE_TASK_METRIC_ORDER = {
+  student_parent: ["timetableSlots", "homework", "diary", "books"],
+  teacher: ["timetableSlots", "homework", "diary", "students"],
+  accountant: ["feeDefaulters", "students", "classes", "staff"],
+  librarian: ["books", "students", "classes", "staff"],
+  hostel_warden: ["boarders", "hostels", "students", "staff"],
+  transport_manager: ["buses", "students", "staff", "classes"],
+  admission_counselor: ["dueFollowUps", "students", "classes", "subjects"],
+  principal_vice_principal: ["students", "staff", "classes", "homework"],
+  erp_admin: ["students", "staff", "classes", "subjects"],
+  hr_admin: ["staff", "students", "classes", "subjects"],
+  office_assistant: ["students", "classes", "staff", "subjects"],
+  support_staff: ["diary", "timetableSlots", "homework", "students"],
+};
+
+// Role-first ordering for quick actions; unlisted actions keep catalogue order.
+const ROLE_QUICK_ACTION_ORDER = {
+  student_parent: [
+    "my-attendance",
+    "timetable",
+    "homework",
+    "diary",
+    "library",
+    "transport",
+  ],
+  teacher: [
+    "attendance",
+    "homework",
+    "bser-exams",
+    "timetable",
+    "syllabus",
+    "diary",
+    "library",
+  ],
+  accountant: [
+    "fee-collection",
+    "fee-defaulters",
+    "reports",
+    "certificates",
+  ],
+  librarian: ["library", "reports", "notices"],
+  hostel_warden: ["hostel", "attendance", "reports", "notices"],
+  transport_manager: ["transport", "attendance", "reports"],
+  admission_counselor: ["admissions", "attendance", "notices", "reports"],
+  support_staff: ["attendance", "diary", "timetable", "notices"],
+  principal_vice_principal: [
+    "attendance",
+    "bser-exams",
+    "timetable",
+    "reports",
+    "staff-directory",
+    "access-control",
+  ],
+};
+
 export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -427,6 +514,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
   } = useDashboardRole();
 
   const { user } = useAuth();
+  const isSuperAdmin = user?.role === "super_admin";
   const schoolKey = String(user?.school_id || user?.schoolId || "");
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -442,6 +530,13 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
       if (cancelled) return;
       setCounts(EMPTY_COUNTS);
       setCountsLoading(true);
+
+      // Super Admin has no school_id; every school-scoped count API would
+      // return 400, so skip them and show the platform shortcuts instead.
+      if (isSuperAdmin) {
+        setCountsLoading(false);
+        return;
+      }
 
       const permissions = getEffectiveDashboardPermissions(
         activeRole.id,
@@ -578,7 +673,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
     return () => {
       cancelled = true;
     };
-  }, [activeRole.id, userOverrides, activeActorStaffId, schoolKey]);
+  }, [activeRole.id, userOverrides, activeActorStaffId, schoolKey, isSuperAdmin]);
 
   const effectivePermissions = useMemo(
     () =>
@@ -595,6 +690,9 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
       DASHBOARD_MODULES.filter(
         (module) =>
           !CONSOLIDATED_SECONDARY_MODULE_IDS.has(module.id) &&
+          // The platform Super Admin has no single school context, so the
+          // school module grid is not meaningful - keep only platform RBAC.
+          (!isSuperAdmin || module.id === "access_control") &&
           canAccessDashboardModuleForActor(
             activeRole.id,
             module.id,
@@ -602,7 +700,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
             activeActorStaffId,
           ),
       ),
-    [activeRole.id, userOverrides, activeActorStaffId],
+    [activeRole.id, userOverrides, activeActorStaffId, isSuperAdmin],
   );
 
   const filteredModules = useMemo(() => {
@@ -672,22 +770,29 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
     if (!canOpenModule(moduleId)) return;
     taskMetrics.push({ label, value: Number(value) });
   };
-  addTaskMetric("timetable", "Timetable Slots", counts.timetableSlots);
-  addTaskMetric("homework", "Homework", counts.homework);
-  addTaskMetric("diary", "Diary Notices", counts.diary);
-  addTaskMetric("student_management", "Students", counts.students);
-  addTaskMetric("classes_sections", "Classes", counts.classes);
-  addTaskMetric("subjects_groups", "Subjects", counts.subjects);
-  if (counts.dueFollowUps > 0) {
+
+  // Role-first order, then the default order as fallback, de-duplicated.
+  const taskMetricOrder = [
+    ...(ROLE_TASK_METRIC_ORDER[activeRole.id] || []),
+    ...DEFAULT_TASK_METRIC_ORDER,
+  ];
+  const seenTaskMetrics = new Set();
+  for (const metricKey of taskMetricOrder) {
+    if (seenTaskMetrics.has(metricKey)) continue;
+    seenTaskMetrics.add(metricKey);
+    const definition = TASK_METRIC_DEFS[metricKey];
+    if (!definition) continue;
+    if (definition.onlyPositive && !(Number(counts[metricKey]) > 0)) continue;
     addTaskMetric(
-      "admissions_registrations",
-      "Follow-ups Due",
-      counts.dueFollowUps,
+      definition.moduleId,
+      definition.label,
+      counts[metricKey],
     );
+    if (taskMetrics.length >= 4) break;
   }
   const visibleTaskMetrics = taskMetrics.slice(0, 4);
 
-  const quickActions = QUICK_ACTION_CATALOG.map((action) => {
+  const quickActionsForRole = QUICK_ACTION_CATALOG.map((action) => {
     if (action.roleIds && !action.roleIds.includes(activeRole.id)) return null;
     if (
       action.id === "staff-attendance" &&
@@ -711,9 +816,31 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
     if (!routeId || routeId === "home") return null;
 
     return { ...action, moduleId, routeId };
-  })
-    .filter(Boolean)
+  }).filter(Boolean);
+
+  // Put the active role's responsibilities first, then keep the rest in order.
+  const quickActionPriority = ROLE_QUICK_ACTION_ORDER[activeRole.id] || [];
+  const quickActionRank = (id) => {
+    const index = quickActionPriority.indexOf(id);
+    return index === -1 ? quickActionPriority.length : index;
+  };
+  const quickActions = quickActionsForRole
+    .slice()
+    .sort((a, b) => quickActionRank(a.id) - quickActionRank(b.id))
     .slice(0, 6);
+
+  // Super Admin: platform-level shortcuts only (no school modules).
+  if (isSuperAdmin) {
+    quickActions.length = 0;
+    quickActions.push(
+      { id: "sa-schools", label: "All Schools", icon: Briefcase, tone: "text-[#4834b8]", path: "/schools" },
+      { id: "sa-add-school", label: "Add School", icon: ClipboardList, tone: "text-emerald-700", path: "/add-school" },
+      { id: "sa-plans", label: "Subscription Plans", icon: CreditCard, tone: "text-amber-700", path: "/subscription-plan" },
+      { id: "sa-access", label: "Access Control", icon: ShieldCheck, tone: "text-indigo-700", path: "/access-control" },
+      { id: "sa-syllabus", label: "Syllabus Catalog", icon: BookOpen, tone: "text-rose-700", path: "/syllabus-catalog" },
+      { id: "sa-marketing", label: "Marketing AI", icon: FileText, tone: "text-fuchsia-700", path: "/marketing" },
+    );
+  }
 
   const hasStudents = canOpenModule("student_management");
   const hasAdmissions = canOpenModule("admissions_registrations");
@@ -965,7 +1092,9 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
                       type="button"
                       data-testid={action.testId}
                       onClick={() =>
-                        navigateToModule(action.routeId, action.subTab)
+                        action.path
+                          ? navigate(action.path)
+                          : navigateToModule(action.routeId, action.subTab)
                       }
                       className={buttonClass}
                     >
