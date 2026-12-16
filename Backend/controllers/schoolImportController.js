@@ -3,6 +3,8 @@ import School from "../models/school.js";
 import Teacher from "../models/teacher.js";
 import Staff from "../models/staff.js";
 import Student from "../models/student.js";
+import Subject from "../models/subject.js";
+import Class from "../models/class.js";
 
 /* Default passwords — stored as temp_password so they can be shown back
    to the super admin after import (same pattern as the seed scripts). */
@@ -48,7 +50,13 @@ const toDate = (v) => {
 /* Main importer ----------------------------------------------------------- */
 export const importSchoolData = async (req, res) => {
   const { id } = req.params;
-  const { teachers = [], staffList = [], students = [] } = req.body || {};
+  const {
+    teachers = [],
+    staffList = [],
+    students = [],
+    subjects = [],
+    classes = [],
+  } = req.body || {};
 
   const school = await School.findById(id);
   if (!school) {
@@ -62,6 +70,8 @@ export const importSchoolData = async (req, res) => {
     teachers: { total: teachers.length, created: 0, failed: [] },
     staff: { total: staffList.length, created: 0, failed: [] },
     students: { total: students.length, created: 0, failed: [] },
+    subjects: { total: subjects.length, created: 0, failed: [] },
+    classes: { total: classes.length, created: 0, failed: [] },
   };
   const credentials = [];
   const usedUser = new Set();
@@ -194,6 +204,7 @@ export const importSchoolData = async (req, res) => {
         fatherMobile: fatherMobile || undefined,
         motherName: str(row.motherName) || undefined,
         address: str(row.address) || undefined,
+        academicYear: str(row.academicYear) || undefined,
         rollNo: str(row.rollNo) || undefined,
         studentId,
         schoolId: school._id,
@@ -225,10 +236,60 @@ export const importSchoolData = async (req, res) => {
     }
   }
 
+  /* ── SUBJECTS ── */
+  for (let i = 0; i < subjects.length; i += 1) {
+    const row = subjects[i] || {};
+    const rowNo = i + 2;
+    const name = str(row.name);
+    if (!name) {
+      summary.subjects.failed.push({ row: rowNo, reason: "Subject Name is required" });
+      continue;
+    }
+    try {
+      const exists = await Subject.findOne({ schoolId: school._id, name });
+      if (exists) {
+        summary.subjects.failed.push({ row: rowNo, reason: "Subject already exists" });
+        continue;
+      }
+      await Subject.create({
+        schoolId: school._id,
+        name,
+        code: str(row.code) || "",
+      });
+      summary.subjects.created += 1;
+    } catch (err) {
+      summary.subjects.failed.push({ row: rowNo, reason: err.message });
+    }
+  }
+
+  /* ── CLASSES ── */
+  for (let i = 0; i < classes.length; i += 1) {
+    const row = classes[i] || {};
+    const rowNo = i + 2;
+    const name = str(row.name);
+    if (!name) {
+      summary.classes.failed.push({ row: rowNo, reason: "Class Name is required" });
+      continue;
+    }
+    try {
+      const exists = await Class.findOne({ schoolId: school._id, name });
+      if (exists) {
+        summary.classes.failed.push({ row: rowNo, reason: "Class already exists" });
+        continue;
+      }
+      await Class.create({ schoolId: school._id, name });
+      summary.classes.created += 1;
+    } catch (err) {
+      summary.classes.failed.push({ row: rowNo, reason: err.message });
+    }
+  }
+
   const totalCreated =
     summary.teachers.created +
     summary.staff.created +
-    summary.students.created;
+    summary.students.created +
+    summary.subjects.created +
+    summary.classes.created;
 
   return res.json({
     success: true,

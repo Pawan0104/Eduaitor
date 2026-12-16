@@ -28,6 +28,7 @@ const AddSchool = () => {
   });
 
   const [subscriptions, setSubscriptions] = useState([]);
+  const [fieldErrors, setFieldErrors] = useState({});
   const [loading, setLoading] = useState(false);
 
   // after the school is created, offer Excel data import
@@ -131,6 +132,7 @@ const AddSchool = () => {
 
   /* SUBMIT */
   const handleSubmit = async () => {
+    setFieldErrors({});
     const error = validate();
     if (error) return toast.error(error);
 
@@ -167,7 +169,10 @@ const AddSchool = () => {
         navigate("/schools");
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || "Error creating school");
+      const data = err.response?.data;
+      const message = data?.message || "Error creating school";
+      if (data?.field) setFieldErrors({ [data.field]: message });
+      toast.error(message);
     } finally {
       setLoading(false);
     }
@@ -211,6 +216,7 @@ const AddSchool = () => {
                 placeholder="e.g. Oakridge International School"
                 value={form.school_name}
                 onChange={handleChange}
+                error={fieldErrors.school_name}
                 required
               />
 
@@ -221,6 +227,7 @@ const AddSchool = () => {
                 placeholder="e.g. oakridge-intl"
                 value={form.slug}
                 onChange={handleChange}
+                error={fieldErrors.slug}
                 required
               />
 
@@ -270,6 +277,7 @@ const AddSchool = () => {
                 placeholder="contact@school.edu"
                 value={form.contact_email}
                 onChange={handleChange}
+                error={fieldErrors.contact_email}
                 required
               />
               <Input
@@ -420,6 +428,7 @@ const AddSchool = () => {
                 placeholder="Full Name"
                 value={form.admin_name}
                 onChange={handleChange}
+                error={fieldErrors.admin_name}
                 required
               />
               <Input
@@ -429,6 +438,7 @@ const AddSchool = () => {
                 placeholder="admin@school.edu"
                 value={form.admin_email}
                 onChange={handleChange}
+                error={fieldErrors.admin_email}
                 required
               />
               <Input
@@ -438,6 +448,7 @@ const AddSchool = () => {
                 placeholder="••••••••"
                 value={form.admin_password}
                 onChange={handleChange}
+                error={fieldErrors.admin_password}
                 required
               />
 
@@ -528,7 +539,7 @@ const AddSchool = () => {
   );
 };
 
-const Input = ({ label, type = "text", placeholder, required = false, ...props }) => (
+const Input = ({ label, type = "text", placeholder, required = false, error, ...props }) => (
   <div>
     <label className="text-sm font-medium text-[rgb(var(--text))] mb-1 block">
       {label} {required && <span className="text-red-500">*</span>}
@@ -537,9 +548,9 @@ const Input = ({ label, type = "text", placeholder, required = false, ...props }
       type={type}
       placeholder={placeholder}
       {...props}
-      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm
-        focus:outline-none focus:ring-2 transition"
+      className={`w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 transition ${error ? "border-red-400 ring-1 ring-red-200" : "border-gray-300"}`}
     />
+    {error && <p className="mt-1 text-xs text-red-500">{error}</p>}
   </div>
 );
 

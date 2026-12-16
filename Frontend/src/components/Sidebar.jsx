@@ -962,6 +962,12 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       testId: "sidebar-nav-module_gate_pass",
     },
     {
+      name: "Bulk Upload",
+      path: "/school/bulk-upload",
+      group: "operations",
+      testId: "sidebar-nav-bulk-upload",
+    },
+    {
       name: "Science Labs & Inventory",
       path: "/school/commerce/inventory",
       group: "operations",

@@ -54,6 +54,20 @@ router.put(
 
 router.delete("/:id", ...superAdminOnly, deleteSchool);
 
-router.post("/:id/import", ...superAdminOnly, importSchoolData);
+const canImportSchoolData = (req, res, next) => {
+  if (req.user?.role === "super_admin") return next();
+  if (
+    req.user?.role === "school_admin" &&
+    String(req.user.school_id) === String(req.params.id)
+  ) {
+    return next();
+  }
+  return res.status(403).json({
+    success: false,
+    message: "You can import data only for your own school.",
+  });
+};
+
+router.post("/:id/import", authMiddleware, canImportSchoolData, importSchoolData);
 
 export default router;

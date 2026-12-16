@@ -152,7 +152,7 @@ const schoolSchema = new mongoose.Schema(
      */
     registrationForm: {
       publicEnabled: { type: Boolean, default: false },
-      token: { type: String, default: "" },
+      token: { type: String },
       instructions: { type: String, default: "" },
       /** Empty = every active class is open for registration. */
       openClassIds: [

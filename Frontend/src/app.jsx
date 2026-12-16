@@ -78,6 +78,7 @@ import AttendanceDashboard from "./pages/AttendanceDashboard";
 import StudentAttendance from "./pages/StudentAttendance";
 import StaffAttendanceHub from "./pages/StaffAttendanceHub";
 import TransportAttendance from "./pages/TransportAttendance";
+import BulkUpload from "./pages/BulkUpload";
 import HostelAttendance from "./pages/HostelAttendance";
 import HostelOuting from "./pages/HostelOuting";
 import Calendar from "./pages/Calendar";
@@ -292,6 +293,7 @@ const App = () => {
           <Route path="access-control" element={<AccessControlRbac />} />
           <Route path="staff-roles" element={<SchoolStaffRoles />} />
           <Route path="settings" element={<SchoolSettings />} />
+          <Route path="bulk-upload" element={<BulkUpload />} />
           <Route path="timetable" element={<TimeTable />} />
           {/* Old fee workspaces are permanently folded into Fee Management (New). */}
           <Route

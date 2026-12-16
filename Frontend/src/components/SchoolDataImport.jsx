@@ -37,6 +37,16 @@ const STUDENT_FIELDS = [
   { key: "fatherMobile", aliases: ["father mobile", "fathermobile", "mobile"] },
   { key: "motherName", aliases: ["mother name", "mothername"] },
   { key: "address", aliases: ["address"] },
+  { key: "academicYear", aliases: ["session", "academic year", "academicyear"] },
+];
+
+const SUBJECT_FIELDS = [
+  { key: "name", aliases: ["subject name", "subject", "name"] },
+  { key: "code", aliases: ["code", "subject code"] },
+];
+
+const CLASS_FIELDS = [
+  { key: "name", aliases: ["class name", "class", "name"] },
 ];
 
 /* ── Sample Excel workbook ──────────────────────────────────────────────── */
@@ -169,6 +179,8 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
   const [teachers, setTeachers] = useState([]);
   const [staffList, setStaffList] = useState([]);
   const [students, setStudents] = useState([]);
+  const [subjects, setSubjects] = useState([]);
+  const [classes, setClasses] = useState([]);
   const [result, setResult] = useState(null);
   const [copied, setCopied] = useState(false);
   const fileRef = useRef(null);
@@ -193,9 +205,11 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
       const t = parseSheet("Teachers", TEACHER_FIELDS, wb);
       const s = parseSheet("Staff", STAFF_FIELDS, wb);
       const st = parseSheet("Students", STUDENT_FIELDS, wb);
-      if (!t.length && !s.length && !st.length) {
+      const sub = parseSheet("Subjects", SUBJECT_FIELDS, wb);
+      const cls = parseSheet("Classes", CLASS_FIELDS, wb);
+      if (!t.length && !s.length && !st.length && !sub.length && !cls.length) {
         toast.error(
-          "No data found. Please use sheets named Teachers, Staff, Students (see sample format).",
+          "No data found. Please use sheets named Teachers, Staff, Students, Subjects, Classes (see sample format).",
         );
         setFilePickerKey((k) => k + 1);
         return;
@@ -203,6 +217,8 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
       setTeachers(t);
       setStaffList(s);
       setStudents(st);
+      setSubjects(sub);
+      setClasses(cls);
       setResult(null);
       setStep("ready");
     } catch {
@@ -218,6 +234,8 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
         teachers,
         staffList,
         students,
+        subjects,
+        classes,
       });
       setResult(res.data);
       setStep("done");
@@ -247,18 +265,29 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
     Teachers: teachers.length,
     Staff: staffList.length,
     Students: students.length,
+    Subjects: subjects.length,
+    Classes: classes.length,
   };
 
-  const totalRows = teachers.length + staffList.length + students.length;
+  const totalRows =
+    teachers.length +
+    staffList.length +
+    students.length +
+    subjects.length +
+    classes.length;
   const totalCreated = result
     ? result.summary.teachers.created +
       result.summary.staff.created +
-      result.summary.students.created
+      result.summary.students.created +
+      (result.summary.subjects?.created || 0) +
+      (result.summary.classes?.created || 0)
     : 0;
   const failed = result
     ? result.summary.teachers.failed.length +
       result.summary.staff.failed.length +
-      result.summary.students.failed.length
+      result.summary.students.failed.length +
+      (result.summary.subjects?.failed?.length || 0) +
+      (result.summary.classes?.failed?.length || 0)
     : 0;
 
   return (
@@ -450,6 +479,14 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
                     })),
                     ...result.summary.students.failed.map((f) => ({
                       k: "Student",
+                      ...f,
+                    })),
+                    ...(result.summary.subjects?.failed || []).map((f) => ({
+                      k: "Subject",
+                      ...f,
+                    })),
+                    ...(result.summary.classes?.failed || []).map((f) => ({
+                      k: "Class",
                       ...f,
                     })),
                   ].map((f, i) => (

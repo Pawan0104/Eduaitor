@@ -45,8 +45,21 @@ const isSuperAdminEmail = (email) => {
   return Boolean(value) && value === superAdminEmail();
 };
 
+const findSchoolByContactEmail = async (contactEmail, excludeId = null) => {
+  const email = String(contactEmail || "").trim();
+  if (!email) return null;
+  const query = { contact_email: new RegExp(`^${escapeRegex(email)}$`, "i") };
+  if (excludeId) query._id = { $ne: excludeId };
+  return School.findOne(query).select("_id school_name");
+};
+
+const CONTACT_EMAIL_MESSAGE = "Contact email already used by another school.";
+
 const SUPER_ADMIN_EMAIL_MESSAGE =
   "This email belongs to the platform Super Admin. Use a different email for the school admin.";
+
+const duplicateKeyField = (error) =>
+  Object.keys(error?.keyPattern || {})[0] || null;
 
 const duplicateKeyMessage = (error) => {
   const key = Object.keys(error?.keyPattern || {})[0];
@@ -56,10 +69,13 @@ const duplicateKeyMessage = (error) => {
   if (key === "admin_email") {
     return "Admin email already used by another school.";
   }
+  if (key === "contact_email") {
+    return "Contact email already used by another school.";
+  }
   if (key === "slug") {
     return "School slug already exists. Choose a different slug.";
   }
-  return "A school with this unique field already exists.";
+  return `A school with this ${key || "unique field"} already exists.`;
 };
 
 /* ---------------- CREATE SCHOOL ---------------- */
@@ -107,6 +123,17 @@ export const createSchool = async (req, res, next) => {
         success: false,
         message: SUPER_ADMIN_EMAIL_MESSAGE,
       });
+    }
+
+    if (String(contact_email || "").trim()) {
+      const existingContact = await findSchoolByContactEmail(contact_email);
+      if (existingContact) {
+        return res.status(400).json({
+          success: false,
+          field: "contact_email",
+          message: CONTACT_EMAIL_MESSAGE,
+        });
+      }
     }
 
     // Required by the School schema; validate here so the API returns a clear
@@ -237,6 +264,7 @@ export const createSchool = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: duplicateKeyMessage(error),
+        field: duplicateKeyField(error),
       });
     }
     next(error);
@@ -347,6 +375,20 @@ export const updateSchool = async (req, res, next) => {
       });
     }
 
+    if (contact_email !== undefined && String(contact_email).trim()) {
+      const existingContact = await findSchoolByContactEmail(
+        contact_email,
+        req.params.id,
+      );
+      if (existingContact) {
+        return res.status(400).json({
+          success: false,
+          field: "contact_email",
+          message: CONTACT_EMAIL_MESSAGE,
+        });
+      }
+    }
+
     // ── 2. HANDLE PASSWORD ────────────────────────────
     if (admin_password) {
       updateData.temp_password  = admin_password;
@@ -427,6 +469,7 @@ export const updateSchool = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: duplicateKeyMessage(error),
+        field: duplicateKeyField(error),
       });
     }
     next(error);
