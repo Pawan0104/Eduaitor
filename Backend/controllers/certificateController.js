@@ -3,6 +3,13 @@ import CertificateTemplate, {
   DOCUMENT_DESIGN_TYPES,
 } from "../models/certificateTemplate.js";
 import Student from "../models/student.js";
+
+const CERTIFICATE_PREFIX = {
+  transfer: "TC",
+  character: "CC",
+  bonafide: "BC",
+  fee_structure: "FC",
+};
 import School from "../models/school.js";
 import {
   DEFAULT_TEMPLATES,
@@ -331,7 +338,7 @@ export const generateCertificate = async (req, res) => {
     const remarks = req.query.remarks || "";
     const certificateNo =
       req.query.certificateNo ||
-      `${type === "transfer" ? "TC" : "CC"}-${String(student.studentId || student._id)
+      `${CERTIFICATE_PREFIX[type] || "CERT"}-${String(student.studentId || student._id)
         .slice(-6)
         .toUpperCase()}-${new Date(issueDate).getFullYear()}`;
 

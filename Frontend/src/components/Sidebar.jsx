@@ -688,10 +688,6 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       ],
     },
     {
-      name: "Staff Leave Types",
-      path: "/leave-types",
-    },
-    {
       name: "Syllabus Catalog",
       path: "/syllabus-catalog",
     },
@@ -1594,9 +1590,8 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     const menuKey = `${groupKeyForItem(item)}-${item.name || index}`;
 
     if (hasChildren) {
-      // Parents with their own path still navigate; a separate arrow toggles
-      // submenus so submenu-only parents can expand without a dead click.
-      const parentInteractive = isSubscribed && Boolean(item.path);
+      // The whole row is clickable: it navigates when the parent has a path,
+      // otherwise it expands/collapses its submenu.
       const expanded = Boolean(expandedSubmenus[menuKey]);
       return (
         <div key={menuKey}>
@@ -1607,16 +1602,14 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
                 ? () => setUpgradePopup({ moduleName: item.name })
                 : item.path
                   ? () => handleItemClick(item)
-                  : undefined
+                  : () => toggleSubmenu(menuKey)
             }
             className={`${ITEM_ROW} ${
               !isSubscribed
                 ? ITEM_LOCKED
                 : isParentActive && isSubscribed
                   ? ITEM_ACTIVE
-                  : parentInteractive
-                    ? `${ITEM_IDLE} cursor-pointer`
-                    : "cursor-default font-medium text-slate-600"
+                  : `${ITEM_IDLE} cursor-pointer`
             }`}
           >
             <span className="flex min-w-0 items-center gap-2.5">

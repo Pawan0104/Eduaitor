@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { FaArrowLeft, FaLock } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { MODULES, MODULE_KEYS } from "../constants/module.js";
@@ -9,6 +9,8 @@ import SchoolDataImport from "../components/SchoolDataImport";
 
 const AddSchool = () => {
   const navigate = useNavigate();
+  const { id: editSchoolId } = useParams();
+  const isEdit = Boolean(editSchoolId);
   const isMobile = window.innerWidth <= 768;
 
   const [form, setForm] = useState({
@@ -125,10 +127,54 @@ const AddSchool = () => {
     if (!form.contact_phone)      return "Contact phone is required";
     if (!form.admin_name.trim())  return "Admin name is required";
     if (!form.admin_email)        return "Admin email is required";
-    if (!form.admin_password)     return "Admin password is required";
+    if (!isEdit && !form.admin_password) return "Admin password is required";
     if (selectedModules.length === 0) return "Select at least one module";
     return null;
   };
+
+  /* LOAD SCHOOL FOR EDIT */
+  useEffect(() => {
+    if (!editSchoolId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        setLoading(true);
+        const res = await api.get(`/schools/${editSchoolId}`);
+        const school = res.data?.data;
+        if (!school || cancelled) return;
+        setForm((prev) => ({
+          ...prev,
+          school_name: school.school_name || "",
+          slug: school.slug || "",
+          subscription_plan:
+            school.subscription_plan?._id || school.subscription_plan || "",
+          start_date: school.start_date?.slice(0, 10) || "",
+          end_date: school.end_date?.slice(0, 10) || "",
+          address: school.address || "",
+          contact_email: school.contact_email || "",
+          contact_phone: school.contact_phone || "",
+          admin_name: school.admin_name || "",
+          admin_email: school.admin_email || "",
+          admin_password: "",
+          status: school.status || "Active",
+          entranceExamEnabled: school.entranceExamEnabled !== false,
+        }));
+        if (
+          Array.isArray(school.subscribed_modules) &&
+          school.subscribed_modules.length
+        ) {
+          setSelectedModules(school.subscribed_modules);
+        }
+      } catch (err) {
+        toast.error(err.response?.data?.message || "Failed to load school");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [editSchoolId]);
 
   /* SUBMIT */
   const handleSubmit = async () => {
@@ -156,6 +202,13 @@ const AddSchool = () => {
       }
 
       // Shared api client attaches Bearer token (required on Netlify → Render)
+      if (isEdit) {
+        await api.put(`/schools/${editSchoolId}`, formData);
+        toast.success("School updated successfully");
+        navigate("/schools");
+        return;
+      }
+
       const res = await api.post(`/schools`, formData);
 
       const created = res.data?.data;
@@ -170,7 +223,8 @@ const AddSchool = () => {
       }
     } catch (err) {
       const data = err.response?.data;
-      const message = data?.message || "Error creating school";
+      const message =
+        data?.message || (isEdit ? "Error updating school" : "Error creating school");
       if (data?.field) setFieldErrors({ [data.field]: message });
       toast.error(message);
     } finally {
@@ -200,7 +254,9 @@ const AddSchool = () => {
         <div className="w-full max-w-5xl">
           {/* HEADER */}
           <div className="mb-6">
-            <h1 className="text-2xl font-bold text-[rgb(var(--text))]">Create School</h1>
+            <h1 className="text-2xl font-bold text-[rgb(var(--text))]">
+              {isEdit ? "Edit School" : "Create School"}
+            </h1>
             <p className="text-[rgb(var(--text))] text-sm">
               Fill the details below to onboard a new school
             </p>
@@ -513,7 +569,7 @@ const AddSchool = () => {
                     Saving…
                   </>
                 ) : (
-                  "Create School"
+                  isEdit ? "Save Changes" : "Create School"
                 )}
               </button>
             </div>

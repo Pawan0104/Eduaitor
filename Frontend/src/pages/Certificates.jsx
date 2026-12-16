@@ -40,10 +40,15 @@ const TAB_PREVIEW =
   "Live Certificate Preview (TC · Character · Bonafide)";
 const TAB_ISSUE = "Issue Certificate";
 
-const backendCertificateType = (label) => {
-  if (label === "Character Certificate") return "character";
-  return "transfer";
+const BACKEND_CERTIFICATE_TYPE = {
+  "Transfer Certificate": "transfer",
+  "Character Certificate": "character",
+  "Bonafide Certificate": "bonafide",
+  "Fee Structure Certificate": "fee_structure",
 };
+
+const backendCertificateType = (label) =>
+  BACKEND_CERTIFICATE_TYPE[label] || "transfer";
 
 const buildPreviewQuery = ({
   issueDate,

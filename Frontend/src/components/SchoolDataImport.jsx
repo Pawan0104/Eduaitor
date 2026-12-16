@@ -38,6 +38,7 @@ const STUDENT_FIELDS = [
   { key: "motherName", aliases: ["mother name", "mothername"] },
   { key: "address", aliases: ["address"] },
   { key: "academicYear", aliases: ["session", "academic year", "academicyear"] },
+  { key: "parentEmail", aliases: ["parent email", "parentemail"] },
 ];
 
 const SUBJECT_FIELDS = [

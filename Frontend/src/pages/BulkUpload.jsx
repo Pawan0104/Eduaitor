@@ -11,7 +11,7 @@ import SchoolDataImport from "../components/SchoolDataImport";
 const BulkUpload = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const schoolId = user?.school_id;
+  const schoolId = user?.school_id || user?.schoolId;
   const school = {
     _id: schoolId,
     school_name: user?.school_name || "School",

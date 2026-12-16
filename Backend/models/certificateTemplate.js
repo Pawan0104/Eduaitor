@@ -7,6 +7,8 @@ export const CERTIFICATE_TYPES = ["transfer", "character"];
 export const DOCUMENT_DESIGN_TYPES = [
   "transfer",
   "character",
+  "bonafide",
+  "fee_structure",
   "id_card",
   "report_card",
 ];

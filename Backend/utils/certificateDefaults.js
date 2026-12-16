@@ -136,6 +136,40 @@ export const DEFAULT_TEMPLATES = {
     primaryColor: "#1e3a5f",
     accentColor: "#4f46e5",
   },
+  bonafide: {
+    title: "BONAFIDE CERTIFICATE",
+    subtitle: "Certificate of Studentship",
+    bodyTemplate: `This is to certify that {{studentName}} (Student ID: {{studentId}}), son/daughter of {{fatherName}}, is a bonafide student of {{schoolName}}.
+
+He/She is studying in Class {{className}}{{sectionName}} during the current academic session.
+
+{{remarks}}
+
+This certificate is issued on {{issueDate}} on the request of the parent/guardian for the purpose of: {{reason}}.`,
+    footerText:
+      "Issued by the school administration. Valid only with the school seal and signature.",
+    signatoryName: "Principal",
+    signatoryDesignation: "Principal",
+    ...sharedVisual,
+    accentColor: "#0f766e",
+  },
+  fee_structure: {
+    title: "FEE STRUCTURE CERTIFICATE",
+    subtitle: "Certificate of Fee Assessment",
+    bodyTemplate: `This is to certify that {{studentName}} (Student ID: {{studentId}}), son/daughter of {{fatherName}}, is a student of {{schoolName}} in Class {{className}}{{sectionName}}.
+
+The fee structure applicable to the student for the current academic session has been assessed as per the school's fee records. The detailed head-wise structure, concessions (if any) and payment history are available with the accounts office and the parent portal.
+
+{{remarks}}
+
+This certificate is issued on {{issueDate}} for the purpose of: {{reason}}.`,
+    footerText:
+      "For fee details and receipts, contact the school accounts office. Computer-generated certificate.",
+    signatoryName: "Accountant",
+    signatoryDesignation: "Accounts Officer",
+    ...sharedVisual,
+    accentColor: "#b45309",
+  },
 };
 
 /**

@@ -315,7 +315,7 @@ const Topbar = ({ menuPath = "/", onMenuClick }) => {
       {/* RIGHT */}
       <div className="flex shrink-0 items-center gap-1 sm:gap-2.5">
         {/* ── ACTIVE ROLE / STAFF USER SWITCHER (dashboard preview only) ── */}
-        <div className="flex shrink-0 items-center gap-1.5 border-r border-[rgb(var(--border))] pr-1.5 sm:pr-2">
+        <div className="hidden">
           <div className="hidden flex-col text-right leading-tight xl:flex">
             <span className="text-[11px] font-bold text-[rgb(var(--text))]">
               {activeRole.id === "school_admin"

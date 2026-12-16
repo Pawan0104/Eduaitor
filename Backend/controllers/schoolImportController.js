@@ -1,10 +1,12 @@
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import School from "../models/school.js";
 import Teacher from "../models/teacher.js";
 import Staff from "../models/staff.js";
 import Student from "../models/student.js";
 import Subject from "../models/subject.js";
 import Class from "../models/class.js";
+import { notifyCredentialsAsync } from "../services/credentials/notifyCredentials.js";
 
 /* Default passwords — stored as temp_password so they can be shown back
    to the super admin after import (same pattern as the seed scripts). */
@@ -76,6 +78,10 @@ export const importSchoolData = async (req, res) => {
   const credentials = [];
   const usedUser = new Set();
 
+  // Every bulk-created user gets a random password, emailed to them.
+  const randomPassword = () =>
+    `Ed@${crypto.randomBytes(4).toString("hex")}`;
+
   /* ── TEACHERS ── */
   const existingTeachers = await Teacher.countDocuments({ schoolId: school._id });
   for (let i = 0; i < teachers.length; i += 1) {
@@ -94,7 +100,7 @@ export const importSchoolData = async (req, res) => {
         username || str(row.username) || emailSlug || slugify(fullName),
         usedUser,
       );
-      const rawPassword = str(row.password) || DEFAULT_TEACHER_PASSWORD;
+      const rawPassword = randomPassword();
       const teacherId = `TCH${String(existingTeachers + i + 1).padStart(4, "0")}`;
 
       const teacher = await Teacher.create({
@@ -115,6 +121,17 @@ export const importSchoolData = async (req, res) => {
       });
 
       summary.teachers.created += 1;
+      if (email) {
+        notifyCredentialsAsync({
+          role: "teacher_admin",
+          name: fullName,
+          username: teacher.username || email,
+          password: rawPassword,
+          email,
+          mobile: str(row.phone) || undefined,
+          schoolName: school.school_name,
+        });
+      }
       credentials.push({
         type: "Teacher",
         name: fullName,
@@ -146,7 +163,7 @@ export const importSchoolData = async (req, res) => {
         str(row.username) || email.replace(/@.+$/, ""),
         usedUser,
       );
-      const rawPassword = str(row.password) || DEFAULT_STAFF_PASSWORD;
+      const rawPassword = randomPassword();
       const staffId = `STF${String(existingStaff + i + 1).padStart(3, "0")}`;
 
       await Staff.create({
@@ -164,6 +181,15 @@ export const importSchoolData = async (req, res) => {
       });
 
       summary.staff.created += 1;
+      notifyCredentialsAsync({
+        role: "staff_admin",
+        name: fullName,
+        username: loginName,
+        password: rawPassword,
+        email,
+        mobile: str(row.phone) || undefined,
+        schoolName: school.school_name,
+      });
       credentials.push({
         type: "Staff",
         name: fullName,
@@ -191,7 +217,7 @@ export const importSchoolData = async (req, res) => {
     }
     const fatherMobile = str(row.fatherMobile);
     try {
-      const rawPassword = str(row.parentPassword) || DEFAULT_PARENT_PASSWORD;
+      const rawPassword = randomPassword();
       const studentId = `STU${String(existingStudents + i + 1).padStart(4, "0")}`;
       const passwordHash = await bcrypt.hash(rawPassword, 10);
 
@@ -225,6 +251,18 @@ export const importSchoolData = async (req, res) => {
       });
 
       summary.students.created += 1;
+      const parentEmail = str(row.parentEmail);
+      if (parentEmail) {
+        notifyCredentialsAsync({
+          role: "parent",
+          name: `${firstName} ${lastName}`.trim(),
+          username: fatherMobile || studentId,
+          password: rawPassword,
+          email: parentEmail,
+          mobile: fatherMobile || undefined,
+          schoolName: school.school_name,
+        });
+      }
       credentials.push({
         type: "Parent",
         name: `${firstName} ${lastName}`.trim(),

@@ -213,6 +213,7 @@ const App = () => {
           <Route path="schools" element={<Schools />} />
           <Route path="add-school" element={<AddSchool />} />
           <Route path="school-view/:id" element={<SchoolDetail />} />
+          <Route path="school-edit/:id" element={<AddSchool />} />
           <Route path="subscription-plan" element={<SchoolSubscription />} />
           <Route path="leave-types" element={<LeaveTypesAdmin />} />
           <Route path="syllabus-catalog" element={<SyllabusCatalogAdmin />} />

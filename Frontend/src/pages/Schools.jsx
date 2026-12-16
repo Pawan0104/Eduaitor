@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FaSchool, FaUsers, FaCalendarAlt, FaEye } from "react-icons/fa";
+import { FaSchool, FaUsers, FaCalendarAlt, FaEye, FaEdit, FaTrash } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {FaArrowLeft} from "react-icons/fa";
@@ -42,6 +42,22 @@ const Schools = () => {
       fetchSchools();
     } catch (err) {
       toast.error(err.response?.data?.message || "Failed to update school status");
+    }
+  };
+
+  const deleteSchool = async (school) => {
+    if (
+      !window.confirm(
+        `Delete ${school.school_name} permanently? This cannot be undone.`,
+      )
+    )
+      return;
+    try {
+      await api.delete(`/schools/${school._id}`);
+      toast.success("School deleted");
+      fetchSchools();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to delete school");
     }
   };
 
@@ -135,9 +151,14 @@ const Schools = () => {
             <div className="flex justify-between items-start mb-4">
 
               <div>
-                <h2 className="text-lg font-semibold text-[rgb(var(--text))]">
+                <button
+                  type="button"
+                  onClick={() => navigate(`/school-view/${school._id}`)}
+                  className="text-lg font-semibold text-[rgb(var(--text))] hover:text-[rgb(var(--primary))] hover:underline text-left"
+                  title="Open school details"
+                >
                   {school.school_name}
-                </h2>
+                </button>
 
                 <p className="text-xs text-[rgb(var(--text))]">
                   {school.slug}
@@ -236,13 +257,29 @@ const Schools = () => {
                 {school.status === "Active" ? "Deactivate" : "Activate"}
               </button>
 
-              <button
-                onClick={() => navigate(`/school-view/${school._id}`)}
-                className="flex items-center gap-2 text-[rgb(var(--primary))] hover:text-[rgb(var(--primary-dark))] text-sm font-medium"
-              >
-                <FaEye />
-                View Info
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => navigate(`/school-edit/${school._id}`)}
+                  className="flex items-center gap-1.5 text-blue-600 hover:text-blue-800 text-xs font-semibold"
+                  title="Edit school"
+                >
+                  <FaEdit /> Edit
+                </button>
+                <button
+                  onClick={() => deleteSchool(school)}
+                  className="flex items-center gap-1.5 text-red-500 hover:text-red-700 text-xs font-semibold"
+                  title="Delete school"
+                >
+                  <FaTrash /> Delete
+                </button>
+                <button
+                  onClick={() => navigate(`/school-view/${school._id}`)}
+                  className="flex items-center gap-2 text-[rgb(var(--primary))] hover:text-[rgb(var(--primary-dark))] text-sm font-medium"
+                >
+                  <FaEye />
+                  View Info
+                </button>
+              </div>
 
             </div>
 
