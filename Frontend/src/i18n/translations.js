@@ -239,7 +239,7 @@ export const translations = {
 
     "login.title": "Login",
     "login.subtitle": "Manage your account",
-    "login.emailPlaceholder": "Enter email or username",
+    "login.emailPlaceholder": "Email, username or mobile number",
     "login.passwordPlaceholder": "Password",
     "login.button": "Login",
     "login.forgotPassword": "Forgot password?",
@@ -725,7 +725,7 @@ export const translations = {
 
     "login.title": "लॉगिन",
     "login.subtitle": "अपना खाता प्रबंधित करें",
-    "login.emailPlaceholder": "ईमेल या उपयोगकर्ता नाम दर्ज करें",
+    "login.emailPlaceholder": "Email, username or mobile number",
     "login.passwordPlaceholder": "पासवर्ड",
     "login.button": "लॉगिन",
     "login.forgotPassword": "पासवर्ड भूल गए?",

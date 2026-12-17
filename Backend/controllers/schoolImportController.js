@@ -1,4 +1,4 @@
-import bcrypt from "bcryptjs";
+﻿import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import School from "../models/school.js";
 import Teacher from "../models/teacher.js";
@@ -6,9 +6,11 @@ import Staff from "../models/staff.js";
 import Student from "../models/student.js";
 import Subject from "../models/subject.js";
 import Class from "../models/class.js";
+import { Bus } from "../models/transport/vehicle.js";
 import { notifyCredentialsAsync } from "../services/credentials/notifyCredentials.js";
+import { assertEmailAvailable, emailFieldError } from "../utils/emailValidation.js";
 
-/* Default passwords — stored as temp_password so they can be shown back
+/* Default passwords â€” stored as temp_password so they can be shown back
    to the super admin after import (same pattern as the seed scripts). */
 const DEFAULT_TEACHER_PASSWORD =
   process.env.DEFAULT_TEACHER_PASSWORD || "School@123";
@@ -56,8 +58,10 @@ export const importSchoolData = async (req, res) => {
     teachers = [],
     staffList = [],
     students = [],
+    parents = [],
     subjects = [],
     classes = [],
+    buses = [],
   } = req.body || {};
 
   const school = await School.findById(id);
@@ -74,6 +78,7 @@ export const importSchoolData = async (req, res) => {
     students: { total: students.length, created: 0, failed: [] },
     subjects: { total: subjects.length, created: 0, failed: [] },
     classes: { total: classes.length, created: 0, failed: [] },
+    buses: { total: buses.length, created: 0, failed: [] },
   };
   const credentials = [];
   const usedUser = new Set();
@@ -82,7 +87,7 @@ export const importSchoolData = async (req, res) => {
   const randomPassword = () =>
     `Ed@${crypto.randomBytes(4).toString("hex")}`;
 
-  /* ── TEACHERS ── */
+  /* â”€â”€ TEACHERS â”€â”€ */
   const existingTeachers = await Teacher.countDocuments({ schoolId: school._id });
   for (let i = 0; i < teachers.length; i += 1) {
     const row = teachers[i] || {};
@@ -94,6 +99,12 @@ export const importSchoolData = async (req, res) => {
     }
     try {
       const email = str(row.email).toLowerCase() || undefined;
+      if (email) {
+        const eErr = emailFieldError("Teacher email", email);
+        if (eErr) { summary.teachers.failed.push({ row: rowNo, reason: eErr }); continue; }
+        const used = await assertEmailAvailable(email, { label: "Teacher email" });
+        if (used) { summary.teachers.failed.push({ row: rowNo, reason: used }); continue; }
+      }
       const username = str(row.username) || "",
         emailSlug = email ? str(email).replace(/@.+$/, "") : "";
       const loginName = uniqueSlug(
@@ -143,7 +154,7 @@ export const importSchoolData = async (req, res) => {
     }
   }
 
-  /* ── STAFF ── */
+  /* â”€â”€ STAFF â”€â”€ */
   const existingStaff = await Staff.countDocuments({ schoolId: school._id });
   for (let i = 0; i < staffList.length; i += 1) {
     const row = staffList[i] || {};
@@ -158,6 +169,10 @@ export const importSchoolData = async (req, res) => {
       summary.staff.failed.push({ row: rowNo, reason: "Email is required" });
       continue;
     }
+    const sEmailErr = emailFieldError("Staff email", email);
+    if (sEmailErr) { summary.staff.failed.push({ row: rowNo, reason: sEmailErr }); continue; }
+    const sUsed = await assertEmailAvailable(email, { label: "Staff email" });
+    if (sUsed) { summary.staff.failed.push({ row: rowNo, reason: sUsed }); continue; }
     try {
       const loginName = uniqueSlug(
         str(row.username) || email.replace(/@.+$/, ""),
@@ -201,7 +216,7 @@ export const importSchoolData = async (req, res) => {
     }
   }
 
-  /* ── STUDENTS (parent login = father mobile) ── */
+  /* â”€â”€ STUDENTS (parent login = father mobile) â”€â”€ */
   const existingStudents = await Student.countDocuments({ schoolId: school._id });
   for (let i = 0; i < students.length; i += 1) {
     const row = students[i] || {};
@@ -216,6 +231,13 @@ export const importSchoolData = async (req, res) => {
       continue;
     }
     const fatherMobile = str(row.fatherMobile);
+    const parentEmail = str(row.parentEmail).toLowerCase();
+    if (parentEmail) {
+      const pErr = emailFieldError("Parent email", parentEmail);
+      if (pErr) { summary.students.failed.push({ row: rowNo, reason: pErr }); continue; }
+      const pUsed = await assertEmailAvailable(parentEmail, { label: "Parent email" });
+      if (pUsed) { summary.students.failed.push({ row: rowNo, reason: pUsed }); continue; }
+    }
     try {
       const rawPassword = randomPassword();
       const studentId = `STU${String(existingStudents + i + 1).padStart(4, "0")}`;
@@ -228,6 +250,7 @@ export const importSchoolData = async (req, res) => {
         dob: toDate(row.dob),
         fatherName: str(row.fatherName) || undefined,
         fatherMobile: fatherMobile || undefined,
+        fatherEmail: str(row.parentEmail).toLowerCase() || undefined,
         motherName: str(row.motherName) || undefined,
         address: str(row.address) || undefined,
         academicYear: str(row.academicYear) || undefined,
@@ -274,7 +297,7 @@ export const importSchoolData = async (req, res) => {
     }
   }
 
-  /* ── SUBJECTS ── */
+  /* â”€â”€ SUBJECTS â”€â”€ */
   for (let i = 0; i < subjects.length; i += 1) {
     const row = subjects[i] || {};
     const rowNo = i + 2;
@@ -300,7 +323,7 @@ export const importSchoolData = async (req, res) => {
     }
   }
 
-  /* ── CLASSES ── */
+  /* â”€â”€ CLASSES â”€â”€ */
   for (let i = 0; i < classes.length; i += 1) {
     const row = classes[i] || {};
     const rowNo = i + 2;
@@ -322,17 +345,56 @@ export const importSchoolData = async (req, res) => {
     }
   }
 
+  /* -- BUSES / VEHICLES -- */
+  const existingBuses = await Bus.countDocuments({ schoolId: school._id });
+  for (let i = 0; i < buses.length; i += 1) {
+    const row = buses[i] || {};
+    const rowNo = i + 2;
+    const regNo = str(row.regNo || row.registrationNumber);
+    if (!regNo) {
+      summary.buses.failed.push({ row: rowNo, reason: "Registration No is required" });
+      continue;
+    }
+    try {
+      const exists = await Bus.findOne({ schoolId: school._id, regNo });
+      if (exists) {
+        summary.buses.failed.push({ row: rowNo, reason: "Bus with this registration already exists" });
+        continue;
+      }
+      const busId = str(row.busId) || `BUS${String(existingBuses + i + 1).padStart(3, "0")}`;
+      await Bus.create({
+        schoolId: school._id,
+        busId,
+        vehicleId: busId,
+        regNo,
+        registrationNumber: regNo,
+        vehicleType: str(row.vehicleType) || "Bus",
+        model: str(row.model) || undefined,
+        capacity: row.capacity ? Number(row.capacity) : undefined,
+        fuelType: str(row.fuelType) || "Diesel",
+        ownershipType: str(row.ownershipType) || "Owned",
+        status: "Active",
+      });
+      summary.buses.created += 1;
+    } catch (err) {
+      summary.buses.failed.push({ row: rowNo, reason: err.message });
+    }
+  }
+
   const totalCreated =
     summary.teachers.created +
     summary.staff.created +
     summary.students.created +
     summary.subjects.created +
-    summary.classes.created;
+    summary.classes.created +
+    summary.buses.created;
 
   return res.json({
     success: true,
-    message: `Import completed — ${totalCreated} record(s) created`,
+    message: `Import completed â€” ${totalCreated} record(s) created`,
     summary,
     credentials,
   });
 };
+
+

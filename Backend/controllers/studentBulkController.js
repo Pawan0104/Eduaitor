@@ -7,6 +7,7 @@ import Section from "../models/section.js";
 import { syncStudentGroups } from "../utils/groupSync.js";
 import School from "../models/school.js";
 import { notifyCredentialsAsync } from "../services/credentials/notifyCredentials.js";
+import { assertEmailAvailable, emailFieldError, normalizeEmail } from "../utils/emailValidation.js";
 
 /* ================= TEMPLATE ================= */
 
@@ -327,6 +328,24 @@ export const bulkUploadStudents = async (req, res) => {
 
       if (!row.firstName) errors.push("firstName is required");
       if (!row.lastName) errors.push("lastName is required");
+
+      const bulkEmailFields = [
+        ["Father email", "fatherEmail"],
+        ["Mother email", "motherEmail"],
+        ["Guardian email", "guardianEmail"],
+      ];
+      for (const [label, key] of bulkEmailFields) {
+        const err = emailFieldError(label, row[key]);
+        if (err) errors.push(err);
+      }
+      if (!errors.length) {
+        for (const [label, key] of bulkEmailFields) {
+          const n = normalizeEmail(row[key]);
+          if (!n) continue;
+          const used = await assertEmailAvailable(n, { label });
+          if (used) errors.push(used);
+        }
+      }
 
       const docsOk = String(row.documentsVerified || "")
         .trim()

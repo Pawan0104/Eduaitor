@@ -223,6 +223,10 @@ export default function SchoolDetail() {
       toast.error("Admin email is required");
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      toast.error("Enter a valid admin email");
+      return;
+    }
     if (adminForm.admin_password && adminForm.admin_password !== adminForm.admin_confirm) {
       toast.error("Passwords do not match");
       return;

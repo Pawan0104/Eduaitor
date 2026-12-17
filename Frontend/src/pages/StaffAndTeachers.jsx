@@ -653,7 +653,7 @@ const StaffAndTeachers = () => {
       if (phoneDigits.length < 10) {
         return "Please enter a valid phone number (10 digits, optional country code).";
       }
-      if (!formState.email.trim() || !formState.email.includes("@")) {
+      if (!formState.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(formState.email.trim())) {
         return "Please enter a valid email address.";
       }
       if (!formState.governmentId.trim()) {

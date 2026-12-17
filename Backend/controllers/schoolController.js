@@ -1,10 +1,11 @@
-import School from "../models/school.js";
+﻿import School from "../models/school.js";
 import bcrypt from "bcryptjs";
 import Razorpay from "razorpay";
 import { MODULE_KEYS } from "../constants/module.js";
 import { uploadToCloudinary } from "../utils/uploadToCloudinary.js";
 import { ensureDefaultHouses } from "../utils/ensureDefaultHouses.js";
 import { notifyCredentialsAsync } from "../services/credentials/notifyCredentials.js";
+import { assertEmailAvailable, emailFieldError } from "../utils/emailValidation.js";
 
 const isMockRazorpayKey = (keyId = "") =>
   keyId === "rzp_test_local" || keyId.startsWith("rzp_test_eduaitor");
@@ -125,14 +126,24 @@ export const createSchool = async (req, res, next) => {
       });
     }
 
-    if (String(contact_email || "").trim()) {
-      const existingContact = await findSchoolByContactEmail(contact_email);
-      if (existingContact) {
-        return res.status(400).json({
-          success: false,
-          field: "contact_email",
-          message: CONTACT_EMAIL_MESSAGE,
-        });
+    const contactEmailError = emailFieldError("Contact email", contact_email);
+    if (contactEmailError) {
+      return res.status(400).json({ success: false, field: "contact_email", message: contactEmailError });
+    }
+    const adminEmailError = emailFieldError("Admin email", admin_email);
+    if (adminEmailError) {
+      return res.status(400).json({ success: false, field: "admin_email", message: adminEmailError });
+    }
+    {
+      const globalAdminError = await assertEmailAvailable(admin_email, { label: "Admin email" });
+      if (globalAdminError) {
+        return res.status(400).json({ success: false, field: "admin_email", message: globalAdminError });
+      }
+      if (String(contact_email || "").trim()) {
+        const globalContactError = await assertEmailAvailable(contact_email, { label: "Contact email" });
+        if (globalContactError) {
+          return res.status(400).json({ success: false, field: "contact_email", message: globalContactError });
+        }
       }
     }
 
@@ -169,7 +180,7 @@ export const createSchool = async (req, res, next) => {
       });
     }
 
-    // ── 1. PARSE MODULES ──────────────────────────────
+    // â”€â”€ 1. PARSE MODULES â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     let modules = [];
 
     if (subscribed_modules) {
@@ -189,7 +200,7 @@ export const createSchool = async (req, res, next) => {
       modules = MODULE_KEYS;
     }
 
-    // ── 2. VALIDATE MODULES ───────────────────────────
+    // â”€â”€ 2. VALIDATE MODULES â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const invalidModules = modules.filter((m) => !MODULE_KEYS.includes(m));
     if (invalidModules.length > 0) {
       return res.status(400).json({
@@ -198,17 +209,17 @@ export const createSchool = async (req, res, next) => {
       });
     }
 
-    // ── 3. UPLOAD LOGO TO CLOUDINARY ──────────────────
+    // â”€â”€ 3. UPLOAD LOGO TO CLOUDINARY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     let school_logo = null;
     if (req.file) {
       const uploaded = await uploadToCloudinary(req.file, "schools");
       school_logo = uploaded.url;
     }
 
-    // ── 4. HASH PASSWORD ──────────────────────────────
+    // â”€â”€ 4. HASH PASSWORD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const hashedPassword = await bcrypt.hash(admin_password, 10);
 
-    // ── 5. CREATE SCHOOL ──────────────────────────────
+    // â”€â”€ 5. CREATE SCHOOL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const school = await School.create({
       school_name,
       slug,
@@ -334,7 +345,7 @@ export const updateSchool = async (req, res, next) => {
       entranceExamEnabled,
     } = req.body;
 
-    // ── 1. BUILD UPDATE OBJECT ────────────────────────
+    // â”€â”€ 1. BUILD UPDATE OBJECT â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const updateData = {};
 
     if (school_name)      updateData.school_name      = school_name;
@@ -375,33 +386,32 @@ export const updateSchool = async (req, res, next) => {
       });
     }
 
+    if (admin_email !== undefined) {
+      const err = emailFieldError("Admin email", admin_email);
+      if (err) return res.status(400).json({ success: false, field: "admin_email", message: err });
+      const used = await assertEmailAvailable(admin_email, { label: "Admin email", exclude: { schoolId: req.params.id } });
+      if (used) return res.status(400).json({ success: false, field: "admin_email", message: used });
+    }
     if (contact_email !== undefined && String(contact_email).trim()) {
-      const existingContact = await findSchoolByContactEmail(
-        contact_email,
-        req.params.id,
-      );
-      if (existingContact) {
-        return res.status(400).json({
-          success: false,
-          field: "contact_email",
-          message: CONTACT_EMAIL_MESSAGE,
-        });
-      }
+      const err = emailFieldError("Contact email", contact_email);
+      if (err) return res.status(400).json({ success: false, field: "contact_email", message: err });
+      const used = await assertEmailAvailable(contact_email, { label: "Contact email", exclude: { schoolId: req.params.id } });
+      if (used) return res.status(400).json({ success: false, field: "contact_email", message: used });
     }
 
-    // ── 2. HANDLE PASSWORD ────────────────────────────
+    // â”€â”€ 2. HANDLE PASSWORD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (admin_password) {
       updateData.temp_password  = admin_password;
       updateData.admin_password = await bcrypt.hash(admin_password, 10);
     }
 
-    // ── 3. HANDLE LOGO ────────────────────────────────
+    // â”€â”€ 3. HANDLE LOGO â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (req.file) {
       const uploaded = await uploadToCloudinary(req.file, "schools");
       updateData.school_logo = uploaded.url;
     }
 
-    // ── 4. HANDLE MODULES ─────────────────────────────
+    // â”€â”€ 4. HANDLE MODULES â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (subscribed_modules) {
       let modules = [];
 
@@ -432,7 +442,7 @@ export const updateSchool = async (req, res, next) => {
       updateData.subscribed_modules = modules;
     }
 
-    // ── 5. NOTHING TO UPDATE ──────────────────────────
+    // â”€â”€ 5. NOTHING TO UPDATE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (Object.keys(updateData).length === 0) {
       return res.status(400).json({
         success: false,
@@ -440,7 +450,7 @@ export const updateSchool = async (req, res, next) => {
       });
     }
 
-    // ── 6. UPDATE ─────────────────────────────────────
+    // â”€â”€ 6. UPDATE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const school = await School.findByIdAndUpdate(
       req.params.id,
       updateData,
@@ -574,6 +584,15 @@ export const updateMySchoolProfile = async (req, res, next) => {
           success: false,
           message: "Enter a valid contact email",
         });
+      }
+      if (email) {
+        const usedContact = await assertEmailAvailable(email, {
+          label: "Contact email",
+          exclude: { schoolId },
+        });
+        if (usedContact) {
+          return res.status(400).json({ success: false, message: usedContact });
+        }
       }
       updateData.contact_email = email;
     }
@@ -763,7 +782,7 @@ export const testMySchoolRazorpay = async (req, res, next) => {
 
     // Tiny order proves both key + secret are accepted by Razorpay
     const order = await razorpay.orders.create({
-      amount: 100, // ₹1 in paise
+      amount: 100, // â‚¹1 in paise
       currency: "INR",
       receipt: `keytest_${Date.now()}`.slice(0, 40),
       notes: { purpose: "razorpay_key_setup_test" },
@@ -791,3 +810,4 @@ export const testMySchoolRazorpay = async (req, res, next) => {
     });
   }
 };
+

@@ -124,9 +124,13 @@ const AddSchool = () => {
     if (!form.slug.trim())        return "Slug is required";
     if (!form.subscription_plan)  return "Subscription plan is required";
     if (!form.contact_email)      return "Contact email is required";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(form.contact_email).trim()))
+      return "Enter a valid contact email";
     if (!form.contact_phone)      return "Contact phone is required";
     if (!form.admin_name.trim())  return "Admin name is required";
     if (!form.admin_email)        return "Admin email is required";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(form.admin_email).trim()))
+      return "Enter a valid admin email";
     if (!isEdit && !form.admin_password) return "Admin password is required";
     if (selectedModules.length === 0) return "Select at least one module";
     return null;

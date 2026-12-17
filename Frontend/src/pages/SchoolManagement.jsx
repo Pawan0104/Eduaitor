@@ -144,8 +144,10 @@ const SchoolManagement = () => {
     if (!form.school_name.trim())  return "School name is required";
     if (!form.slug.trim())         return "Slug is required";
     if (!form.contact_email.trim()) return "Contact email is required";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(form.contact_email.trim())) return "Enter a valid contact email";
     if (!form.contact_phone.trim()) return "Contact phone is required";
     if (!form.admin_email.trim())  return "Admin email is required";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(form.admin_email.trim())) return "Enter a valid admin email";
     if (changePassword && !form.admin_password.trim())
                                    return "Enter new password or cancel password change";
     if (selectedModules.length === 0) return "Select at least one module";

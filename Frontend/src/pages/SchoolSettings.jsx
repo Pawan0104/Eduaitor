@@ -153,6 +153,10 @@ export default function SchoolSettings() {
       toast.error("School name is required");
       return;
     }
+    if (profile.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(profile.email.trim())) {
+      toast.error("Enter a valid contact email");
+      return;
+    }
 
     setSavingProfile(true);
     const body = new FormData();

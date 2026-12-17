@@ -5,29 +5,24 @@ import * as XLSX from "xlsx";
 import api from "../config/axios";
 import LoadingSpinner from "./LoadingSpinner";
 
-/* ── Field mapping: sample headers → backend field keys ─────────────────── */
 const TEACHER_FIELDS = [
   { key: "fullName", aliases: ["full name", "fullname", "name"] },
   { key: "email", aliases: ["email"] },
-  { key: "phone", aliases: ["phone", "mobile"] },
+  { key: "phone", aliases: ["phone", "mobile", "mobile number"] },
   { key: "gender", aliases: ["gender"] },
   { key: "dob", aliases: ["dob"] },
   { key: "qualification", aliases: ["qualification"] },
   { key: "designation", aliases: ["designation"] },
   { key: "username", aliases: ["username"] },
-  { key: "password", aliases: ["password"] },
 ];
-
 const STAFF_FIELDS = [
   { key: "fullName", aliases: ["full name", "fullname", "name"] },
   { key: "email", aliases: ["email"] },
-  { key: "phone", aliases: ["phone", "mobile"] },
+  { key: "phone", aliases: ["phone", "mobile", "mobile number"] },
   { key: "gender", aliases: ["gender"] },
   { key: "staffRole", aliases: ["staff role", "staffrole", "role"] },
   { key: "username", aliases: ["username"] },
-  { key: "password", aliases: ["password"] },
 ];
-
 const STUDENT_FIELDS = [
   { key: "firstName", aliases: ["first name", "firstname"] },
   { key: "lastName", aliases: ["last name", "lastname"] },
@@ -40,106 +35,99 @@ const STUDENT_FIELDS = [
   { key: "academicYear", aliases: ["session", "academic year", "academicyear"] },
   { key: "parentEmail", aliases: ["parent email", "parentemail"] },
 ];
-
 const SUBJECT_FIELDS = [
   { key: "name", aliases: ["subject name", "subject", "name"] },
   { key: "code", aliases: ["code", "subject code"] },
 ];
-
 const CLASS_FIELDS = [
   { key: "name", aliases: ["class name", "class", "name"] },
 ];
-
-/* ── Sample Excel workbook ──────────────────────────────────────────────── */
-const TEACHER_HEADERS = [
-  "Full Name",
-  "Email",
-  "Phone",
-  "Gender",
-  "DOB",
-  "Qualification",
-  "Designation",
-  "Username",
-  "Password",
-];
-const STAFF_HEADERS = [
-  "Full Name",
-  "Email",
-  "Phone",
-  "Gender",
-  "Staff Role",
-  "Username",
-  "Password",
-];
-const STUDENT_HEADERS = [
-  "First Name",
-  "Last Name",
-  "Gender",
-  "DOB",
-  "Father Name",
-  "Father Mobile",
-  "Mother Name",
-  "Address",
+const BUS_FIELDS = [
+  { key: "busId", aliases: ["bus id", "busid", "vehicle id"] },
+  { key: "regNo", aliases: ["registration no", "registration number", "reg no", "regno"] },
+  { key: "vehicleType", aliases: ["vehicle type", "vehicletype", "type"] },
+  { key: "model", aliases: ["model"] },
+  { key: "capacity", aliases: ["capacity", "seats"] },
+  { key: "fuelType", aliases: ["fuel type", "fueltype", "fuel"] },
+  { key: "ownershipType", aliases: ["ownership type", "ownership", "ownershiptype"] },
 ];
 
-const buildSampleSheet = (sheetName, headers, rows) => {
+const TABS = [
+  { key: "all", label: "All (Workbook)", sheet: null },
+  { key: "teachers", label: "Teachers", sheet: "Teachers", fields: TEACHER_FIELDS, payload: "teachers" },
+  { key: "staff", label: "Staff", sheet: "Staff", fields: STAFF_FIELDS, payload: "staffList" },
+  { key: "students", label: "Students", sheet: "Students", fields: STUDENT_FIELDS, payload: "students" },
+  {
+    key: "parents",
+    label: "Parents",
+    sheet: "Students",
+    fields: STUDENT_FIELDS,
+    payload: "students",
+    note: "Parents are created with the student record. Upload a Students sheet with Father Name, Father Mobile and Parent Email to create parent logins.",
+  },
+  { key: "subjects", label: "Subjects", sheet: "Subjects", fields: SUBJECT_FIELDS, payload: "subjects" },
+  { key: "classes", label: "Classes", sheet: "Classes", fields: CLASS_FIELDS, payload: "classes" },
+  { key: "buses", label: "Buses", sheet: "Buses", fields: BUS_FIELDS, payload: "buses" },
+];
+
+const HEADERS = {
+  Teachers: ["Full Name", "Email", "Phone", "Gender", "DOB", "Qualification", "Designation", "Username"],
+  Staff: ["Full Name", "Email", "Phone", "Gender", "Staff Role", "Username"],
+  Students: ["First Name", "Last Name", "Gender", "DOB", "Father Name", "Father Mobile", "Mother Name", "Address", "Session", "Parent Email"],
+  Subjects: ["Subject Name", "Code"],
+  Classes: ["Class Name"],
+  Buses: ["Bus ID", "Registration No", "Vehicle Type", "Model", "Capacity", "Fuel Type", "Ownership Type"],
+};
+
+const SAMPLE_ROWS = {
+  Teachers: [["Ravi Kumar", "ravi@school.com", "9876543210", "Male", "1990-05-12", "M.Sc", "Senior Teacher", "ravi.kumar"]],
+  Staff: [["Sunil Verma", "sunil@school.com", "9876512345", "Male", "librarian", "sunil.verma"]],
+  Students: [["Aarav", "Sharma", "Male", "2012-04-10", "Rajesh Sharma", "9876500001", "Priya Sharma", "Indore", "2025-2026", "parent@gmail.com"]],
+  Subjects: [["Mathematics", "MATH01"]],
+  Classes: [["Class 1"]],
+  Buses: [["BUS001", "MP09 AB 1234", "Bus", "Tata Starbus", 40, "Diesel", "Owned"]],
+};
+
+const buildSheet = (name, headers, rows) => {
   const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-  ws["!cols"] = headers.map((h) => ({ wch: Math.max(h.length + 2, 16) }));
+  ws["!cols"] = headers.map((h) => ({ wch: Math.max(String(h).length + 2, 16) }));
   return ws;
 };
 
-const buildSampleWorkbook = () => {
+const buildWorkbook = (tabKey) => {
   const wb = XLSX.utils.book_new();
-  const instructions = [
-    ["How to import data"],
-    [""],
-    [
-      "Fill the Teachers, Staff and Students sheets below. Keep the header row exactly as shown.",
-    ],
-    ["One row per person. Rows with empty required fields are skipped and listed as failed."],
-    ["Leave Username / Password blank to auto-generate them."],
-    ["DOB must be in YYYY-MM-DD format."],
-    ["Staff Role values: principal, administrator, librarian, teacher, accountant,"],
-    ["  receptionist, counselor, security_guard, hostel_warden, other."],
-    ["Parent login = child's Father Mobile; the auto password is shown after import."],
-    [""],
-    ["This workbook is only a guide — the uploaded file just needs the same columns."],
-  ];
-  const wsInstr = XLSX.utils.aoa_to_sheet(instructions);
-  wsInstr["!cols"] = [{ wch: 110 }];
-  XLSX.utils.book_append_sheet(wb, wsInstr, "Instructions");
-
-  XLSX.utils.book_append_sheet(
-    wb,
-    buildSampleSheet("Teachers", TEACHER_HEADERS, [
-      ["Ravi Kumar", "ravi.kumar@bca.edu", "9876543210", "Male", "1990-05-12", "M.Sc Mathematics", "Senior Teacher", "ravi.kumar", "School@123"],
-      ["Meena Joshi", "meena.joshi@bca.edu", "9876543211", "Female", "1992-11-03", "B.Ed", "", "", ""],
-    ]),
-    "Teachers",
-  );
-
-  XLSX.utils.book_append_sheet(
-    wb,
-    buildSampleSheet("Staff", STAFF_HEADERS, [
-      ["Sunil Verma", "sunil@bca.edu", "9876512345", "Male", "librarian", "", ""],
-      ["Asha Rani", "asha@bca.edu", "9876512346", "Female", "accountant", "", ""],
-    ]),
-    "Staff",
-  );
-
-  XLSX.utils.book_append_sheet(
-    wb,
-    buildSampleSheet("Students", STUDENT_HEADERS, [
-      ["Aarav", "Sharma", "Male", "2012-04-10", "Rajesh Sharma", "9876500001", "Priya Sharma", "14, MG Road, Indore"],
-      ["Anaya", "Verma", "Female", "2012-08-21", "Rakesh Verma", "9876500002", "Sunita Verma", "22, Station Road, Indore"],
-    ]),
-    "Students",
-  );
-
+  const add = (name) => {
+    XLSX.utils.book_append_sheet(
+      wb,
+      buildSheet(name, HEADERS[name], SAMPLE_ROWS[name]),
+      name,
+    );
+  };
+  if (tabKey === "all") {
+    const info = [
+      ["Bulk Upload Guide"],
+      [""],
+      ["Use the sheet for the data you want to import. Keep the header row exactly as shown."],
+      ["You can upload this whole workbook, or upload a single-entity file from its tab."],
+      ["Teachers/Staff/Students: a random password is generated and emailed when an email is provided."],
+      ["Teachers can log in using Email, Username, or Mobile Number + password."],
+      ["Students: Parent login = Father Mobile. Add Parent Email to email parent credentials."],
+      ["Buses: Registration No is required. Bus ID is auto-created if blank."],
+      ["Rows with missing required fields are skipped and reported."],
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(info);
+    ws["!cols"] = [{ wch: 100 }];
+    XLSX.utils.book_append_sheet(wb, ws, "Instructions");
+    ["Teachers", "Staff", "Students", "Subjects", "Classes", "Buses"].forEach(add);
+  } else if (tabKey === "parents") {
+    add("Students");
+  } else {
+    const tab = TABS.find((t) => t.key === tabKey);
+    if (tab?.sheet) add(tab.sheet);
+  }
   return wb;
 };
 
-/* ── Sheet parser ───────────────────────────────────────────────────────── */
 const asStr = (v) =>
   v === undefined || v === null ? "" : typeof v === "string" ? v.trim() : String(v);
 
@@ -173,24 +161,44 @@ const parseSheet = (sheetName, fields, wb) => {
     });
 };
 
-/* ── Component ──────────────────────────────────────────────────────────── */
+const emptyPayload = () => ({
+  teachers: [],
+  staffList: [],
+  students: [],
+  subjects: [],
+  classes: [],
+  buses: [],
+});
+
 export default function SchoolDataImport({ school, onClose, onDone }) {
+  const [activeTab, setActiveTab] = useState("all");
   const [step, setStep] = useState("idle"); // idle | ready | importing | done
   const [filePickerKey, setFilePickerKey] = useState(0);
-  const [teachers, setTeachers] = useState([]);
-  const [staffList, setStaffList] = useState([]);
-  const [students, setStudents] = useState([]);
-  const [subjects, setSubjects] = useState([]);
-  const [classes, setClasses] = useState([]);
+  const [payload, setPayload] = useState(emptyPayload);
   const [result, setResult] = useState(null);
   const [copied, setCopied] = useState(false);
   const fileRef = useRef(null);
 
+  const tab = TABS.find((t) => t.key === activeTab) || TABS[0];
+
+  const reset = () => {
+    setStep("idle");
+    setPayload(emptyPayload());
+    setResult(null);
+    setFilePickerKey((k) => k + 1);
+  };
+
+  const switchTab = (key) => {
+    setActiveTab(key);
+    reset();
+  };
+
   const handleSample = () => {
-    const wb = buildSampleWorkbook();
+    const wb = buildWorkbook(activeTab);
+    const name = activeTab === "all" ? "all" : activeTab;
     XLSX.writeFile(
       wb,
-      `import-template-${(school?.school_name || "school")
+      `import-${name}-${(school?.school_name || "school")
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")}.xlsx`,
     );
@@ -203,23 +211,27 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
     try {
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf, { type: "array" });
-      const t = parseSheet("Teachers", TEACHER_FIELDS, wb);
-      const s = parseSheet("Staff", STAFF_FIELDS, wb);
-      const st = parseSheet("Students", STUDENT_FIELDS, wb);
-      const sub = parseSheet("Subjects", SUBJECT_FIELDS, wb);
-      const cls = parseSheet("Classes", CLASS_FIELDS, wb);
-      if (!t.length && !s.length && !st.length && !sub.length && !cls.length) {
-        toast.error(
-          "No data found. Please use sheets named Teachers, Staff, Students, Subjects, Classes (see sample format).",
-        );
+      const next = emptyPayload();
+
+      if (activeTab === "all") {
+        next.teachers = parseSheet("Teachers", TEACHER_FIELDS, wb);
+        next.staffList = parseSheet("Staff", STAFF_FIELDS, wb);
+        next.students = parseSheet("Students", STUDENT_FIELDS, wb);
+        next.subjects = parseSheet("Subjects", SUBJECT_FIELDS, wb);
+        next.classes = parseSheet("Classes", CLASS_FIELDS, wb);
+        next.buses = parseSheet("Buses", BUS_FIELDS, wb);
+      } else {
+        const rows = parseSheet(tab.sheet, tab.fields, wb);
+        next[tab.payload] = rows;
+      }
+
+      const total = Object.values(next).reduce((n, arr) => n + arr.length, 0);
+      if (!total) {
+        toast.error("No data found. Download the sample and keep the header row the same.");
         setFilePickerKey((k) => k + 1);
         return;
       }
-      setTeachers(t);
-      setStaffList(s);
-      setStudents(st);
-      setSubjects(sub);
-      setClasses(cls);
+      setPayload(next);
       setResult(null);
       setStep("ready");
     } catch {
@@ -231,13 +243,7 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
   const handleImport = async () => {
     setStep("importing");
     try {
-      const res = await api.post(`/schools/${school._id}/import`, {
-        teachers,
-        staffList,
-        students,
-        subjects,
-        classes,
-      });
+      const res = await api.post(`/schools/${school._id}/import`, payload);
       setResult(res.data);
       setStep("done");
       toast.success(res.data.message || "Import completed");
@@ -263,46 +269,42 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
   };
 
   const counts = {
-    Teachers: teachers.length,
-    Staff: staffList.length,
-    Students: students.length,
-    Subjects: subjects.length,
-    Classes: classes.length,
+    Teachers: payload.teachers.length,
+    Staff: payload.staffList.length,
+    Students: payload.students.length,
+    Subjects: payload.subjects.length,
+    Classes: payload.classes.length,
+    Buses: payload.buses.length,
   };
-
-  const totalRows =
-    teachers.length +
-    staffList.length +
-    students.length +
-    subjects.length +
-    classes.length;
+  const totalRows = Object.values(counts).reduce((a, b) => a + b, 0);
   const totalCreated = result
-    ? result.summary.teachers.created +
-      result.summary.staff.created +
-      result.summary.students.created +
+    ? (result.summary.teachers?.created || 0) +
+      (result.summary.staff?.created || 0) +
+      (result.summary.students?.created || 0) +
       (result.summary.subjects?.created || 0) +
-      (result.summary.classes?.created || 0)
+      (result.summary.classes?.created || 0) +
+      (result.summary.buses?.created || 0)
     : 0;
   const failed = result
-    ? result.summary.teachers.failed.length +
-      result.summary.staff.failed.length +
-      result.summary.students.failed.length +
+    ? (result.summary.teachers?.failed?.length || 0) +
+      (result.summary.staff?.failed?.length || 0) +
+      (result.summary.students?.failed?.length || 0) +
       (result.summary.subjects?.failed?.length || 0) +
-      (result.summary.classes?.failed?.length || 0)
+      (result.summary.classes?.failed?.length || 0) +
+      (result.summary.buses?.failed?.length || 0)
     : 0;
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[90] p-4 overflow-y-auto">
-      <div className="bg-[rgb(var(--surface))] text-[rgb(var(--text))] rounded-2xl
-        shadow-xl w-full max-w-2xl max-h-[92vh] flex flex-col">
-        {/* header */}
+      <div className="bg-[rgb(var(--surface))] text-[rgb(var(--text))] rounded-2xl shadow-xl w-full max-w-3xl max-h-[92vh] flex flex-col">
         <div className="px-6 py-4 border-b border-[rgb(var(--border))] flex items-start justify-between shrink-0">
           <div>
             <h2 className="text-lg font-semibold">
-              Import Data — {school?.school_name || "School"}
+              Bulk Upload - {school?.school_name || "School"}
             </h2>
             <p className="text-xs text-gray-400 mt-0.5">
-              Upload teachers, staff and students from an Excel file
+              Import data by category. Each upload creates users with a random
+              password and emails credentials.
             </p>
           </div>
           <button
@@ -315,15 +317,38 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
           </button>
         </div>
 
-        {/* body */}
+        <div className="px-6 pt-4 border-b border-[rgb(var(--border))] shrink-0 overflow-x-auto">
+          <div className="flex gap-1 min-w-max">
+            {TABS.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => switchTab(t.key)}
+                className={`px-3 py-2 text-sm font-medium rounded-t-lg border-b-2 transition whitespace-nowrap ${
+                  activeTab === t.key
+                    ? "border-[rgb(var(--primary))] text-[rgb(var(--primary))] bg-[rgb(var(--primary-soft))]"
+                    : "border-transparent text-gray-500 hover:text-gray-700"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="overflow-y-auto flex-1 px-6 py-5">
           {step === "idle" && (
             <div className="space-y-5">
               <div className="rounded-xl border border-dashed border-gray-300 p-6 text-center">
                 <FaFileImport className="mx-auto text-3xl text-gray-300 mb-2" />
+                <p className="text-sm font-medium text-gray-600 mb-1">
+                  {tab.label} upload
+                </p>
                 <p className="text-sm text-gray-400">
-                  Need the correct format? Download the sample Excel first, fill
-                  it in, then upload.
+                  {tab.note ||
+                    (activeTab === "all"
+                      ? "Download the workbook, fill the sheets you need (Teachers, Staff, Students, Subjects, Classes, Buses), then upload it."
+                      : `Download the ${tab.label} sample, fill it in, then upload. Only the ${tab.sheet} sheet is read.`)}
                 </p>
               </div>
 
@@ -331,29 +356,38 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
                 <button
                   type="button"
                   onClick={handleSample}
-                  className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5
-                    rounded-lg border border-[rgb(var(--primary))] text-[rgb(var(--primary))]
-                    text-sm font-medium hover:opacity-90 transition"
+                  className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-[rgb(var(--primary))] text-[rgb(var(--primary))] text-sm font-medium hover:opacity-90 transition"
                 >
-                  <FaDownload />
-                  Download Sample Excel
+                  <FaDownload />{" "}
+                  Download {activeTab === "all" ? "Workbook" : tab.label} Sample
                 </button>
                 <button
                   type="button"
                   onClick={() => fileRef.current?.click()}
-                  className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5
-                    rounded-lg bg-[rgb(var(--primary))] text-white text-sm font-medium
-                    shadow-sm hover:opacity-90 transition"
+                  className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[rgb(var(--primary))] text-white text-sm font-medium shadow-sm hover:opacity-90 transition"
                 >
-                  <FaFileImport />
-                  Upload Excel & Import
+                  <FaFileImport /> Upload Excel &amp; Import
                 </button>
               </div>
 
-              <p className="text-xs text-gray-400 text-center">
-                Sheets expected: <b>Teachers</b>, <b>Staff</b>, <b>Students</b>.
-                Leave Username / Password blank to auto-generate.
-              </p>
+              <div className="text-xs text-gray-400 space-y-1">
+                <p>
+                  • A random password is generated for every new teacher, staff
+                  and student/parent user.
+                </p>
+                <p>
+                  • Credentials are emailed automatically when an email address
+                  is present.
+                </p>
+                <p>
+                  • Teachers can log in with their <b>Email</b>, <b>Username</b>,
+                  or <b>Mobile Number</b>.
+                </p>
+                <p>
+                  • Parent login uses the student&apos;s <b>Father Mobile</b>{" "}
+                  (add Parent Email to send credentials).
+                </p>
+              </div>
             </div>
           )}
 
@@ -361,17 +395,19 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
             <div className="space-y-4">
               <div className="bg-green-50 border border-green-200 rounded-lg p-4">
                 <p className="text-sm font-medium text-green-700 mb-2">
-                  File parsed — ready to import
+                  File parsed - ready to import
                 </p>
                 <div className="flex flex-wrap gap-3 text-sm">
-                  {Object.entries(counts).map(([k, v]) => (
-                    <span
-                      key={k}
-                      className="bg-white rounded-md px-2.5 py-1 border border-green-200 text-green-700"
-                    >
-                      {k}: <b>{v}</b>
-                    </span>
-                  ))}
+                  {Object.entries(counts)
+                    .filter(([, v]) => v > 0 || activeTab === "all")
+                    .map(([k, v]) => (
+                      <span
+                        key={k}
+                        className="bg-white rounded-md px-2.5 py-1 border border-green-200 text-green-700"
+                      >
+                        {k}: <b>{v}</b>
+                      </span>
+                    ))}
                   <span className="bg-white rounded-md px-2.5 py-1 border border-green-200 text-green-700">
                     Total: <b>{totalRows}</b>
                   </span>
@@ -388,8 +424,7 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
                 <button
                   type="button"
                   onClick={handleImport}
-                  className="flex-1 px-4 py-2.5 rounded-lg bg-[rgb(var(--primary))] text-white
-                    text-sm font-medium shadow-sm hover:opacity-90 transition"
+                  className="flex-1 px-4 py-2.5 rounded-lg bg-[rgb(var(--primary))] text-white text-sm font-medium shadow-sm hover:opacity-90 transition"
                 >
                   Start Import
                 </button>
@@ -400,7 +435,9 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
           {step === "importing" && (
             <div className="flex flex-col items-center justify-center py-10 gap-3">
               <LoadingSpinner size="md" label="" inline />
-              <p className="text-sm text-gray-400">Importing data…</p>
+              <p className="text-sm text-gray-400">
+                Importing data and sending credential emails…
+              </p>
             </div>
           )}
 
@@ -425,10 +462,13 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
                       type="button"
                       onClick={handleCopy}
                       disabled={copied}
-                      className="text-xs flex items-center gap-1.5 px-3 py-1.5 rounded-lg
-                        border border-gray-300 hover:bg-gray-50 transition"
+                      className="text-xs flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 hover:bg-gray-50 transition"
                     >
-                      {copied ? <FaCheck className="text-green-500" /> : <FaCopy />}
+                      {copied ? (
+                        <FaCheck className="text-green-500" />
+                      ) : (
+                        <FaCopy />
+                      )}
                       {copied ? "Copied" : "Copy All"}
                     </button>
                   </div>
@@ -438,7 +478,7 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
                         <tr>
                           <th className="p-2.5 text-left">Type</th>
                           <th className="p-2.5 text-left">Name</th>
-                          <th className="p-2.5 text-left">Username</th>
+                          <th className="p-2.5 text-left">Username / Login</th>
                           <th className="p-2.5 text-left">Password</th>
                         </tr>
                       </thead>
@@ -449,10 +489,7 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
                             className="border-t border-[rgb(var(--border))]"
                           >
                             <td className="p-2.5">
-                              <span
-                                className="px-1.5 py-0.5 rounded text-[10px] font-medium
-                                  bg-indigo-100 text-indigo-600"
-                              >
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-100 text-indigo-600">
                                 {c.type}
                               </span>
                             </td>
@@ -464,21 +501,25 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
                       </tbody>
                     </table>
                   </div>
+                  <p className="mt-2 text-[11px] text-gray-400">
+                    Passwords were also emailed to users whose email address was
+                    provided.
+                  </p>
                 </div>
               )}
 
               {failed > 0 && (
                 <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 max-h-40 overflow-y-auto text-xs text-yellow-700">
                   {[
-                    ...result.summary.teachers.failed.map((f) => ({
+                    ...(result.summary.teachers?.failed || []).map((f) => ({
                       k: "Teacher",
                       ...f,
                     })),
-                    ...result.summary.staff.failed.map((f) => ({
+                    ...(result.summary.staff?.failed || []).map((f) => ({
                       k: "Staff",
                       ...f,
                     })),
-                    ...result.summary.students.failed.map((f) => ({
+                    ...(result.summary.students?.failed || []).map((f) => ({
                       k: "Student",
                       ...f,
                     })),
@@ -490,10 +531,16 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
                       k: "Class",
                       ...f,
                     })),
+                    ...(result.summary.buses?.failed || []).map((f) => ({
+                      k: "Bus",
+                      ...f,
+                    })),
                   ].map((f, i) => (
                     <p key={i} className="py-0.5">
                       <b>
-                        {f.k} (row {f.row}):</b> {f.reason}
+                        {f.k} (row {f.row}):
+                      </b>{" "}
+                      {f.reason}
                     </p>
                   ))}
                 </div>
@@ -502,21 +549,19 @@ export default function SchoolDataImport({ school, onClose, onDone }) {
           )}
         </div>
 
-        {/* footer */}
         <div className="flex justify-between items-center px-6 py-4 border-t border-[rgb(var(--border))] shrink-0">
           <button
             type="button"
             onClick={onClose}
             className="px-4 py-2 border border-gray-300 rounded-lg text-sm transition hover:bg-gray-50"
           >
-            {step === "done" ? "Close" : "Skip for Now"}
+            Close
           </button>
           {step === "done" && (
             <button
               type="button"
               onClick={onDone}
-              className="px-5 py-2 bg-[rgb(var(--primary))] text-white rounded-lg text-sm
-                font-medium shadow-sm hover:opacity-90 transition"
+              className="px-5 py-2 bg-[rgb(var(--primary))] text-white rounded-lg text-sm font-medium shadow-sm hover:opacity-90 transition"
             >
               Done
             </button>

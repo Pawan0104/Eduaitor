@@ -30,6 +30,7 @@ import {
   isDuplicateKeyError,
   duplicateKeyMessage,
 } from "../utils/emailUnique.js";
+import { assertEmailAvailable, isValidEmail } from "../utils/emailValidation.js";
 import { validateStaffDob } from "../utils/dobValidation.js";
 
 /** Resolve permissions from custom role or client payload; enforce school modules. */
@@ -200,23 +201,11 @@ export const createStaff = async (req, res, next) => {
 
     // ── 3. CHECK EMAIL UNIQUE IN SCHOOL ───────────
     const normalizedEmail = normalizeEmail(email);
-    const emailQuery = emailMatchQuery(normalizedEmail);
-    const [existsStaff, existsTeacher] = await Promise.all([
-      Staff.findOne({ schoolId, email: emailQuery }),
-      Teacher.findOne({ schoolId, email: emailQuery }),
-    ]);
-    if (existsStaff) {
-      return res.status(400).json({
-        success: false,
-        message: "A staff member with this email already exists in your school",
-      });
+    if (!isValidEmail(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: "A valid staff email is required" });
     }
-    if (existsTeacher) {
-      return res.status(400).json({
-        success: false,
-        message: "This email is already used by a teacher in your school",
-      });
-    }
+    const emailUsed = await assertEmailAvailable(normalizedEmail, { label: "Staff email" });
+    if (emailUsed) return res.status(400).json({ success: false, message: emailUsed });
 
     if (phone?.trim()) {
       const phoneExists = await Staff.findOne({ schoolId, phone: phone.trim() });
@@ -495,30 +484,13 @@ export const updateStaff = async (req, res, next) => {
     const updateData = {};
 
     if (fullName?.trim())  updateData.fullName  = fullName;
-    if (email?.trim()) {
+    if (email !== undefined && String(email).trim()) {
       const normalizedEmail = normalizeEmail(email);
-      const emailQuery = emailMatchQuery(normalizedEmail);
-      const [dupStaff, dupTeacher] = await Promise.all([
-        Staff.findOne({
-          schoolId,
-          email: emailQuery,
-          _id: { $ne: staff._id },
-        }),
-        Teacher.findOne({ schoolId, email: emailQuery }),
-      ]);
-      if (dupStaff) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "A staff member with this email already exists in your school",
-        });
+      if (!isValidEmail(normalizedEmail)) {
+        return res.status(400).json({ success: false, message: "Staff email must be a valid email address" });
       }
-      if (dupTeacher) {
-        return res.status(400).json({
-          success: false,
-          message: "This email is already used by a teacher in your school",
-        });
-      }
+      const emailUsed = await assertEmailAvailable(normalizedEmail, { label: "Staff email", exclude: { staffId: staff._id } });
+      if (emailUsed) return res.status(400).json({ success: false, message: emailUsed });
       updateData.email = normalizedEmail;
     }
     if (phone)             updateData.phone     = phone;

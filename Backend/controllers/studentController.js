@@ -28,6 +28,7 @@ import bcrypt from "bcryptjs";
 import { resolveParentCredentialsForCreate } from "../utils/parentChildren.js";
 import { notifyCredentialsAsync } from "../services/credentials/notifyCredentials.js";
 import { resolveStream } from "../utils/resolveStream.js";
+import { assertEmailAvailable, emailFieldError, normalizeEmail } from "../utils/emailValidation.js";
 import {
   applyAcademicYearInclusive,
   sessionForWrite,
@@ -655,6 +656,23 @@ export const createStudent = async (req, res) => {
     // which used to surface as "Admission number already exists".
     delete safeBody.studentId;
     delete safeBody.admissionNumber;
+
+    // Validate format and global uniqueness of all parent email fields.
+    const studentEmailFields = [
+      ["Father email", "fatherEmail"],
+      ["Mother email", "motherEmail"],
+      ["Guardian email", "guardianEmail"],
+    ];
+    for (const [label, key] of studentEmailFields) {
+      const err = emailFieldError(label, safeBody[key]);
+      if (err) return res.status(400).json({ success: false, message: err });
+    }
+    for (const [label, key] of studentEmailFields) {
+      const n = normalizeEmail(safeBody[key]);
+      if (!n) continue;
+      const used = await assertEmailAvailable(n, { label });
+      if (used) return res.status(400).json({ success: false, message: used });
+    }
 
     let studentId;
     try {
@@ -1558,6 +1576,26 @@ export const updateStudent = async (req, res) => {
     // Admission number stays system-locked; confirmation / active are editable.
     delete safeBody.studentId;
     delete safeBody.admissionNumber;
+    {
+      const studentEmailFields = [
+        ["Father email", "fatherEmail"],
+        ["Mother email", "motherEmail"],
+        ["Guardian email", "guardianEmail"],
+      ];
+      for (const [label, key] of studentEmailFields) {
+        const err = emailFieldError(label, safeBody[key]);
+        if (err) return res.status(400).json({ success: false, message: err });
+      }
+      for (const [label, key] of studentEmailFields) {
+        const n = normalizeEmail(safeBody[key]);
+        if (!n) continue;
+        const used = await assertEmailAvailable(n, {
+          label,
+          exclude: { studentId: req.params.id },
+        });
+        if (used) return res.status(400).json({ success: false, message: used });
+      }
+    }
     if (safeBody.confirmationStatus !== undefined) {
       safeBody.confirmationStatus =
         String(safeBody.confirmationStatus || "").trim() === "Confirmed"

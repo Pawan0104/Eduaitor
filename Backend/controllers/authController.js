@@ -155,10 +155,12 @@ export const loginUser = async (req, res) => {
 
     /* ---------- TEACHER ADMIN ---------- */
     if (!parentPortal && !studentPortal) {
+      const phoneQuery = normalizeParentUsername(loginUsername);
       const teacher = await Teacher.findOne({
         $or: [
           emailQuery ? { email: emailQuery } : null,
           { username: loginUsername },
+          phoneQuery ? { phone: phoneQuery } : null,
         ].filter(Boolean),
       });
 
