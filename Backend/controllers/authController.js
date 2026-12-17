@@ -955,8 +955,12 @@ async function unifiedLogin(req, res) {
       });
     }
 
-    if (outcome.ok) {
+    if (outcome.ok || outcome.selection) {
+      // The password was verified; multi-step workspace selection must not
+      // consume the failed-attempt budget.
       loginIdentityLimiter.reset(identityKey);
+    }
+    if (outcome.ok) {
       return loginSuccess(res, outcome.session, "Login successful");
     }
     if (outcome.selection) return loginSelection(res, outcome.selection);
