@@ -88,7 +88,7 @@ function childCountLabel(count, t) {
 }
 
 export default function Login() {
-  const [role, setRole] = useState("parent");
+  const [role, setRole] = useState("");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -105,8 +105,8 @@ export default function Login() {
   const { fetchUser, setUser } = useAuth();
   const { t } = useLanguage();
 
-  const option = ROLE_OPTIONS.find((r) => r.key === role) || ROLE_OPTIONS[0];
-  const RoleIcon = option.icon;
+  const option = ROLE_OPTIONS.find((r) => r.key === role);
+  const RoleIcon = option?.icon || FaUserShield;
 
   useEffect(() => {
     let cancelled = false;
@@ -278,6 +278,10 @@ export default function Login() {
   };
 
   const submitLogin = async (extra = {}) => {
+    if (!option) {
+      setError(t("login.selectRole", "Select your login role to continue."));
+      return;
+    }
     if (!identifier.trim()) {
       setError(
         t(
@@ -298,8 +302,11 @@ export default function Login() {
 
       const res = await api.post(`/auth/login`, {
         identifier: identifier.trim(),
+        // Rollout bridge: older backend builds only read `email` + `portal`.
+        email: identifier.trim(),
         password,
         loginRole: option.loginRole,
+        portal: option.portal,
         ...extra,
       });
 
@@ -580,6 +587,19 @@ export default function Login() {
                 </div>
               )}
             </>
+          ) : !option ? (
+            <div className="rounded-2xl border border-dashed border-[rgb(var(--border))] p-10 text-center">
+              <FaUserShield className="mx-auto mb-3 text-4xl text-[rgb(var(--primary))]" />
+              <p className="text-sm font-semibold text-[rgb(var(--text))]">
+                {t("login.selectRole", "Select your login role to continue")}
+              </p>
+              <p className="mt-1 text-xs text-[rgb(var(--text-muted))]">
+                {t(
+                  "login.selectRoleHint",
+                  "Choose Parent, Student or Admin / Staff above.",
+                )}
+              </p>
+            </div>
           ) : (
             <>
               <div className="mb-8 text-center">
