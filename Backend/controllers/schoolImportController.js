@@ -6,6 +6,7 @@ import Staff from "../models/staff.js";
 import Student from "../models/student.js";
 import Subject from "../models/subject.js";
 import Class from "../models/class.js";
+import Section from "../models/section.js";
 import { Bus } from "../models/transport/vehicle.js";
 import { notifyCredentialsAsync } from "../services/credentials/notifyCredentials.js";
 import { assertEmailAvailable, emailFieldError } from "../utils/emailValidation.js";
@@ -41,6 +42,18 @@ const uniqueSlug = (base, set) => {
   set.add(u);
   return u;
 };
+
+const escapeRegex = (value) =>
+  String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const splitSections = (raw) => [
+  ...new Set(
+    str(raw)
+      .split(/[,;/|]+/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+  ),
+];
 
 const toDate = (v) => {
   if (!v) return undefined;
@@ -332,13 +345,47 @@ export const importSchoolData = async (req, res) => {
       summary.classes.failed.push({ row: rowNo, reason: "Class Name is required" });
       continue;
     }
+    const sectionNames = splitSections(row.section);
     try {
-      const exists = await Class.findOne({ schoolId: school._id, name });
-      if (exists) {
-        summary.classes.failed.push({ row: rowNo, reason: "Class already exists" });
+      const classRx = new RegExp(`^${escapeRegex(name)}$`, "i");
+      let cls = await Class.findOne({ schoolId: school._id, name: classRx });
+      let changed = false;
+      if (!cls) {
+        cls = await Class.create({ schoolId: school._id, name, details: [] });
+        changed = true;
+      }
+      if (sectionNames.length) {
+        const details = Array.isArray(cls.details) ? [...cls.details] : [];
+        let detailsChanged = false;
+        for (const sectionName of sectionNames) {
+          const rx = new RegExp(`^${escapeRegex(sectionName)}$`, "i");
+          let section = await Section.findOne({ schoolId: school._id, name: rx });
+          if (!section) {
+            section = await Section.create({ schoolId: school._id, name: sectionName });
+          }
+          const alreadyLinked = details.some(
+            (d) => String(d.sectionId || "") === String(section._id),
+          );
+          if (!alreadyLinked) {
+            details.push({ sectionId: section._id, capacity: 40 });
+            detailsChanged = true;
+          }
+        }
+        if (detailsChanged) {
+          cls.details = details;
+          await cls.save();
+          changed = true;
+        }
+      }
+      if (!changed) {
+        summary.classes.failed.push({
+          row: rowNo,
+          reason: sectionNames.length
+            ? "Class and section already exist"
+            : "Class already exists",
+        });
         continue;
       }
-      await Class.create({ schoolId: school._id, name });
       summary.classes.created += 1;
     } catch (err) {
       summary.classes.failed.push({ row: rowNo, reason: err.message });
