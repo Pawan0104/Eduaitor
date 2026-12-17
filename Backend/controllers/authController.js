@@ -623,9 +623,15 @@ async function verifyParentLogin({
   }
 
   const school = byId.get(chosenSchoolId);
+  const namedChildren = children.map((c) => ({
+    ...c,
+    schoolName: byId.get(String(c.schoolId))?.school_name || "",
+  }));
+  const activeNamed =
+    namedChildren.find((c) => String(c._id) === String(active._id)) || active;
   const session = buildParentSession(
-    active,
-    children,
+    activeNamed,
+    namedChildren,
     school,
     school?.subscribed_modules || [],
   );
