@@ -87,6 +87,25 @@ function childCountLabel(count, t) {
   );
 }
 
+/**
+ * Canonical identifier before sending it to the API. Handles the common
+ * Indian formats (+91, 91, leading 0, spaces) so older backends match too.
+ */
+function normalizeLoginIdentifier(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  if (raw.includes("@")) return raw.toLowerCase();
+
+  const digits = raw.replace(/\D/g, "");
+  const india10 = digits.slice(-10);
+  if (!/^[6-9]/.test(india10)) return raw;
+
+  if (digits.length === 10) return digits;
+  if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
+  if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+  return raw;
+}
+
 export default function Login() {
   const [role, setRole] = useState("");
   const [identifier, setIdentifier] = useState("");
@@ -282,7 +301,8 @@ export default function Login() {
       setError(t("login.selectRole", "Select your login role to continue."));
       return;
     }
-    if (!identifier.trim()) {
+    const loginIdentifier = normalizeLoginIdentifier(identifier);
+    if (!loginIdentifier) {
       setError(
         t(
           "login.identifierRequired",
@@ -301,9 +321,9 @@ export default function Login() {
       setError("");
 
       const res = await api.post(`/auth/login`, {
-        identifier: identifier.trim(),
+        identifier: loginIdentifier,
         // Rollout bridge: older backend builds only read `email` + `portal`.
-        email: identifier.trim(),
+        email: loginIdentifier,
         password,
         loginRole: option.loginRole,
         portal: option.portal,
@@ -317,7 +337,7 @@ export default function Login() {
       }
 
       await finishLogin(res, {
-        username: identifier.trim(),
+        username: loginIdentifier,
         password,
         portal: option.portal,
         mode: role,
