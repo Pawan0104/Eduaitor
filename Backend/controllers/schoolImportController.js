@@ -346,6 +346,20 @@ export const importSchoolData = async (req, res) => {
       continue;
     }
     const sectionNames = splitSections(row.section);
+    const rawStrength = str(row.strength);
+    const strengthNum = Number(rawStrength);
+    if (
+      rawStrength !== "" &&
+      (!Number.isFinite(strengthNum) || strengthNum <= 0)
+    ) {
+      summary.classes.failed.push({
+        row: rowNo,
+        reason: "Strength must be a positive number",
+      });
+      continue;
+    }
+    const hasStrength = rawStrength !== "";
+    const capacity = hasStrength ? Math.min(Math.round(strengthNum), 1000) : 40;
     try {
       const classRx = new RegExp(`^${escapeRegex(name)}$`, "i");
       let cls = await Class.findOne({ schoolId: school._id, name: classRx });
@@ -363,15 +377,38 @@ export const importSchoolData = async (req, res) => {
           if (!section) {
             section = await Section.create({ schoolId: school._id, name: sectionName });
           }
-          const alreadyLinked = details.some(
+          const existing = details.find(
             (d) => String(d.sectionId || "") === String(section._id),
           );
-          if (!alreadyLinked) {
-            details.push({ sectionId: section._id, capacity: 40 });
+          if (!existing) {
+            details.push({ sectionId: section._id, capacity });
+            detailsChanged = true;
+          } else if (
+            hasStrength &&
+            Number(existing.capacity ?? 40) !== capacity
+          ) {
+            existing.capacity = capacity;
             detailsChanged = true;
           }
         }
         if (detailsChanged) {
+          cls.details = details;
+          await cls.save();
+          changed = true;
+        }
+      } else if (hasStrength) {
+        // No section: strength applies to the class-level (no-section) entry.
+        const details = Array.isArray(cls.details) ? [...cls.details] : [];
+        const existing = details.find((d) => !d.sectionId);
+        if (existing) {
+          if (Number(existing.capacity ?? 40) !== capacity) {
+            existing.capacity = capacity;
+            cls.details = details;
+            await cls.save();
+            changed = true;
+          }
+        } else {
+          details.push({ sectionId: null, capacity });
           cls.details = details;
           await cls.save();
           changed = true;

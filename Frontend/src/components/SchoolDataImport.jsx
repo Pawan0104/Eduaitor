@@ -42,6 +42,10 @@ const SUBJECT_FIELDS = [
 const CLASS_FIELDS = [
   { key: "name", aliases: ["class name", "class", "name"] },
   { key: "section", aliases: ["section", "sections", "section name", "section names"] },
+  {
+    key: "strength",
+    aliases: ["strength", "capacity", "class strength", "section strength", "seats"],
+  },
 ];
 const BUS_FIELDS = [
   { key: "busId", aliases: ["bus id", "busid", "vehicle id"] },
@@ -76,7 +80,7 @@ const HEADERS = {
   Staff: ["Full Name", "Email", "Phone", "Gender", "Staff Role", "Username"],
   Students: ["First Name", "Last Name", "Gender", "DOB", "Father Name", "Father Mobile", "Mother Name", "Address", "Session", "Parent Email"],
   Subjects: ["Subject Name", "Code"],
-  Classes: ["Class Name", "Section"],
+  Classes: ["Class Name", "Section", "Strength"],
   Buses: ["Bus ID", "Registration No", "Vehicle Type", "Model", "Capacity", "Fuel Type", "Ownership Type"],
 };
 
@@ -85,7 +89,7 @@ const SAMPLE_ROWS = {
   Staff: [["Sunil Verma", "sunil@school.com", "9876512345", "Male", "librarian", "sunil.verma"]],
   Students: [["Aarav", "Sharma", "Male", "2012-04-10", "Rajesh Sharma", "9876500001", "Priya Sharma", "Indore", "2025-2026", "parent@gmail.com"]],
   Subjects: [["Mathematics", "MATH01"]],
-  Classes: [["Class 1", "A, B"]],
+  Classes: [["Class 1", "A, B", 40]],
   Buses: [["BUS001", "MP09 AB 1234", "Bus", "Tata Starbus", 40, "Diesel", "Owned"]],
 };
 
@@ -113,7 +117,7 @@ const buildWorkbook = (tabKey) => {
       ["Teachers/Staff/Students: a random password is generated and emailed when an email is provided."],
       ["Teachers can log in using Email, Username, or Mobile Number + password."],
       ["Students: Parent login = Father Mobile. Add Parent Email to email parent credentials."],
-      ["Classes: Section is optional; use commas for multiple sections (e.g. A, B). Sections are created and linked to the class automatically."],
+      ["Classes: Section and Strength are optional. Use commas for multiple sections (e.g. A, B). Strength sets each section's capacity (default 40)."],
       ["Buses: Registration No is required. Bus ID is auto-created if blank."],
       ["Rows with missing required fields are skipped and reported."],
     ];
