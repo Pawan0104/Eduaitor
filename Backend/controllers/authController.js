@@ -16,6 +16,14 @@ import {
   normalizeParentUsername,
   toChildSummary,
 } from "../utils/parentChildren.js";
+import {
+  detectIdentifierType,
+  escapeRegex,
+  mobileFlexibleRegex,
+  mobileLookupVariants,
+  normalizeEmail as normalizeIdentityEmail,
+} from "../utils/identityNormalization.js";
+import { createRateLimiter, hashKey } from "../utils/loginRateLimit.js";
 
 const TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days: users stay logged in until they log out
 
@@ -107,7 +115,875 @@ function buildParentSession(activeStudent, children, school, subscribed_modules)
   };
 }
 
+/* ================================================================== *
+ * UNIFIED LOGIN
+ * One endpoint: identifier (mobile/email) + password + loginRole.
+ * Authenticates against the existing account collections; never creates
+ * users or assigns roles.
+ * ================================================================== */
+
+const LOGIN_ROLE_PARENT = "PARENT";
+const LOGIN_ROLE_STUDENT = "STUDENT";
+const LOGIN_ROLE_ADMIN_STAFF = "ADMIN_STAFF";
+
+const LOGIN_RATE_WINDOW_MS =
+  Number(process.env.LOGIN_RATE_WINDOW_MS) || 10 * 60 * 1000;
+const LOGIN_RATE_MAX_IDENTITY =
+  Number(process.env.LOGIN_RATE_MAX_IDENTITY) || 8;
+const LOGIN_RATE_MAX_IP = Number(process.env.LOGIN_RATE_MAX_IP) || 30;
+
+const loginIpLimiter = createRateLimiter({
+  windowMs: LOGIN_RATE_WINDOW_MS,
+  max: LOGIN_RATE_MAX_IP,
+});
+const loginIdentityLimiter = createRateLimiter({
+  windowMs: LOGIN_RATE_WINDOW_MS,
+  max: LOGIN_RATE_MAX_IDENTITY,
+});
+
+const GENERIC_LOGIN_ERROR = "Invalid mobile/email or password.";
+const ROLE_NOT_ASSIGNED_ERROR =
+  "Selected role is not assigned to this account.";
+const ACCOUNT_INACTIVE_ERROR = "Account inactive or suspended.";
+const NO_SCHOOL_ACCESS_ERROR = "No active school access.";
+const SCHOOL_SELECTION_MESSAGE = "Multiple schools available; select a school.";
+const CHILD_SELECTION_MESSAGE = "Select a child to continue.";
+const RATE_LIMIT_ERROR = "Too many login attempts. Please try again later.";
+
+const ROLE_LABELS = {
+  school_admin: "School Admin",
+  teacher_admin: "Teacher",
+  staff_admin: "Staff",
+};
+
+const normalizeLoginRole = (value) => {
+  const v = String(value || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, "_");
+  if (v === LOGIN_ROLE_PARENT) return LOGIN_ROLE_PARENT;
+  if (v === LOGIN_ROLE_STUDENT) return LOGIN_ROLE_STUDENT;
+  if (
+    ["ADMIN_STAFF", "ADMIN", "STAFF", "TEACHER", "SCHOOL_ADMIN"].includes(v)
+  ) {
+    return LOGIN_ROLE_ADMIN_STAFF;
+  }
+  return "";
+};
+
+const loginError = (res, status, message) =>
+  res.status(status).json({ success: false, message });
+
+const loginSuccess = (res, session, message) => {
+  res.cookie?.("token", session.token, cookieOptions);
+  return res.json({
+    success: true,
+    token: session.token,
+    message,
+    data: session.data,
+  });
+};
+
+const loginSelection = (res, selection) =>
+  res.json({
+    success: true,
+    requiresSchoolSelection: true,
+    ...selection,
+  });
+
+const schoolIsActive = (school) => !school?.status || school.status === "Active";
+const studentIsActive = (student) => student?.isActive !== false;
+
+const emailExactRegex = (value) =>
+  new RegExp(`^${escapeRegex(normalizeIdentityEmail(value))}$`, "i");
+
+/**
+ * Build $or conditions for an identifier across legacy field formats.
+ */
+const identityConditions = (
+  identifier,
+  type,
+  { emailFields = [], mobileFields = [], usernameFields = [] } = {},
+) => {
+  const raw = String(identifier || "").trim();
+  if (!raw) return [];
+  const conditions = [];
+
+  if (type === "email") {
+    const rx = emailExactRegex(raw);
+    emailFields.forEach((field) => conditions.push({ [field]: rx }));
+    usernameFields.forEach((field) => conditions.push({ [field]: rx }));
+    return conditions;
+  }
+
+  if (type === "mobile") {
+    const variants = mobileLookupVariants(raw);
+    const flexible = mobileFlexibleRegex(raw);
+    [...mobileFields, ...usernameFields].forEach((field) => {
+      conditions.push({ [field]: { $in: variants } });
+      if (flexible) conditions.push({ [field]: flexible });
+    });
+    return conditions;
+  }
+
+  // Legacy username / student id / staff username.
+  const lower = raw.toLowerCase();
+  usernameFields.forEach((field) => conditions.push({ [field]: raw }));
+  mobileFields.forEach((field) => conditions.push({ [field]: raw }));
+  emailFields.forEach((field) => conditions.push({ [field]: lower }));
+  return conditions;
+};
+
+const parentIdentityConditions = (identifier, type) =>
+  identityConditions(identifier, type, {
+    emailFields: ["fatherEmail", "motherEmail", "guardianEmail"],
+    mobileFields: ["fatherMobile", "motherMobile", "guardianMobile"],
+    usernameFields: ["parentCredentials.username"],
+  });
+
+const studentIdentityConditions = (identifier, type) =>
+  identityConditions(identifier, type, {
+    usernameFields: ["studentCredentials.username"],
+  });
+
+const teacherIdentityConditions = (identifier, type) =>
+  identityConditions(identifier, type, {
+    emailFields: ["email"],
+    mobileFields: ["phone"],
+    usernameFields: ["username"],
+  });
+
+const staffIdentityConditions = (identifier, type) =>
+  identityConditions(identifier, type, {
+    emailFields: ["email"],
+    mobileFields: ["phone"],
+    usernameFields: ["username"],
+  });
+
+let dummyPasswordHashPromise = null;
+const dummyPasswordHash = () =>
+  (dummyPasswordHashPromise ||= bcrypt.hash("unified-login-timing-dummy", 10));
+
+const passwordMatches = async (plain, hash) => {
+  if (!hash) return false;
+  try {
+    return await bcrypt.compare(String(plain || ""), hash);
+  } catch {
+    return false;
+  }
+};
+
+/** Spend the same bcrypt time when no account was found. */
+const burnPasswordCheck = async (plain) => {
+  await passwordMatches(plain, await dummyPasswordHash());
+};
+
+const matchFirstByHash = async (candidates, getHash, password) => {
+  const seen = new Set();
+  for (const candidate of candidates) {
+    const hash = getHash(candidate);
+    if (!hash || seen.has(hash)) continue;
+    seen.add(hash);
+    if (await passwordMatches(password, hash)) return candidate;
+  }
+  return null;
+};
+
+/** Only called after the selected role failed, to distinguish a 403. */
+const passwordMatchesOtherRole = async ({
+  identifier,
+  type,
+  password,
+  selectedRole,
+}) => {
+  const hashes = [];
+
+  if (selectedRole !== LOGIN_ROLE_PARENT) {
+    const conditions = parentIdentityConditions(identifier, type);
+    if (conditions.length) {
+      const rows = await Student.find({ $or: conditions })
+        .select("parentCredentials.password")
+        .limit(25)
+        .lean();
+      rows.forEach((row) => hashes.push(row.parentCredentials?.password));
+    }
+  }
+
+  if (selectedRole !== LOGIN_ROLE_STUDENT) {
+    const conditions = studentIdentityConditions(identifier, type);
+    if (conditions.length) {
+      const rows = await Student.find({ $or: conditions })
+        .select("studentCredentials.password")
+        .limit(25)
+        .lean();
+      rows.forEach((row) => hashes.push(row.studentCredentials?.password));
+    }
+  }
+
+  if (selectedRole !== LOGIN_ROLE_ADMIN_STAFF) {
+    if (type === "email") {
+      const schools = await School.find({
+        admin_email: emailExactRegex(identifier),
+      })
+        .select("admin_password")
+        .limit(25)
+        .lean();
+      schools.forEach((row) => hashes.push(row.admin_password));
+    }
+    const teacherConditions = teacherIdentityConditions(identifier, type);
+    if (teacherConditions.length) {
+      const rows = await Teacher.find({ $or: teacherConditions })
+        .select("password")
+        .limit(25)
+        .lean();
+      rows.forEach((row) => hashes.push(row.password));
+    }
+    const staffConditions = staffIdentityConditions(identifier, type);
+    if (staffConditions.length) {
+      const rows = await Staff.find({ $or: staffConditions })
+        .select("password")
+        .limit(25)
+        .lean();
+      rows.forEach((row) => hashes.push(row.password));
+    }
+  }
+
+  const unique = [...new Set(hashes.filter(Boolean))].slice(0, 25);
+  for (const hash of unique) {
+    if (await passwordMatches(password, hash)) return true;
+  }
+  return false;
+};
+
+const issueStudentSession = (student, school) => {
+  const name = `${student.firstName || ""} ${student.lastName || ""}`.trim();
+  const token = generateToken({
+    role: "student_admin",
+    loginAs: "student",
+    username: student.studentCredentials?.username,
+    school_id: student.schoolId,
+    student_id: student._id,
+    name,
+    _id: student._id,
+  });
+  return {
+    token,
+    data: {
+      role: "student_admin",
+      loginAs: "student",
+      student_id: student._id,
+      name,
+      username: student.studentCredentials?.username,
+      school_id: student.schoolId,
+      school_name: school?.school_name || null,
+      school_logo: school?.school_logo || null,
+      firstTimeLogin: student.studentCredentials?.firstTimeLogin,
+      subscribed_modules: school?.subscribed_modules || [],
+      photo_url: student.documents?.studentPhoto?.url || null,
+    },
+  };
+};
+
+const issueSchoolAdminSession = async (school) => {
+  const moduleCtx = {
+    userEmail: school.admin_email,
+    role: "school_admin",
+  };
+  const healedSchool = await ensureDefaultSchoolModules(
+    school.toObject?.() || school,
+    moduleCtx,
+  );
+  const subscribed_modules = resolveSubscribedModules(healedSchool, moduleCtx);
+
+  const token = generateToken({
+    role: "school_admin",
+    email: school.admin_email,
+    school_id: school._id,
+    name: school.school_name,
+    id: school._id,
+  });
+  return {
+    token,
+    data: {
+      role: "school_admin",
+      school_id: school._id,
+      school_name: school.school_name,
+      school_logo: school.school_logo || null,
+      email: school.admin_email,
+      name: school.school_name,
+      subscribed_modules,
+      firstTimeLogin: school.firstTimeLogin ?? false,
+    },
+  };
+};
+
+const issueTeacherSession = async (teacher) => {
+  const school = await School.findById(teacher.schoolId).select(
+    "subscribed_modules admin_email school_name school_logo",
+  );
+
+  const moduleCtx = { userEmail: teacher.email, role: "teacher_admin" };
+  const healed = await ensureDefaultSchoolModules(
+    school?.toObject?.() || school,
+    moduleCtx,
+  );
+  const subscribed_modules = resolveSubscribedModules(healed, moduleCtx);
+
+  let customRoleName = null;
+  if (teacher.customRoleId) {
+    const roleDoc = await SchoolStaffRole.findById(teacher.customRoleId)
+      .select("name")
+      .lean();
+    customRoleName = roleDoc?.name || null;
+  }
+
+  const token = generateToken({
+    role: "teacher_admin",
+    email: teacher.email,
+    school_id: teacher.schoolId,
+    teacher_id: teacher._id,
+    name: teacher.fullName,
+    _id: teacher._id,
+  });
+
+  return {
+    token,
+    data: {
+      role: "teacher_admin",
+      teacher_id: teacher._id,
+      name: teacher.fullName,
+      email: teacher.email,
+      school_id: teacher.schoolId,
+      school_name: school?.school_name || null,
+      school_logo: school?.school_logo || null,
+      customRoleId: teacher.customRoleId || null,
+      customRoleName,
+      permissions: teacher.permissions || [],
+      submodulePermissions: teacher.submodulePermissions || [],
+      subscribed_modules,
+      photo_url: teacher.photo?.url || null,
+      firstTimeLogin: teacher.firstTimeLogin ?? false,
+    },
+  };
+};
+
+const issueStaffSession = async (staff) => {
+  const school = await School.findById(staff.schoolId).select(
+    "subscribed_modules school_name school_logo status",
+  );
+  const token = generateToken({
+    role: "staff_admin",
+    email: staff.email,
+    school_id: staff.schoolId,
+    staff_id: staff._id,
+    name: staff.fullName,
+    _id: staff._id,
+  });
+  return {
+    token,
+    data: {
+      role: "staff_admin",
+      staff_id: staff._id,
+      name: staff.fullName,
+      email: staff.email,
+      school_id: staff.schoolId,
+      school_name: school?.school_name || null,
+      school_logo: school?.school_logo || null,
+      staffRole: staff.staffRole,
+      staffRoleCustom: staff.staffRoleCustom,
+      customRoleId: staff.customRoleId || null,
+      firstTimeLogin: staff.firstTimeLogin,
+      permissions: staff.permissions,
+      submodulePermissions: staff.submodulePermissions || [],
+      subscribed_modules: school?.subscribed_modules || [],
+      photo_url: staff.photo?.url || null,
+    },
+  };
+};
+
+async function verifyParentLogin({
+  identifier,
+  type,
+  password,
+  schoolId,
+  childId,
+}) {
+  const conditions = parentIdentityConditions(identifier, type);
+  const candidates = conditions.length
+    ? await Student.find({ $or: conditions })
+        .populate("classId", "name className")
+        .populate("sectionId", "name sectionName")
+        .select(
+          "firstName lastName rollNo studentId classId sectionId documents.studentPhoto parentCredentials schoolId isActive",
+        )
+        .limit(40)
+    : [];
+
+  const matched = await matchFirstByHash(
+    candidates,
+    (c) => c.parentCredentials?.password,
+    password,
+  );
+  if (!matched) {
+    await burnPasswordCheck(password);
+    return { ok: false, reason: "invalid" };
+  }
+
+  const parentUsername = normalizeParentUsername(
+    matched.parentCredentials?.username,
+  );
+  let childrenRaw = parentUsername
+    ? await findChildrenByParentUsernameAllSchools(parentUsername)
+    : [];
+  // Only group children that share the verified password hash. This keeps
+  // unrelated families that happen to reuse a mobile number from being merged.
+  const matchedHash = matched.parentCredentials?.password;
+  childrenRaw = childrenRaw.filter(
+    (c) =>
+      String(c._id) === String(matched._id) ||
+      (matchedHash && c.parentCredentials?.password === matchedHash),
+  );
+  if (!childrenRaw.some((c) => String(c._id) === String(matched._id))) {
+    childrenRaw = [matched, ...childrenRaw];
+  }
+
+  const activeStudents = childrenRaw.filter(studentIsActive);
+  if (!activeStudents.length) {
+    return {
+      ok: false,
+      reason: matched.isActive === false ? "inactive" : "no_school",
+    };
+  }
+
+  const schoolIds = [
+    ...new Set(activeStudents.map((c) => String(c.schoolId || "")).filter(Boolean)),
+  ];
+  const schools = await School.find({ _id: { $in: schoolIds } })
+    .select("school_name school_logo status subscribed_modules")
+    .lean();
+  const byId = new Map(
+    schools.filter(schoolIsActive).map((s) => [String(s._id), s]),
+  );
+  const children = activeStudents.filter((c) => byId.has(String(c.schoolId)));
+  if (!children.length) return { ok: false, reason: "no_school" };
+
+  const groups = new Map();
+  for (const child of children) {
+    const sid = String(child.schoolId);
+    if (!groups.has(sid)) groups.set(sid, []);
+    groups.get(sid).push(child);
+  }
+
+  const wantedSchool =
+    schoolId && groups.has(String(schoolId)) ? String(schoolId) : "";
+  if (schoolId && !wantedSchool) return { ok: false, reason: "no_school" };
+
+  if (!wantedSchool && groups.size > 1) {
+    return {
+      ok: false,
+      selection: {
+        selectionType: "school",
+        loginRole: LOGIN_ROLE_PARENT,
+        message: SCHOOL_SELECTION_MESSAGE,
+        schools: [...groups.entries()].map(([id, kids]) => {
+          const school = byId.get(id);
+          return {
+            schoolId: id,
+            schoolName: school?.school_name || "School",
+            schoolLogo: school?.school_logo || null,
+            childCount: kids.length,
+            children: kids.map(toChildSummary).filter(Boolean),
+          };
+        }),
+      },
+    };
+  }
+
+  const chosenSchoolId = wantedSchool || [...groups.keys()][0];
+  const kids = groups.get(chosenSchoolId) || [];
+  let active = null;
+
+  if (childId) {
+    active = kids.find((k) => String(k._id) === String(childId)) || null;
+    if (!active) return { ok: false, reason: "no_school" };
+  } else if (kids.length > 1) {
+    return {
+      ok: false,
+      selection: {
+        selectionType: "child",
+        loginRole: LOGIN_ROLE_PARENT,
+        schoolId: chosenSchoolId,
+        schoolName: byId.get(chosenSchoolId)?.school_name || "School",
+        message: CHILD_SELECTION_MESSAGE,
+        children: kids.map(toChildSummary).filter(Boolean),
+      },
+    };
+  } else {
+    active = kids[0];
+  }
+
+  const school = byId.get(chosenSchoolId);
+  const session = buildParentSession(
+    active,
+    children,
+    school,
+    school?.subscribed_modules || [],
+  );
+  return { ok: true, session };
+}
+
+async function verifyStudentLogin({ identifier, type, password, schoolId }) {
+  const conditions = studentIdentityConditions(identifier, type);
+  const candidates = conditions.length
+    ? await Student.find({ $or: conditions })
+        .populate("classId", "name className")
+        .populate("sectionId", "name sectionName")
+        .select(
+          "firstName lastName classId sectionId documents.studentPhoto studentCredentials schoolId isActive",
+        )
+        .limit(40)
+    : [];
+
+  const matched = await matchFirstByHash(
+    candidates,
+    (c) => c.studentCredentials?.password,
+    password,
+  );
+  if (!matched) {
+    await burnPasswordCheck(password);
+    return { ok: false, reason: "invalid" };
+  }
+  if (!studentIsActive(matched)) return { ok: false, reason: "inactive" };
+
+  const verifiedHash = matched.studentCredentials.password;
+  const verified = candidates.filter(
+    (c) =>
+      c.studentCredentials?.password === verifiedHash && studentIsActive(c),
+  );
+  const schoolIds = [
+    ...new Set(verified.map((s) => String(s.schoolId || "")).filter(Boolean)),
+  ];
+  const schools = await School.find({ _id: { $in: schoolIds } })
+    .select("school_name school_logo status subscribed_modules")
+    .lean();
+  const byId = new Map(
+    schools.filter(schoolIsActive).map((s) => [String(s._id), s]),
+  );
+  const active = verified.filter((s) => byId.has(String(s.schoolId)));
+  if (!active.length) return { ok: false, reason: "no_school" };
+
+  const bySchool = new Map();
+  for (const s of active) {
+    const sid = String(s.schoolId);
+    if (!bySchool.has(sid)) bySchool.set(sid, s);
+  }
+
+  if (schoolId) {
+    const chosen = bySchool.get(String(schoolId));
+    if (!chosen) return { ok: false, reason: "no_school" };
+    return {
+      ok: true,
+      session: issueStudentSession(chosen, byId.get(String(schoolId))),
+    };
+  }
+
+  if (bySchool.size > 1) {
+    return {
+      ok: false,
+      selection: {
+        selectionType: "school",
+        loginRole: LOGIN_ROLE_STUDENT,
+        message: SCHOOL_SELECTION_MESSAGE,
+        schools: [...bySchool.keys()].map((id) => ({
+          schoolId: id,
+          schoolName: byId.get(id)?.school_name || "School",
+          schoolLogo: byId.get(id)?.school_logo || null,
+        })),
+      },
+    };
+  }
+
+  const only = [...bySchool.values()][0];
+  return {
+    ok: true,
+    session: issueStudentSession(only, byId.get(String(only.schoolId))),
+  };
+}
+
+async function verifyAdminStaffLogin({
+  identifier,
+  type,
+  password,
+  schoolId,
+  workspaceRole,
+}) {
+  const normalizedEmail =
+    type === "email" ? normalizeIdentityEmail(identifier) : "";
+  const superEmail = normalizeIdentityEmail(process.env.SUPER_ADMIN_EMAIL);
+  if (
+    normalizedEmail &&
+    superEmail &&
+    normalizedEmail === superEmail &&
+    password === process.env.SUPER_ADMIN_PASSWORD
+  ) {
+    const token = generateToken({
+      role: "super_admin",
+      email: process.env.SUPER_ADMIN_EMAIL,
+    });
+    return {
+      ok: true,
+      session: {
+        token,
+        data: {
+          role: "super_admin",
+          email: process.env.SUPER_ADMIN_EMAIL,
+          name: "Super Admin",
+        },
+      },
+    };
+  }
+
+  const matches = [];
+  let sawInactiveAccount = false;
+  let sawNoSchool = false;
+
+  if (type === "email") {
+    const schools = await School.find({
+      admin_email: emailExactRegex(identifier),
+    })
+      .select(
+        "school_name school_logo status admin_email admin_password subscribed_modules firstTimeLogin",
+      )
+      .limit(25);
+    for (const school of schools) {
+      if (!(await passwordMatches(password, school.admin_password))) continue;
+      if (!schoolIsActive(school)) {
+        sawNoSchool = true;
+        continue;
+      }
+      matches.push({
+        role: "school_admin",
+        schoolId: String(school._id),
+        schoolName: school.school_name,
+        schoolLogo: school.school_logo || null,
+        record: school,
+      });
+    }
+  }
+
+  const teacherConditions = teacherIdentityConditions(identifier, type);
+  if (teacherConditions.length) {
+    const teachers = await Teacher.find({ $or: teacherConditions })
+      .select(
+        "fullName email phone username password schoolId status customRoleId permissions submodulePermissions photo firstTimeLogin",
+      )
+      .limit(25);
+    for (const teacher of teachers) {
+      if (!(await passwordMatches(password, teacher.password))) continue;
+      if (teacher.status === "Inactive") {
+        sawInactiveAccount = true;
+        continue;
+      }
+      const school = await School.findById(teacher.schoolId)
+        .select("school_name school_logo status subscribed_modules")
+        .lean();
+      if (!school || !schoolIsActive(school)) {
+        sawNoSchool = true;
+        continue;
+      }
+      matches.push({
+        role: "teacher_admin",
+        schoolId: String(teacher.schoolId),
+        schoolName: school.school_name,
+        schoolLogo: school.school_logo || null,
+        record: teacher,
+      });
+    }
+  }
+
+  const staffConditions = staffIdentityConditions(identifier, type);
+  if (staffConditions.length) {
+    const staffList = await Staff.find({ $or: staffConditions })
+      .select(
+        "fullName email phone username password schoolId status staffRole staffRoleCustom customRoleId permissions submodulePermissions photo firstTimeLogin",
+      )
+      .limit(25);
+    for (const staffMember of staffList) {
+      if (!(await passwordMatches(password, staffMember.password))) continue;
+      if (staffMember.status === "Inactive") {
+        sawInactiveAccount = true;
+        continue;
+      }
+      const school = await School.findById(staffMember.schoolId)
+        .select("school_name school_logo status subscribed_modules")
+        .lean();
+      if (!school || !schoolIsActive(school)) {
+        sawNoSchool = true;
+        continue;
+      }
+      matches.push({
+        role: "staff_admin",
+        schoolId: String(staffMember.schoolId),
+        schoolName: school.school_name,
+        schoolLogo: school.school_logo || null,
+        record: staffMember,
+      });
+    }
+  }
+
+  if (!matches.length) {
+    if (sawInactiveAccount) return { ok: false, reason: "inactive" };
+    if (sawNoSchool) return { ok: false, reason: "no_school" };
+    await burnPasswordCheck(password);
+    return { ok: false, reason: "invalid" };
+  }
+
+  const unique = new Map();
+  for (const m of matches) unique.set(`${m.schoolId}:${m.role}`, m);
+  let list = [...unique.values()];
+
+  if (schoolId) {
+    list = list.filter((m) => m.schoolId === String(schoolId));
+    if (!list.length) return { ok: false, reason: "no_school" };
+  }
+  if (workspaceRole) {
+    list = list.filter((m) => m.role === String(workspaceRole));
+    if (!list.length) return { ok: false, reason: "no_school" };
+  }
+
+  if (list.length > 1) {
+    return {
+      ok: false,
+      selection: {
+        selectionType: "school",
+        loginRole: LOGIN_ROLE_ADMIN_STAFF,
+        message: SCHOOL_SELECTION_MESSAGE,
+        schools: list.map((m) => ({
+          schoolId: m.schoolId,
+          schoolName: m.schoolName,
+          schoolLogo: m.schoolLogo,
+          workspaceRole: m.role,
+          roleLabel: ROLE_LABELS[m.role] || m.role,
+        })),
+      },
+    };
+  }
+
+  const chosen = list[0];
+  if (chosen.role === "school_admin") {
+    return { ok: true, session: await issueSchoolAdminSession(chosen.record) };
+  }
+  if (chosen.role === "teacher_admin") {
+    return { ok: true, session: await issueTeacherSession(chosen.record) };
+  }
+  return { ok: true, session: await issueStaffSession(chosen.record) };
+}
+
+async function unifiedLogin(req, res) {
+  try {
+    const identifier = String(req.body?.identifier || "").trim();
+    const password = String(req.body?.password || "");
+    const loginRole = normalizeLoginRole(req.body?.loginRole);
+    const schoolId = req.body?.schoolId ? String(req.body.schoolId) : "";
+    const childId = req.body?.childId ? String(req.body.childId) : "";
+    const workspaceRole = req.body?.workspaceRole
+      ? String(req.body.workspaceRole)
+      : "";
+
+    if (!loginRole) {
+      return loginError(
+        res,
+        400,
+        "Select a login role: Parent, Student or Admin/Staff.",
+      );
+    }
+    if (!identifier) {
+      return loginError(
+        res,
+        400,
+        "Enter your registered mobile number or email address.",
+      );
+    }
+    if (!password) return loginError(res, 400, "Enter your password.");
+
+    const ip = String(
+      req.ip ||
+        req.socket?.remoteAddress ||
+        req.headers?.["x-forwarded-for"] ||
+        "unknown",
+    );
+    const ipKey = `ip:${hashKey(ip)}`;
+    const identityKey = `id:${hashKey(identifier.toLowerCase())}`;
+    const ipState = loginIpLimiter.hit(ipKey);
+    const identityState = loginIdentityLimiter.hit(identityKey);
+    const limited = ipState.limited ? ipState : identityState.limited;
+    if (limited) {
+      res.setHeader?.("Retry-After", String(limited.retryAfterSec || 60));
+      return loginError(res, 429, RATE_LIMIT_ERROR);
+    }
+
+    const type = detectIdentifierType(identifier);
+    let outcome;
+    if (loginRole === LOGIN_ROLE_PARENT) {
+      outcome = await verifyParentLogin({
+        identifier,
+        type,
+        password,
+        schoolId,
+        childId,
+      });
+    } else if (loginRole === LOGIN_ROLE_STUDENT) {
+      outcome = await verifyStudentLogin({
+        identifier,
+        type,
+        password,
+        schoolId,
+      });
+    } else {
+      outcome = await verifyAdminStaffLogin({
+        identifier,
+        type,
+        password,
+        schoolId,
+        workspaceRole,
+      });
+    }
+
+    if (outcome.ok) {
+      loginIdentityLimiter.reset(identityKey);
+      return loginSuccess(res, outcome.session, "Login successful");
+    }
+    if (outcome.selection) return loginSelection(res, outcome.selection);
+    if (outcome.reason === "inactive") {
+      return loginError(res, 403, ACCOUNT_INACTIVE_ERROR);
+    }
+    if (outcome.reason === "no_school") {
+      return loginError(res, 403, NO_SCHOOL_ACCESS_ERROR);
+    }
+
+    const otherRole = await passwordMatchesOtherRole({
+      identifier,
+      type,
+      password,
+      selectedRole: loginRole,
+    });
+    if (otherRole) return loginError(res, 403, ROLE_NOT_ASSIGNED_ERROR);
+    return loginError(res, 401, GENERIC_LOGIN_ERROR);
+  } catch (err) {
+    // Never log identifiers, passwords, hashes or tokens.
+    console.error("[unifiedLogin] failed:", err?.name || "Error");
+    return loginError(
+      res,
+      500,
+      "Unable to sign in right now. Please try again.",
+    );
+  }
+}
+
 export const loginUser = async (req, res) => {
+  if (req.body?.loginRole || req.body?.identifier) {
+    return unifiedLogin(req, res);
+  }
   try {
     const { email, password } = req.body;
     const loginEmail = email?.trim().toLowerCase();

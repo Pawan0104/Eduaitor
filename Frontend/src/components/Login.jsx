@@ -5,10 +5,10 @@ import { useNavigate, useLocation, Link } from "react-router-dom";
 import {
   FaUserShield,
   FaUserGraduate,
+  FaUserFriends,
   FaLock,
   FaEye,
   FaEyeSlash,
-  FaMobileAlt,
   FaArrowLeft,
   FaSchool,
   FaChevronRight,
@@ -28,12 +28,44 @@ import {
   unlockWithBiometric,
 } from "../utils/biometricAuth";
 
+const ROLE_OPTIONS = [
+  {
+    key: "parent",
+    loginRole: "PARENT",
+    portal: "parent",
+    labelKey: "login.modeParent",
+    fallback: "Parent",
+    titleKey: "login.parentMobileTitle",
+    titleFallback: "Parent login",
+    icon: FaUserFriends,
+  },
+  {
+    key: "student",
+    loginRole: "STUDENT",
+    portal: "student",
+    labelKey: "login.modeStudent",
+    fallback: "Student",
+    titleKey: "login.studentTitle",
+    titleFallback: "Student login",
+    icon: FaUserGraduate,
+  },
+  {
+    key: "admin",
+    loginRole: "ADMIN_STAFF",
+    portal: "staff",
+    labelKey: "login.modeOther",
+    fallback: "Admin / Staff",
+    titleKey: "login.title",
+    titleFallback: "Admin / Staff login",
+    icon: FaUserShield,
+  },
+];
+
 function ForgotPasswordLink({ t }) {
   return (
     <div className="flex justify-end">
       <Link
         to="/forgot-password"
-        reloadDocument={false}
         className="text-sm font-medium text-[rgb(var(--primary))] hover:underline"
       >
         {t("login.forgotPassword", "Forgot password?")}
@@ -56,15 +88,14 @@ function childCountLabel(count, t) {
 }
 
 export default function Login() {
-  const [mode, setMode] = useState("other"); // "parent" | "student" | "other"
-  const [parentStep, setParentStep] = useState("mobile"); // mobile | school | password
-  const [mobile, setMobile] = useState("");
-  const [schools, setSchools] = useState([]);
-  const [selectedSchool, setSelectedSchool] = useState(null);
-  const [form, setForm] = useState({ email: "", password: "" });
+  const [role, setRole] = useState("parent");
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [selection, setSelection] = useState(null);
+  const [expandedSchool, setExpandedSchool] = useState("");
   const [bioAvailable, setBioAvailable] = useState(false);
   const [bioReady, setBioReady] = useState(false);
   const [bioType, setBioType] = useState(0);
@@ -73,6 +104,9 @@ export default function Login() {
   const location = useLocation();
   const { fetchUser, setUser } = useAuth();
   const { t } = useLanguage();
+
+  const option = ROLE_OPTIONS.find((r) => r.key === role) || ROLE_OPTIONS[0];
+  const RoleIcon = option.icon;
 
   useEffect(() => {
     let cancelled = false;
@@ -98,12 +132,12 @@ export default function Login() {
 
   const maybeOfferBiometric = async ({
     username,
-    password,
+    password: pass,
     portal,
     schoolId,
-    mode: loginMode,
+    mode,
   }) => {
-    if (!isNativeApp() || !bioAvailable || !username || !password) return;
+    if (!isNativeApp() || !bioAvailable || !username || !pass) return;
     const already = await getBiometricAvailability();
     if (already.hasCredentials) return;
     const ok = window.confirm(
@@ -116,10 +150,10 @@ export default function Login() {
     try {
       await enableBiometricLogin({
         username,
-        password,
+        password: pass,
         portal,
         schoolId,
-        mode: loginMode,
+        mode,
       });
       await refreshBiometricStatus();
       toast.success(
@@ -133,33 +167,20 @@ export default function Login() {
     }
   };
 
-  const resetParentFlow = () => {
-    setParentStep("mobile");
-    setSchools([]);
-    setSelectedSchool(null);
-    setForm((prev) => ({ ...prev, password: "" }));
+  const switchRole = (next) => {
+    if (next === role) return;
+    setRole(next);
+    setPassword("");
     setError("");
-  };
-
-  const switchMode = (next) => {
-    setMode(next);
-    setError("");
+    setSelection(null);
+    setExpandedSchool("");
     setShowPassword(false);
-    if (next === "parent") resetParentFlow();
-    else {
-      setForm({ email: "", password: "" });
-      resetParentFlow();
-    }
-  };
-
-  const handleChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
   };
 
   const finishLogin = async (res, credentialCtx = null) => {
     if (res.data?.token) setAuthToken(res.data.token);
 
-    const role = res.data.data.role;
+    const nextRole = res.data.data.role;
     const loginAs = res.data.data.loginAs;
 
     if (res.data?.data) setUser(res.data.data);
@@ -179,9 +200,9 @@ export default function Login() {
         ? intended
         : null;
 
-    const dest = safeIntended || homePathForRole(role, loginAs);
+    const dest = safeIntended || homePathForRole(nextRole, loginAs);
     navigate(dest, { replace: true });
-    toast.success(t("login.success"));
+    toast.success(t("login.success", "Login successful"));
   };
 
   const handleBiometricLogin = async () => {
@@ -206,7 +227,6 @@ export default function Login() {
       if (/cancel|dismiss|user cancel/i.test(String(msg))) return;
       setError(msg);
       toast.error(msg);
-      // Stale password — clear vault so user can re-enroll after password login
       if (err?.response?.status === 401 || err?.response?.status === 403) {
         try {
           await disableBiometricLogin();
@@ -221,7 +241,12 @@ export default function Login() {
   };
 
   const handleDisableBiometric = async () => {
-    if (!window.confirm("Remove biometric login from this device? This cannot be undone.")) return;
+    if (
+      !window.confirm(
+        "Remove biometric login from this device? This cannot be undone.",
+      )
+    )
+      return;
     try {
       await disableBiometricLogin();
       await refreshBiometricStatus();
@@ -235,8 +260,7 @@ export default function Login() {
 
   const mapLoginError = (err) => {
     const rawMsg = String(err?.message || "");
-    const isTimeout =
-      err?.code === "ECONNABORTED" || /timeout/i.test(rawMsg);
+    const isTimeout = err?.code === "ECONNABORTED" || /timeout/i.test(rawMsg);
     const isNetwork =
       !err?.response &&
       (/Network/i.test(rawMsg) ||
@@ -248,110 +272,51 @@ export default function Login() {
       (isTimeout
         ? "API is waking up (Render cold start). Wait ~30s and try again."
         : isNetwork
-          ? "Cannot reach API. If Render just woke up, wait ~30s and retry. Also confirm you are on https://eduaitor.com (or an allowed CLIENT_URLS origin)."
-          : "Invalid credentials")
+          ? "Cannot reach API. If Render just woke up, wait ~30s and retry."
+          : "Invalid mobile/email or password.")
     );
   };
 
-  const handleOtherSubmit = async (e) => {
-    e.preventDefault();
-
-    try {
-      setLoading(true);
-      setError("");
-
-      const res = await api.post(`/auth/login`, {
-        email: form.email.trim(),
-        password: form.password,
-        portal: "staff",
-      });
-
-      await finishLogin(res, {
-        username: form.email.trim(),
-        password: form.password,
-        portal: "staff",
-        mode: "other",
-      });
-    } catch (err) {
-      const backendMessage = mapLoginError(err);
-      setError(backendMessage);
-      toast.error(
-        backendMessage === "Invalid credentials"
-          ? t("login.failed")
-          : backendMessage,
+  const submitLogin = async (extra = {}) => {
+    if (!identifier.trim()) {
+      setError(
+        t(
+          "login.identifierRequired",
+          "Enter your registered mobile number or email address.",
+        ),
       );
-    } finally {
-      setLoading(false);
+      return;
     }
-  };
-
-  const handleStudentSubmit = async (e) => {
-    e.preventDefault();
-
-    try {
-      setLoading(true);
-      setError("");
-
-      const res = await api.post(`/auth/login`, {
-        email: form.email.trim(),
-        password: form.password,
-        portal: "student",
-      });
-
-      await finishLogin(res, {
-        username: form.email.trim(),
-        password: form.password,
-        portal: "student",
-        mode: "student",
-      });
-    } catch (err) {
-      const backendMessage = mapLoginError(err);
-      setError(backendMessage);
-      toast.error(
-        backendMessage === "Invalid credentials"
-          ? t("login.failed")
-          : backendMessage,
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleMobileContinue = async (e) => {
-    e.preventDefault();
-    const value = mobile.trim();
-    if (!value) {
-      setError(t("login.mobilePlaceholder", "Mobile number"));
+    if (!password) {
+      setError(t("login.passwordRequired", "Enter your password."));
       return;
     }
 
     try {
       setLoading(true);
       setError("");
-      const res = await api.post("/auth/parent/lookup", { mobile: value });
-      const list = Array.isArray(res.data?.schools) ? res.data.schools : [];
-      const resolvedMobile = res.data?.mobile || value;
-      setMobile(resolvedMobile);
-      setSchools(list);
 
-      if (list.length === 0) {
-        setError(
-          t("login.mobileNotFound", "No parent account found for this mobile"),
-        );
+      const res = await api.post(`/auth/login`, {
+        identifier: identifier.trim(),
+        password,
+        loginRole: option.loginRole,
+        ...extra,
+      });
+
+      if (res.data?.requiresSchoolSelection) {
+        setSelection(res.data);
+        setExpandedSchool("");
         return;
       }
 
-      if (list.length === 1) {
-        setSelectedSchool(list[0]);
-        setParentStep("password");
-      } else {
-        setSelectedSchool(null);
-        setParentStep("school");
-      }
+      await finishLogin(res, {
+        username: identifier.trim(),
+        password,
+        portal: option.portal,
+        mode: role,
+      });
     } catch (err) {
-      const msg =
-        err?.response?.data?.message ||
-        t("login.mobileNotFound", "No parent account found for this mobile");
+      const msg = mapLoginError(err);
       setError(msg);
       toast.error(msg);
     } finally {
@@ -359,59 +324,39 @@ export default function Login() {
     }
   };
 
-  const handleSelectSchool = (school) => {
-    setSelectedSchool(school);
-    setForm((prev) => ({ ...prev, password: "" }));
-    setError("");
-    setParentStep("password");
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    submitLogin();
   };
 
-  const handleParentLogin = async (e) => {
-    e.preventDefault();
-    if (!selectedSchool?.schoolId) {
-      setError(t("login.chooseSchool", "Choose your school"));
+  const resetSelection = () => {
+    setSelection(null);
+    setExpandedSchool("");
+    setError("");
+  };
+
+  const chooseSchool = (school) => {
+    if (role === "parent" && (school.children?.length || 0) > 1) {
+      setExpandedSchool(school.schoolId);
       return;
     }
+    submitLogin({
+      schoolId: school.schoolId,
+      ...(school.workspaceRole ? { workspaceRole: school.workspaceRole } : {}),
+    });
+  };
 
-    try {
-      setLoading(true);
-      setError("");
-
-      const res = await api.post(`/auth/login`, {
-        email: mobile.trim(),
-        password: form.password,
-        schoolId: selectedSchool.schoolId,
-        portal: "parent",
-      });
-
-      await finishLogin(res, {
-        username: mobile.trim(),
-        password: form.password,
-        portal: "parent",
-        schoolId: selectedSchool.schoolId,
-        mode: "parent",
-      });
-    } catch (err) {
-      const backendMessage = mapLoginError(err);
-      setError(backendMessage);
-      toast.error(
-        backendMessage === "Invalid credentials"
-          ? t("login.failed")
-          : backendMessage,
-      );
-    } finally {
-      setLoading(false);
-    }
+  const chooseChild = (school, child) => {
+    submitLogin({ schoolId: school.schoolId, childId: child._id });
   };
 
   const brandPanelLogo =
-    mode === "parent" && parentStep === "password" && selectedSchool?.school_logo
-      ? selectedSchool.school_logo
+    selection?.schools?.length === 1 && selection.schools[0].schoolLogo
+      ? selection.schools[0].schoolLogo
       : logo;
-
   const brandPanelTitle =
-    mode === "parent" && parentStep === "password" && selectedSchool
-      ? selectedSchool.school_name
+    selection?.schools?.length === 1
+      ? selection.schools[0].schoolName
       : "Eduaitor";
 
   return (
@@ -423,9 +368,9 @@ export default function Login() {
           alt={brandPanelTitle}
         />
         <p className="mt-4 text-sm font-semibold text-[rgb(var(--text-muted))]">
-          {mode === "parent" && parentStep === "password" && selectedSchool
-            ? selectedSchool.school_name
-            : t("brand.tagline", "Smarter Schools. Stronger Students.")}
+          {brandPanelTitle === "Eduaitor"
+            ? t("brand.tagline", "Smarter Schools. Stronger Students.")
+            : brandPanelTitle}
         </p>
       </div>
 
@@ -433,7 +378,6 @@ export default function Login() {
         <div className="login-card w-full max-w-md p-8">
           <LanguageSwitcher variant="login" />
 
-          {/* Mobile-only: show Eduaitor logo on the login screen */}
           <div className="mb-4 flex items-center justify-center md:hidden">
             <img
               src={logo}
@@ -442,48 +386,34 @@ export default function Login() {
             />
           </div>
 
-          {/* Mode toggle */}
-          <div className="mb-6 grid grid-cols-3 gap-1 rounded-xl bg-[rgb(var(--bg))] p-1">
-            <button
-              type="button"
-              onClick={() => switchMode("parent")}
-              className={`rounded-lg py-2.5 text-xs sm:text-sm font-semibold transition ${
-                mode === "parent"
-                  ? "bg-[rgb(var(--primary))] text-white shadow"
-                  : "text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text))]"
-              }`}
-            >
-              {t("login.modeParent", "Parent")}
-            </button>
-            <button
-              type="button"
-              onClick={() => switchMode("student")}
-              className={`rounded-lg py-2.5 text-xs sm:text-sm font-semibold transition ${
-                mode === "student"
-                  ? "bg-[rgb(var(--primary))] text-white shadow"
-                  : "text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text))]"
-              }`}
-            >
-              {t("login.modeStudent", "Student")}
-            </button>
-            <button
-              type="button"
-              onClick={() => switchMode("other")}
-              className={`rounded-lg py-2.5 text-xs sm:text-sm font-semibold transition ${
-                mode === "other"
-                  ? "bg-[rgb(var(--primary))] text-white shadow"
-                  : "text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text))]"
-              }`}
-            >
-              {t("login.modeOther", "Staff / Admin")}
-            </button>
-          </div>
+          {!selection && (
+            <div className="mb-6 grid grid-cols-3 gap-1 rounded-xl bg-[rgb(var(--bg))] p-1">
+              {ROLE_OPTIONS.map((r) => {
+                const Icon = r.icon;
+                return (
+                  <button
+                    key={r.key}
+                    type="button"
+                    onClick={() => switchRole(r.key)}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg px-1 py-2.5 text-xs font-semibold transition sm:text-sm ${
+                      role === r.key
+                        ? "bg-[rgb(var(--primary))] text-white shadow"
+                        : "text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text))]"
+                    }`}
+                  >
+                    <Icon className="shrink-0" />
+                    {t(r.labelKey, r.fallback)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {error && (
             <p className="mb-4 text-center text-sm text-red-500">{error}</p>
           )}
 
-          {bioReady && (
+          {!selection && bioReady && (
             <div className="mb-6 space-y-2">
               <button
                 type="button"
@@ -514,218 +444,11 @@ export default function Login() {
             </div>
           )}
 
-          {/* Student form */}
-          {mode === "student" && (
-            <>
-              <div className="mb-8 text-center">
-                <FaUserGraduate className="mx-auto mb-3 text-4xl text-[rgb(var(--primary))]" />
-                <h2 className="mb-2 text-3xl font-bold text-[rgb(var(--text))]">
-                  {t("login.studentTitle", "Student Login")}
-                </h2>
-                <p className="text-sm text-[rgb(var(--text-muted))]">
-                  {t(
-                    "login.studentSubtitle",
-                    "Use your student ID / username and password",
-                  )}
-                </p>
-              </div>
-
-              <form onSubmit={handleStudentSubmit} className="space-y-5">
-                <div className="relative">
-                  <FaUserGraduate className="pointer-events-none absolute top-1/2 left-4 z-10 -translate-y-1/2 text-[rgb(var(--text-muted))]" />
-                  <input
-                    name="email"
-                    placeholder={t(
-                      "login.studentUsernamePlaceholder",
-                      "Student ID / Username",
-                    )}
-                    value={form.email}
-                    onChange={handleChange}
-                    required
-                    autoComplete="username"
-                    className="input !pl-12"
-                  />
-                </div>
-
-                <div className="relative">
-                  <FaLock className="pointer-events-none absolute top-1/2 left-4 z-10 -translate-y-1/2 text-[rgb(var(--text-muted))]" />
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    name="password"
-                    placeholder={t("login.passwordPlaceholder")}
-                    value={form.password}
-                    onChange={handleChange}
-                    required
-                    autoComplete="current-password"
-                    className="input !pl-12 !pr-12"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute top-1/2 right-3 z-10 -translate-y-1/2 cursor-pointer p-1 text-[rgb(var(--text-muted))]"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                  >
-                    {showPassword ? <FaEyeSlash /> : <FaEye />}
-                  </button>
-                </div>
-
-                <ForgotPasswordLink t={t} />
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className={`w-full py-3 rounded-xl font-semibold shadow-md transition ${
-                    loading
-                      ? "cursor-not-allowed bg-gray-400 text-white"
-                      : "login-submit hover:opacity-90"
-                  }`}
-                >
-                  {loading ? (
-                    <div className="flex items-center justify-center gap-2">
-                      <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                      {t("login.loggingIn")}
-                    </div>
-                  ) : (
-                    t("login.signIn", "Sign In")
-                  )}
-                </button>
-              </form>
-            </>
-          )}
-
-          {/* Staff / Admin classic form */}
-          {mode === "other" && (
-            <>
-              <div className="mb-8 text-center">
-                <FaUserShield className="mx-auto mb-3 text-4xl text-[rgb(var(--primary))]" />
-                <h2 className="mb-2 text-3xl font-bold text-[rgb(var(--text))]">
-                  {t("login.title")}
-                </h2>
-                <p className="text-sm text-[rgb(var(--text-muted))]">
-                  {t("login.subtitle")}
-                </p>
-              </div>
-
-              <form onSubmit={handleOtherSubmit} className="space-y-5">
-                <div className="relative">
-                  <FaUserShield className="pointer-events-none absolute top-1/2 left-4 z-10 -translate-y-1/2 text-[rgb(var(--text-muted))]" />
-                  <input
-                    name="email"
-                    placeholder={t("login.emailPlaceholder")}
-                    value={form.email}
-                    onChange={handleChange}
-                    required
-                    className="input !pl-12"
-                  />
-                </div>
-
-                <div className="relative">
-                  <FaLock className="pointer-events-none absolute top-1/2 left-4 z-10 -translate-y-1/2 text-[rgb(var(--text-muted))]" />
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    name="password"
-                    placeholder={t("login.passwordPlaceholder")}
-                    value={form.password}
-                    onChange={handleChange}
-                    required
-                    className="input !pl-12 !pr-12"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute top-1/2 right-3 z-10 -translate-y-1/2 cursor-pointer p-1 text-[rgb(var(--text-muted))]"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                  >
-                    {showPassword ? <FaEyeSlash /> : <FaEye />}
-                  </button>
-                </div>
-
-                <ForgotPasswordLink t={t} />
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className={`w-full py-3 rounded-xl font-semibold shadow-md transition ${
-                    loading
-                      ? "cursor-not-allowed bg-gray-400 text-white"
-                      : "login-submit hover:opacity-90"
-                  }`}
-                >
-                  {loading ? (
-                    <div className="flex items-center justify-center gap-2">
-                      <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                      {t("login.loggingIn")}
-                    </div>
-                  ) : (
-                    t("login.button")
-                  )}
-                </button>
-              </form>
-            </>
-          )}
-
-          {/* â”€â”€ Parent: mobile step â”€â”€ */}
-          {mode === "parent" && parentStep === "mobile" && (
-            <>
-              <div className="mb-8 text-center">
-                <FaMobileAlt className="mx-auto mb-3 text-4xl text-[rgb(var(--primary))]" />
-                <h2 className="mb-2 text-3xl font-bold text-[rgb(var(--text))]">
-                  {t("login.parentMobileTitle", "Parent login")}
-                </h2>
-                <p className="text-sm text-[rgb(var(--text-muted))]">
-                  {t(
-                    "login.parentMobileSubtitle",
-                    "Enter your registered mobile number",
-                  )}
-                </p>
-              </div>
-
-              <form onSubmit={handleMobileContinue} className="space-y-5">
-                <div className="relative">
-                  <FaMobileAlt className="pointer-events-none absolute top-1/2 left-4 z-10 -translate-y-1/2 text-[rgb(var(--text-muted))]" />
-                  <input
-                    name="mobile"
-                    inputMode="tel"
-                    autoComplete="tel"
-                    placeholder={t("login.mobilePlaceholder", "Mobile number")}
-                    value={mobile}
-                    onChange={(e) => setMobile(e.target.value)}
-                    required
-                    className="input !pl-12"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className={`w-full py-3 rounded-xl font-semibold shadow-md transition ${
-                    loading
-                      ? "cursor-not-allowed bg-gray-400 text-white"
-                      : "login-submit hover:opacity-90"
-                  }`}
-                >
-                  {loading ? (
-                    <div className="flex items-center justify-center gap-2">
-                      <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                      {t("login.lookingUp", "Looking up...")}
-                    </div>
-                  ) : (
-                    t("login.continue", "Continue")
-                  )}
-                </button>
-              </form>
-            </>
-          )}
-
-          {/* â”€â”€ Parent: school picker â”€â”€ */}
-          {mode === "parent" && parentStep === "school" && (
+          {selection ? (
             <>
               <button
                 type="button"
-                onClick={() => {
-                  setParentStep("mobile");
-                  setError("");
-                }}
+                onClick={resetSelection}
                 className="mb-4 inline-flex items-center gap-2 text-sm font-semibold text-[rgb(var(--primary))]"
               >
                 <FaArrowLeft size={12} />
@@ -735,124 +458,193 @@ export default function Login() {
               <div className="mb-6 text-center">
                 <FaSchool className="mx-auto mb-3 text-4xl text-[rgb(var(--primary))]" />
                 <h2 className="mb-2 text-2xl font-bold text-[rgb(var(--text))]">
-                  {t("login.chooseSchool", "Choose your school")}
+                  {selection.selectionType === "child"
+                    ? t("login.chooseChild", "Choose your child")
+                    : t("login.chooseSchool", "Choose your school")}
+                </h2>
+                <p className="text-sm text-[rgb(var(--text-muted))]">
+                  {selection.message ||
+                    t(
+                      "login.chooseWorkspaceSubtitle",
+                      "Your account is linked to more than one workspace",
+                    )}
+                </p>
+                {selection.schoolName && (
+                  <p className="mt-2 text-sm font-medium text-[rgb(var(--text))]">
+                    {selection.schoolName}
+                  </p>
+                )}
+              </div>
+
+              {selection.selectionType === "child" ? (
+                <div className="space-y-3">
+                  {(selection.children || []).map((child) => (
+                    <button
+                      key={child._id}
+                      type="button"
+                      disabled={loading}
+                      onClick={() =>
+                        submitLogin({
+                          schoolId: selection.schoolId,
+                          childId: child._id,
+                        })
+                      }
+                      className="flex w-full items-center gap-3 rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-left shadow-sm transition hover:border-[rgb(var(--primary))] hover:shadow-md disabled:opacity-60"
+                    >
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[rgb(var(--bg))]">
+                        {child.photo_url ? (
+                          <img
+                            src={child.photo_url}
+                            alt={child.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <FaUserGraduate className="text-xl text-[rgb(var(--primary))]" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-bold text-[rgb(var(--text))]">
+                          {child.name}
+                        </p>
+                        <p className="text-xs text-[rgb(var(--text-muted))]">
+                          {[child.className, child.sectionName, child.rollNo]
+                            .filter(Boolean)
+                            .join(" · ") || child.studentId}
+                        </p>
+                      </div>
+                      <FaChevronRight className="shrink-0 text-[rgb(var(--text-muted))]" />
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {(selection.schools || []).map((school) => (
+                    <div key={`${school.schoolId}-${school.workspaceRole || ""}`}>
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => chooseSchool(school)}
+                        className="flex w-full items-center gap-3 rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-left shadow-sm transition hover:border-[rgb(var(--primary))] hover:shadow-md disabled:opacity-60"
+                      >
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[rgb(var(--bg))]">
+                          {school.schoolLogo ? (
+                            <img
+                              src={school.schoolLogo}
+                              alt={school.schoolName}
+                              className="h-full w-full object-contain"
+                            />
+                          ) : (
+                            <FaSchool className="text-xl text-[rgb(var(--primary))]" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-bold text-[rgb(var(--text))]">
+                            {school.schoolName}
+                          </p>
+                          <p className="text-xs text-[rgb(var(--text-muted))]">
+                            {school.roleLabel
+                              ? school.roleLabel
+                              : childCountLabel(school.childCount, t)}
+                          </p>
+                        </div>
+                        <FaChevronRight className="shrink-0 text-[rgb(var(--text-muted))]" />
+                      </button>
+
+                      {expandedSchool === school.schoolId && (
+                        <div className="mt-2 ml-4 space-y-2 border-l-2 border-[rgb(var(--border))] pl-3">
+                          {(school.children || []).map((child) => (
+                            <button
+                              key={child._id}
+                              type="button"
+                              disabled={loading}
+                              onClick={() => chooseChild(school, child)}
+                              className="flex w-full items-center justify-between gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-left text-sm transition hover:border-[rgb(var(--primary))] disabled:opacity-60"
+                            >
+                              <span className="min-w-0">
+                                <span className="block truncate font-semibold text-[rgb(var(--text))]">
+                                  {child.name}
+                                </span>
+                                <span className="block truncate text-xs text-[rgb(var(--text-muted))]">
+                                  {[child.className, child.sectionName]
+                                    .filter(Boolean)
+                                    .join(" · ") || child.studentId}
+                                </span>
+                              </span>
+                              <FaChevronRight className="shrink-0 text-[rgb(var(--text-muted))]" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="mb-8 text-center">
+                <RoleIcon className="mx-auto mb-3 text-4xl text-[rgb(var(--primary))]" />
+                <h2 className="mb-2 text-3xl font-bold text-[rgb(var(--text))]">
+                  {t(option.titleKey, option.titleFallback)}
                 </h2>
                 <p className="text-sm text-[rgb(var(--text-muted))]">
                   {t(
-                    "login.chooseSchoolSubtitle",
-                    "This mobile is linked to more than one school",
+                    "login.unifiedSubtitle",
+                    "Sign in with your registered mobile number or email address",
                   )}
                 </p>
-                <p className="mt-2 text-sm font-medium text-[rgb(var(--text))]">
-                  {mobile}
-                </p>
               </div>
 
-              <div className="space-y-3">
-                {schools.map((school) => (
-                  <button
-                    key={school.schoolId}
-                    type="button"
-                    onClick={() => handleSelectSchool(school)}
-                    className="flex w-full items-center gap-3 rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-left shadow-sm transition hover:border-[rgb(var(--primary))] hover:shadow-md"
-                  >
-                    <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[rgb(var(--bg))]">
-                      {school.school_logo ? (
-                        <img
-                          src={school.school_logo}
-                          alt={t("login.schoolLogoAlt", "School logo")}
-                          className="h-full w-full object-contain"
-                        />
-                      ) : (
-                        <FaSchool className="text-xl text-[rgb(var(--primary))]" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-bold text-[rgb(var(--text))]">
-                        {school.school_name}
-                      </p>
-                      <p className="text-xs text-[rgb(var(--text-muted))]">
-                        {childCountLabel(school.childCount, t)}
-                      </p>
-                    </div>
-                    <FaChevronRight className="shrink-0 text-[rgb(var(--text-muted))]" />
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-
-          {/* â”€â”€ Parent: password step â”€â”€ */}
-          {mode === "parent" && parentStep === "password" && selectedSchool && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setForm((prev) => ({ ...prev, password: "" }));
-                  setError("");
-                  setParentStep(schools.length > 1 ? "school" : "mobile");
-                }}
-                className="mb-4 inline-flex items-center gap-2 text-sm font-semibold text-[rgb(var(--primary))]"
-              >
-                <FaArrowLeft size={12} />
-                {t("login.back", "Back")}
-              </button>
-
-              <div className="mb-8 text-center">
-                <div className="mx-auto mb-3 flex h-20 w-20 items-center justify-center overflow-hidden rounded-2xl bg-[rgb(var(--bg))] shadow-sm ring-1 ring-[rgb(var(--border))]">
-                  {selectedSchool.school_logo ? (
-                    <img
-                      src={selectedSchool.school_logo}
-                      alt={t("login.schoolLogoAlt", "School logo")}
-                      className="h-full w-full object-contain"
-                    />
-                  ) : (
-                    <FaSchool className="text-3xl text-[rgb(var(--primary))]" />
-                  )}
-                </div>
-                <h2 className="mb-1 text-2xl font-bold text-[rgb(var(--text))]">
-                  {selectedSchool.school_name}
-                </h2>
-                <p className="text-sm text-[rgb(var(--text-muted))]">
-                  {t("login.enterPassword", "Enter password")}
-                </p>
-              </div>
-
-              <form onSubmit={handleParentLogin} className="space-y-5">
+              <form onSubmit={handleSubmit} className="space-y-5">
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-[rgb(var(--text-muted))]">
-                    {t("login.mobileLabel", "Mobile number")}
+                    {t("login.identifierLabel", "Mobile Number or Email Address")}
                   </label>
                   <div className="relative">
-                    <FaMobileAlt className="pointer-events-none absolute top-1/2 left-4 z-10 -translate-y-1/2 text-[rgb(var(--text-muted))]" />
+                    <RoleIcon className="pointer-events-none absolute top-1/2 left-4 z-10 -translate-y-1/2 text-[rgb(var(--text-muted))]" />
                     <input
-                      value={mobile}
-                      readOnly
-                      className="input !pl-12 bg-[rgb(var(--bg))] text-[rgb(var(--text-muted))]"
+                      name="identifier"
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder={t(
+                        "login.identifierPlaceholder",
+                        "Enter your registered mobile number or email address",
+                      )}
+                      required
+                      autoComplete="username"
+                      inputMode="text"
+                      className="input !pl-12"
                     />
                   </div>
                 </div>
 
-                <div className="relative">
-                  <FaLock className="pointer-events-none absolute top-1/2 left-4 z-10 -translate-y-1/2 text-[rgb(var(--text-muted))]" />
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    name="password"
-                    placeholder={t("login.passwordPlaceholder")}
-                    value={form.password}
-                    onChange={handleChange}
-                    required
-                    autoFocus
-                    className="input !pl-12 !pr-12"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute top-1/2 right-3 z-10 -translate-y-1/2 cursor-pointer p-1 text-[rgb(var(--text-muted))]"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                  >
-                    {showPassword ? <FaEyeSlash /> : <FaEye />}
-                  </button>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[rgb(var(--text-muted))]">
+                    {t("login.passwordLabel", "Password")}
+                  </label>
+                  <div className="relative">
+                    <FaLock className="pointer-events-none absolute top-1/2 left-4 z-10 -translate-y-1/2 text-[rgb(var(--text-muted))]" />
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      name="password"
+                      placeholder={t("login.passwordPlaceholder")}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                      autoComplete="current-password"
+                      className="input !pl-12 !pr-12"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute top-1/2 right-3 z-10 -translate-y-1/2 cursor-pointer p-1 text-[rgb(var(--text-muted))]"
+                      aria-label={
+                        showPassword ? "Hide password" : "Show password"
+                      }
+                    >
+                      {showPassword ? <FaEyeSlash /> : <FaEye />}
+                    </button>
+                  </div>
                 </div>
 
                 <ForgotPasswordLink t={t} />
@@ -869,10 +661,10 @@ export default function Login() {
                   {loading ? (
                     <div className="flex items-center justify-center gap-2">
                       <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                      {t("login.loggingIn")}
+                      {t("login.loggingIn", "Signing in...")}
                     </div>
                   ) : (
-                    t("login.button")
+                    t("login.button", "Login")
                   )}
                 </button>
               </form>

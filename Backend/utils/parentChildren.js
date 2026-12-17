@@ -37,7 +37,7 @@ export async function findChildrenByParentUsername(parentUsername, schoolId) {
     .populate("classId", "name className")
     .populate("sectionId", "name sectionName")
     .select(
-      "firstName lastName rollNo studentId classId sectionId documents.studentPhoto parentCredentials studentCredentials.username schoolId",
+      "firstName lastName rollNo studentId classId sectionId documents.studentPhoto parentCredentials studentCredentials.username schoolId isActive",
     )
     .sort({ firstName: 1, lastName: 1 })
     .lean();
@@ -59,7 +59,7 @@ export async function findChildrenByParentUsernameAllSchools(parentUsername) {
     .populate("classId", "name className")
     .populate("sectionId", "name sectionName")
     .select(
-      "firstName lastName rollNo studentId classId sectionId documents.studentPhoto parentCredentials studentCredentials.username schoolId",
+      "firstName lastName rollNo studentId classId sectionId documents.studentPhoto parentCredentials studentCredentials.username schoolId isActive",
     )
     .sort({ firstName: 1, lastName: 1 })
     .lean();
