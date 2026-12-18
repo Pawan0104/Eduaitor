@@ -626,7 +626,6 @@ const DUMMY_DATA_BY_SECTION = {
     motherEmail: "sunita.test@example.com",
     guardianName: "Anita Guardian",
     guardianRelation: "Aunt (Bua / Mausi)",
-    guardianEmail: "anita.guardian@example.com",
   }),
   builtin_address: () => ({
     address: "12 Test Park Lane",
@@ -2502,6 +2501,10 @@ const StudentManagement = () => {
         "useTransport",
         "studentCredentials",
         "parentCredentials",
+        // There is no guardian email input in the admission form, so never
+        // submit a hidden/stale value (it used to trigger a global-uniqueness
+        // error for an email the admin could not even see or edit).
+        "guardianEmail",
         // System-assigned on the server — never send a stale preview value.
         "studentId",
       ];
