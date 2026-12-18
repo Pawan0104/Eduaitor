@@ -339,7 +339,11 @@ export const bulkUploadStudents = async (req, res) => {
         if (err) errors.push(err);
       }
       if (!errors.length) {
-        for (const [label, key] of bulkEmailFields) {
+        const bulkUniqueEmailFields = [
+          ["Father email", "fatherEmail"],
+          ["Mother email", "motherEmail"],
+        ];
+        for (const [label, key] of bulkUniqueEmailFields) {
           const n = normalizeEmail(row[key]);
           if (!n) continue;
           const used = await assertEmailAvailable(n, { label });

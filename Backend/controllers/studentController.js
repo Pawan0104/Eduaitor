@@ -657,7 +657,7 @@ export const createStudent = async (req, res) => {
     delete safeBody.studentId;
     delete safeBody.admissionNumber;
 
-    // Validate format and global uniqueness of all parent email fields.
+    // Validate format of all parent email fields.
     const studentEmailFields = [
       ["Father email", "fatherEmail"],
       ["Mother email", "motherEmail"],
@@ -667,7 +667,14 @@ export const createStudent = async (req, res) => {
       const err = emailFieldError(label, safeBody[key]);
       if (err) return res.status(400).json({ success: false, message: err });
     }
-    for (const [label, key] of studentEmailFields) {
+    // Global uniqueness is enforced for login-bearing parent emails only.
+    // Guardian email is informational (no login identity, no form field), so
+    // a legacy guardian value must never block an admission.
+    const uniqueStudentEmailFields = [
+      ["Father email", "fatherEmail"],
+      ["Mother email", "motherEmail"],
+    ];
+    for (const [label, key] of uniqueStudentEmailFields) {
       const n = normalizeEmail(safeBody[key]);
       if (!n) continue;
       const used = await assertEmailAvailable(n, { label });
@@ -1586,7 +1593,12 @@ export const updateStudent = async (req, res) => {
         const err = emailFieldError(label, safeBody[key]);
         if (err) return res.status(400).json({ success: false, message: err });
       }
-      for (const [label, key] of studentEmailFields) {
+      // Guardian email is informational only and must not block a save.
+      const uniqueStudentEmailFields = [
+        ["Father email", "fatherEmail"],
+        ["Mother email", "motherEmail"],
+      ];
+      for (const [label, key] of uniqueStudentEmailFields) {
         const n = normalizeEmail(safeBody[key]);
         if (!n) continue;
         const used = await assertEmailAvailable(n, {

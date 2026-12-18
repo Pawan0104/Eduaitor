@@ -236,7 +236,9 @@ const identityConditions = (
 
 const parentIdentityConditions = (identifier, type) =>
   identityConditions(identifier, type, {
-    emailFields: ["fatherEmail", "motherEmail", "guardianEmail"],
+    // Guardian email is informational (not a managed credential), so it is
+    // not accepted as a parent login identity.
+    emailFields: ["fatherEmail", "motherEmail"],
     mobileFields: ["fatherMobile", "motherMobile", "guardianMobile"],
     usernameFields: ["parentCredentials.username"],
   });
