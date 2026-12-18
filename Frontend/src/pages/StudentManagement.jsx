@@ -3261,6 +3261,14 @@ const StudentManagement = () => {
                           />
                         )}
 
+                        {form.classId && sections.length === 0 && (
+                          <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 sm:col-span-2">
+                            No sections are linked to this class. Add
+                            sections to the class from Classes → Edit Class
+                            before assigning students.
+                          </p>
+                        )}
+
                         {classStreams.length > 0 && (
                           <Select
                             label="Academic Stream"
