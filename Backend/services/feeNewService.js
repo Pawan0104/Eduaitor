@@ -429,6 +429,15 @@ export async function publishStructure(req, id) {
     .sort({ version: -1 })
     .lean();
 
+  // Only one version may stay published for a target. A second publish must
+  // be explicit, then the previous version is archived.
+  if (latestPublished && req.body?.replacePublished !== true) {
+    throw conflict(
+      `Version ${latestPublished.version} is already published for this fee structure. ` +
+        "Only one version can stay published. Confirm to publish this version and archive the old one.",
+    );
+  }
+
   structure.lines = [...merged.values()];
   structure.version = (Number(latestPublished?.version) || 0) + 1;
   structure.status = "Published";
@@ -462,6 +471,13 @@ export async function publishStructure(req, id) {
   const assignmentTargets = [];
 
   await structure.save();
+
+  if (latestPublished) {
+    await FeeNewStructureVersion.updateOne(
+      { _id: latestPublished._id, schoolId, status: "Published" },
+      { $set: { status: "Archived" } },
+    );
+  }
 
   await withFeeNewTransaction(async (session) => {
 
@@ -550,7 +566,7 @@ export async function publishStructure(req, id) {
         action: "structure_published",
         entityType: "FeeNewStructureVersion",
         entityId: structure._id,
-        summary: `Published version ${structure.version} with ${structure.lines.length} heads; auto-assigned ${assignedIds.length} student(s)`,
+        summary: `Published version ${structure.version} with ${structure.lines.length} heads${latestPublished ? `; archived version ${latestPublished.version}` : ""}; auto-assigned ${assignedIds.length} student(s)`,
       },
       session,
     );

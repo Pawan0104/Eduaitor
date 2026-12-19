@@ -92,7 +92,8 @@ export const feeNewApi = {
   createStructure: (payload) => post("/structures", payload),
   updateStructure: (id, payload) => put(`/structures/${id}`, payload),
   reviseStructure: (id) => post(`/structures/${id}/revise`, {}),
-  publishStructure: (id) => post(`/structures/${id}/publish`, {}),
+  publishStructure: (id, payload = {}) =>
+    post(`/structures/${id}/publish`, payload),
   archiveStructure: (id) => post(`/structures/${id}/archive`, {}),
   restoreStructure: (id) => post(`/structures/${id}/restore`, {}),
   deleteStructure: (id) => remove(`/structures/${id}`),

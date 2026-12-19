@@ -513,7 +513,7 @@ export default function ClassesSubjects() {
               sectionsForClass(selectedClass).length > 0 ? (
                 sectionsForClass(selectedClass).map((d, i) => {
                   const cap = d.capacity || 0;
-                  const enrolled = 0;
+                  const enrolled = Number(d.studentCount) || 0;
                   const free = Math.max(cap - enrolled, 0);
                   const pct = cap > 0 ? Math.round((enrolled / cap) * 100) : 0;
                   return (

@@ -1052,10 +1052,13 @@ function StructureScreen({ meta, session, refreshMeta }) {
     }
   };
 
-  const publish = async (row) => {
+  const publish = async (row, replacePublished = false) => {
     crud.setBusy(true);
     try {
-      const result = await feeNewApi.publishStructure(idOf(row));
+      const result = await feeNewApi.publishStructure(
+        idOf(row),
+        replacePublished ? { replacePublished: true } : {},
+      );
       const data = result?.data ?? result ?? {};
       const assigned = Number(data.autoAssignedCount || 0);
       toast.success(
@@ -1070,7 +1073,19 @@ function StructureScreen({ meta, session, refreshMeta }) {
       }
       await Promise.all([reload(), refreshMeta?.()]);
     } catch (error) {
-      toast.error(error.message);
+      const message =
+        error?.response?.data?.message || error?.message || "Publish failed";
+      if (!replacePublished && /already published/i.test(String(message))) {
+        const ok = window.confirm(
+          `${message}\n\nPublish this version and archive the already published one?`,
+        );
+        if (ok) {
+          crud.setBusy(false);
+          return publish(row, true);
+        }
+        return;
+      }
+      toast.error(message);
     } finally {
       crud.setBusy(false);
     }
