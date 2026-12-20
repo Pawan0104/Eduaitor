@@ -282,7 +282,7 @@ const [classes, setClasses] = useState([]);
       department: "Sciences",
       designation: "PGT",
       joiningDate: today,
-      employmentType: "Full Time",
+      employmentType: "Full-Time",
       salary: "45000",
       role: "Teacher",
       assignedClasses: firstClass ? [firstClass] : [],
@@ -1084,7 +1084,7 @@ if (
                   label="Employment Type *"
                   name="employmentType"
                   value={form.employmentType}
-                  options={["Full Time", "Part Time", "Contract"]}
+                  options={["Full-Time", "Part-Time", "Contract"]}
                   onChange={handleChange}
                   error={errors.employmentType}
                 />

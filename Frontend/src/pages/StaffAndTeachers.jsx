@@ -190,7 +190,7 @@ const normalizeMember = (raw) => {
     address: raw?.address || "",
     dutyArea: raw?.dutyArea || "",
     shiftTiming: raw?.shiftTiming || "",
-    employmentType: raw?.employmentType || "Full Time",
+    employmentType: raw?.employmentType || "Full-Time",
     monthlySalary: Number(raw?.salary ?? raw?.monthlySalary ?? 0),
     username: raw?.username || "",
     isHostelWarden: Boolean(raw?.isHostelWarden),
@@ -232,7 +232,7 @@ const createFormState = (category, staffCode) => {
         : "Morning (08:00 AM - 02:30 PM)",
     designation: preset?.suggestedDesignation || "",
     joiningDate: new Date().toISOString().slice(0, 10),
-    employmentType: "Full Time",
+    employmentType: "Full-Time",
     monthlySalary: "",
     roleId,
     isHostelWarden: false,
@@ -264,7 +264,7 @@ const formStateFromMember = (member) => {
     shiftTiming: member.shiftTiming || SHIFT_OPTIONS[0],
     designation: member.designation && member.designation !== "—" ? member.designation : "",
     joiningDate: member.joined || "",
-    employmentType: member.employmentType || "Full Time",
+    employmentType: member.employmentType || "Full-Time",
     monthlySalary: String(member.monthlySalary || ""),
     roleId,
     isHostelWarden: Boolean(member.isHostelWarden),
@@ -1616,8 +1616,8 @@ const StaffAndTeachers = () => {
                     onChange={(event) => setFormValue("employmentType", event.target.value)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#4834b8]"
                   >
-                    <option value="Full Time">Full Time</option>
-                    <option value="Part Time">Part Time</option>
+                    <option value="Full-Time">Full-Time</option>
+                    <option value="Part-Time">Part-Time</option>
                     <option value="Contract">Contract</option>
                     <option value="Visiting">Visiting</option>
                   </select>
@@ -1951,7 +1951,7 @@ const StaffAndTeachers = () => {
                       Employment &amp; Joining
                     </span>
                     <span className="font-semibold text-slate-900">
-                      {member.employmentType || "Full Time"} · {member.joined || "—"}
+                      {member.employmentType || "Full-Time"} · {member.joined || "—"}
                     </span>
                   </div>
                   <div>

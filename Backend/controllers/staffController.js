@@ -33,6 +33,17 @@ import {
 import { assertEmailAvailable, isValidEmail } from "../utils/emailValidation.js";
 import { validateStaffDob } from "../utils/dobValidation.js";
 
+/** Accept both "Full Time" and "Full-Time" from older clients. */
+const normalizeEmploymentType = (value, fallback = "Full-Time") => {
+  const raw = String(value || "").trim();
+  if (!raw) return fallback;
+  const key = raw.toLowerCase().replace(/[\s_]+/g, "-");
+  if (key === "full-time" || key === "fulltime") return "Full-Time";
+  if (key === "part-time" || key === "parttime") return "Part-Time";
+  if (key === "contract") return "Contract";
+  return raw;
+};
+
 /** Resolve permissions from custom role or client payload; enforce school modules. */
 const resolveStaffPermissions = async ({
   schoolId,
@@ -271,7 +282,7 @@ export const createStaff = async (req, res, next) => {
       staffRoleCustom: staffRole === "other" ? staffRoleCustom : null,
       customRoleId:   resolved.customRoleId,
       joiningDate:    joiningDate || null,
-      employmentType: employmentType || "Full-Time",
+      employmentType: normalizeEmploymentType(employmentType),
       salary:         salary     || null,
       permissions:    resolved.permissions,
       submodulePermissions: resolved.submodulePermissions,
@@ -499,7 +510,7 @@ export const updateStaff = async (req, res, next) => {
     if (address)           updateData.address   = address;
     if (staffRole)         updateData.staffRole = staffRole;
     if (joiningDate)       updateData.joiningDate   = joiningDate;
-    if (employmentType)    updateData.employmentType = employmentType;
+    if (employmentType)    updateData.employmentType = normalizeEmploymentType(employmentType);
     if (salary)            updateData.salary    = salary;
     if (status)            updateData.status    = status;
     if (isHostelWarden !== undefined)
