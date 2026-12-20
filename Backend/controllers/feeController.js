@@ -3,6 +3,7 @@ import FeeStructure from "../models/feeStructure.js";
 import Class from "../models/class.js";
 import Student from "../models/student.js";
 import Payment from "../models/payment.js";
+import FeeNewPayment from "../models/feeNewPayment.js";
 import Counter from "../models/receiptCounter.js";
 import School from "../models/school.js";
 import FeeNewStructureVersion from "../models/feeNewStructureVersion.js";
@@ -2448,7 +2449,7 @@ export const getFeeTypedReport = async (req, res) => {
         paidDate: { $gte: rangeStart, $lte: rangeEnd },
       };
 
-      const rows = await Payment.aggregate([
+      const legacyRows = await Payment.aggregate([
         { $match: match },
         {
           $lookup: {
@@ -2503,6 +2504,76 @@ export const getFeeTypedReport = async (req, res) => {
           },
         },
       ]);
+
+      // Fee Management (New) settles collections into FeeNewPayment, not the
+      // legacy Payment collection. Include them or daily collection reports
+      // silently miss every fee-new receipt.
+      const newRows = await FeeNewPayment.aggregate([
+        {
+          $match: {
+            schoolId: schoolObjectId,
+            status: "settled",
+            paymentDate: { $gte: rangeStart, $lte: rangeEnd },
+          },
+        },
+        {
+          $lookup: {
+            from: "students",
+            localField: "studentId",
+            foreignField: "_id",
+            as: "student",
+          },
+        },
+        { $unwind: { path: "$student", preserveNullAndEmptyArrays: true } },
+        ...(classFilter
+          ? [{ $match: { "student.classId": classFilter } }]
+          : []),
+        {
+          $lookup: {
+            from: "classes",
+            localField: "student.classId",
+            foreignField: "_id",
+            as: "classDoc",
+          },
+        },
+        { $unwind: { path: "$classDoc", preserveNullAndEmptyArrays: true } },
+        {
+          $lookup: {
+            from: "sections",
+            localField: "student.sectionId",
+            foreignField: "_id",
+            as: "sectionDoc",
+          },
+        },
+        { $unwind: { path: "$sectionDoc", preserveNullAndEmptyArrays: true } },
+        { $sort: { paymentDate: -1 } },
+        {
+          $project: {
+            _id: 1,
+            receiptNo: 1,
+            amountPaid: { $divide: ["$amountPaise", 100] },
+            paymentMode: 1,
+            paidDate: "$paymentDate",
+            utr: { $ifNull: ["$utr", "$referenceNo"] },
+            transactionId: "$gatewayReference",
+            remarks: 1,
+            periodKeys: [],
+            studentName: studentNameExpr,
+            studentCode: "$student.studentId",
+            rollNo: "$student.rollNo",
+            parentMobile: {
+              $ifNull: ["$student.fatherMobile", "$student.motherMobile"],
+            },
+            className: { $ifNull: ["$classDoc.name", "Unassigned"] },
+            sectionName: { $ifNull: ["$sectionDoc.name", ""] },
+            source: "fee-new",
+          },
+        },
+      ]);
+
+      const rows = [...legacyRows, ...newRows].sort(
+        (a, b) => new Date(b.paidDate) - new Date(a.paidDate),
+      );
 
       const byModeMap = {};
       let totalCollected = 0;

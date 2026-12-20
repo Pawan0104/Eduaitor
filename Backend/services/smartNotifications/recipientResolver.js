@@ -256,6 +256,10 @@ export async function resolveRecipients({
         teacherId: a.teacherId || null,
         staffId: a.staffId || null,
         inboxTarget: a.inboxTarget || null,
+        // Legacy bridge audiences carry their original inbox targets here;
+        // dropping them made in-app notifications fall back to type:"all"
+        // (every admin saw every parent/student notification).
+        legacyTargets: a.legacyTargets || undefined,
       })),
       (r) => `${r.role}:${r.userId}:${r.email}:${r.mobile}`,
     );
