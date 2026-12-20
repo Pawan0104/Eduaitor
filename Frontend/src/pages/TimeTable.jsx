@@ -289,7 +289,7 @@ export default function TimeTable() {
           {navButton("allotment", "Today Allotment")}
         </div>
         {openMenu === "masters" && (
-          <div className="absolute z-20 mt-2 w-60 rounded-xl border border-gray-200 bg-[rgb(var(--surface))] shadow-xl p-2 space-y-1">
+          <div className="absolute z-50 mt-2 w-60 rounded-xl border border-gray-200 bg-white text-slate-800 shadow-2xl ring-1 ring-black/5 p-2 space-y-1">
             {[
               ["shifts", "Create Shifts"],
               ["school-periods", "Create School Periods"],
@@ -299,7 +299,7 @@ export default function TimeTable() {
                 key={id}
                 type="button"
                 onClick={() => chooseTab(id)}
-                className="block w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-[rgb(var(--text))] hover:bg-[rgb(var(--primary))] hover:text-[rgb(var(--text))] cursor-pointer"
+                className="block w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:bg-[rgb(var(--primary))] hover:text-white cursor-pointer"
               >
                 {label}
               </button>
@@ -307,7 +307,7 @@ export default function TimeTable() {
           </div>
         )}
         {openMenu === "reports" && (
-          <div className="absolute z-20 mt-2 w-64 rounded-xl border border-gray-200 bg-[rgb(var(--surface))] shadow-xl p-2 space-y-1">
+          <div className="absolute z-50 mt-2 w-64 rounded-xl border border-gray-200 bg-white text-slate-800 shadow-2xl ring-1 ring-black/5 p-2 space-y-1">
             {[
               ["class-report", "View Class Time Table"],
               ["teacher-report", "View Teacher Time Table"],
@@ -318,7 +318,7 @@ export default function TimeTable() {
                 key={id}
                 type="button"
                 onClick={() => chooseTab(id)}
-                className="block w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-[rgb(var(--text))] hover:bg-[rgb(var(--primary))] hover:text-[rgb(var(--text))] cursor-pointer"
+                className="block w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:bg-[rgb(var(--primary))] hover:text-white cursor-pointer"
               >
                 {label}
               </button>
