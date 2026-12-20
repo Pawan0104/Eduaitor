@@ -25,6 +25,20 @@ const steps = [
   "Review",
 ];
 
+/** Government ID accepted by the API: Aadhaar (12 digits) or PAN. */
+const getGovernmentIdError = (value) => {
+  const raw = String(value || "").trim();
+  if (!raw) return "Government ID required (Aadhaar or PAN)";
+  const compact = raw.replace(/[\s-]/g, "").toUpperCase();
+  if (/^\d+$/.test(compact)) {
+    return compact.length === 12
+      ? ""
+      : "Aadhaar number must be exactly 12 digits";
+  }
+  if (/^[A-Z]{5}\d{4}[A-Z]$/.test(compact)) return "";
+  return "Enter a valid Aadhaar (12 digits) or PAN (e.g. ABCDE1234F)";
+};
+
 const emptyForm = {
   fullName: "",
   dob: "",
@@ -260,7 +274,7 @@ const [classes, setClasses] = useState([]);
       phone: "9876500001",
       email: "teacher.test@example.com",
       address: "12 Test Park Lane, Test City, Test State 500001",
-      governmentId: "TCH-2026-001",
+      governmentId: "ABCDE1234F",
       photo: createDummyImageFile("teacher-photo.png"),
       qualification: "M.Sc. Mathematics, B.Ed.",
       experience: "5",
@@ -487,6 +501,10 @@ const [classes, setClasses] = useState([]);
 
       if (!(form.governmentId || "").trim())
         errors.push("Government ID required");
+      else {
+        const govIdError = getGovernmentIdError(form.governmentId);
+        if (govIdError) errors.push(govIdError);
+      }
 
       if (!hasTeacherPhoto()) errors.push("Teacher Photo required");
     }
@@ -496,7 +514,7 @@ const [classes, setClasses] = useState([]);
     }
 
     if (step === 3) {
-      if (!form.designation) errors.push("Designation required");
+      if (!form.designation) errors.push("Teacher subject name required");
       if (!form.joiningDate) {
         errors.push("Joining Date required");
       } else {
@@ -935,11 +953,11 @@ if (
                   error={errors.email}
                 />
                 <Input
-                  label="Government ID *"
+                  label="Government ID * (Aadhaar / PAN)"
                   name="governmentId"
                   value={form.governmentId}
                   onChange={handleChange}
-                  placeholder="Aadhaar/PAN/etc"
+                  placeholder="Aadhaar 12 digits or PAN e.g. ABCDE1234F"
                   error={errors.governmentId}
                 />
                 <Input
@@ -1046,11 +1064,11 @@ if (
             {step === 3 && (
               <div className="grid md:grid-cols-2 gap-6">
                 <Input
-                  label="Designation *"
+                  label="Teacher Subject Name *"
                   name="designation"
                   value={form.designation}
                   onChange={handleChange}
-                  placeholder="e.g., Senior Teacher, HOD"
+                  placeholder="e.g., Mathematics"
                   error={errors.designation}
                 />
                 <Input
@@ -1251,7 +1269,7 @@ if (
                     label="Subjects"
                     value={resolvedSubjectNames || "Not provided"}
                   />
-                  <ReviewField label="Designation" value={form.designation} />
+                  <ReviewField label="Teacher Subject" value={form.designation} />
                   <ReviewField
                     label="Employment Type"
                     value={form.employmentType}

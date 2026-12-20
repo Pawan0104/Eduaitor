@@ -92,6 +92,51 @@ const toBool = (value) =>
   value === "on" ||
   value === 1;
 
+const escapeRegexText = (value) =>
+  String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const aadhaarDigits = (value) => String(value || "").replace(/\D/g, "");
+
+/** Match a stored Aadhaar regardless of spaces/dashes between digits. */
+const aadhaarStoredRegex = (digits) =>
+  new RegExp(`^[\\s-]*${digits.split("").join("[\\s-]*")}[\\s-]*$`);
+
+/**
+ * SR No. must be unique within the school/session and Aadhaar must not be
+ * shared by two students. Returns a user-facing message or null.
+ */
+const findStudentIdentityConflict = async ({
+  schoolId,
+  srNo,
+  aadhaarNumber,
+  excludeId = null,
+}) => {
+  const sr = String(srNo || "").trim();
+  if (sr) {
+    const filter = {
+      schoolId,
+      srNo: new RegExp(`^${escapeRegexText(sr)}$`, "i"),
+    };
+    if (excludeId) filter._id = { $ne: excludeId };
+    const duplicate = await Student.findOne(filter).select("_id").lean();
+    if (duplicate) {
+      return "SR No. is already used by another student in this school";
+    }
+  }
+
+  const digits = aadhaarDigits(aadhaarNumber);
+  if (digits) {
+    if (digits.length !== 12) return "Aadhaar number must be 12 digits";
+    const filter = { aadhaarNumber: aadhaarStoredRegex(digits) };
+    if (excludeId) filter._id = { $ne: excludeId };
+    const duplicate = await Student.findOne(filter).select("_id").lean();
+    if (duplicate) {
+      return "Aadhaar number is already used by another student";
+    }
+  }
+  return null;
+};
+
 /**
  * Map the admission form's residence + transport choices onto the preference
  * flags used by the student-group / fee automation engine.
@@ -657,6 +702,28 @@ export const createStudent = async (req, res) => {
     delete safeBody.studentId;
     delete safeBody.admissionNumber;
 
+    const srChanged =
+      safeBody.srNo !== undefined &&
+      String(safeBody.srNo || "").trim().toLowerCase() !==
+        String(student.srNo || "").trim().toLowerCase();
+    const aadhaarChanged =
+      safeBody.aadhaarNumber !== undefined &&
+      aadhaarDigits(safeBody.aadhaarNumber) !==
+        aadhaarDigits(student.aadhaarNumber);
+    if (srChanged || aadhaarChanged) {
+      const identityConflict = await findStudentIdentityConflict({
+        schoolId,
+        srNo: srChanged ? safeBody.srNo : "",
+        aadhaarNumber: aadhaarChanged ? safeBody.aadhaarNumber : "",
+        excludeId: req.params.id,
+      });
+      if (identityConflict) {
+        return res
+          .status(400)
+          .json({ success: false, message: identityConflict });
+      }
+    }
+
     // Validate format of all parent email fields.
     const studentEmailFields = [
       ["Father email", "fatherEmail"],
@@ -914,6 +981,15 @@ export const createStudent = async (req, res) => {
       } catch {
         /* non-blocking */
       }
+    }
+
+    const identityConflict = await findStudentIdentityConflict({
+      schoolId,
+      srNo: safeBody.srNo,
+      aadhaarNumber: safeBody.aadhaarNumber,
+    });
+    if (identityConflict) {
+      return res.status(400).json({ success: false, message: identityConflict });
     }
 
     await assertSectionCapacity(

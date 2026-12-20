@@ -54,7 +54,7 @@ const STEPS = [
   { step: 2, title: "Qualification & Status", pct: 40 },
   { step: 3, title: "Designation & Payroll", pct: 60 },
   { step: 4, title: "Role & Module Access", pct: 80 },
-  { step: 5, title: "Review & Save", pct: 100 },
+  { step: 5, title: "Review & Submit", pct: 100 },
 ];
 
 const SHIFT_OPTIONS = [
@@ -89,6 +89,20 @@ const isTeacherRecord = (member) =>
         member.personType === "Teaching" ||
         (!member.model && member.staffRole === "teacher")),
   );
+
+/** Government ID accepted by the teacher API: Aadhaar (12 digits) or PAN. */
+const getGovernmentIdError = (value) => {
+  const raw = String(value || "").trim();
+  if (!raw) return "Please enter Government ID (Aadhaar or PAN).";
+  const compact = raw.replace(/[\s-]/g, "").toUpperCase();
+  if (/^\d+$/.test(compact)) {
+    return compact.length === 12
+      ? ""
+      : "Aadhaar number must be exactly 12 digits.";
+  }
+  if (/^[A-Z]{5}\d{4}[A-Z]$/.test(compact)) return "";
+  return "Enter a valid Aadhaar (12 digits) or PAN (e.g. ABCDE1234F).";
+};
 
 const roleValueFor = (member, category) => {
   if (category === "Teaching") {
@@ -656,15 +670,22 @@ const StaffAndTeachers = () => {
       if (!formState.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(formState.email.trim())) {
         return "Please enter a valid email address.";
       }
-      if (!formState.governmentId.trim()) {
-        return "Please enter Government ID (e.g. Aadhaar / PAN / Staff ID).";
+      if (formState.category === "Teaching") {
+        const govIdError = getGovernmentIdError(formState.governmentId);
+        if (govIdError) return govIdError;
+      } else if (!formState.governmentId.trim()) {
+        return "Please enter Government ID.";
       }
     }
     if (targetStep === 2) {
       if (!formState.qualification.trim()) return "Please enter qualification details.";
     }
     if (targetStep === 3) {
-      if (!formState.designation.trim()) return "Please enter staff designation.";
+      if (!formState.designation.trim()) {
+        return formState.category === "Teaching"
+          ? "Please enter the teacher subject name."
+          : "Please enter staff designation.";
+      }
       if (!formState.joiningDate) return "Please select joining date.";
       const salary = Number(formState.monthlySalary);
       if (!formState.monthlySalary.trim() || Number.isNaN(salary) || salary <= 0) {
@@ -712,6 +733,10 @@ const StaffAndTeachers = () => {
 
   const saveForm = async (event) => {
     event?.preventDefault();
+    if (step !== 5) {
+      setFormError("Please review the details on step 5, then submit.");
+      return;
+    }
     for (let current = 1; current <= 4; current += 1) {
       const error = validateStep(current);
       if (error) {
@@ -1243,9 +1268,7 @@ const StaffAndTeachers = () => {
                     ? "Saving…"
                     : modal?.member
                       ? "Update Staff Member"
-                      : formState.category === "Teaching"
-                        ? "Save Teacher"
-                        : "Save Non-Teaching Staff"}
+                      : "Submit"}
                 </button>
               )}
             </div>
@@ -1311,7 +1334,15 @@ const StaffAndTeachers = () => {
             </div>
           </div>
 
-          <form id="staff-wizard-form" onSubmit={saveForm} className="space-y-4 text-xs">
+          <form id="staff-wizard-form" onSubmit={saveForm} onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            const tag = event.target?.tagName;
+            if (tag === "TEXTAREA" || tag === "BUTTON") return;
+            if (step < 5) {
+              event.preventDefault();
+              handleNextStep();
+            }
+          }} className="space-y-4 text-xs">
             <div className="rounded-xl border border-dashed border-amber-400 bg-amber-50/60 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="font-bold text-amber-900 text-xs">Test data</div>
@@ -1408,13 +1439,21 @@ const StaffAndTeachers = () => {
                   />
                 </div>
                 <div>
-                  <label htmlFor="staffGovId" className="block font-bold text-slate-700 mb-1">Government ID *</label>
+                  <label htmlFor="staffGovId" className="block font-bold text-slate-700 mb-1">
+                    {formState.category === "Teaching"
+                      ? "Government ID * (Aadhaar / PAN)"
+                      : "Government ID *"}
+                  </label>
                   <input
                     id="staffGovId"
                     type="text"
                     value={formState.governmentId}
                     onChange={(event) => setFormValue("governmentId", event.target.value)}
-                    placeholder="e.g. TCH-2026-001 or Aadhaar/PAN"
+                    placeholder={
+                      formState.category === "Teaching"
+                        ? "Aadhaar 12 digits or PAN e.g. ABCDE1234F"
+                        : "e.g. STAFF-2026-001 or Aadhaar/PAN"
+                    }
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-[#4834b8]"
                   />
                 </div>
@@ -1545,7 +1584,11 @@ const StaffAndTeachers = () => {
             {step === 3 && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label htmlFor="staffDesignation" className="block font-bold text-slate-700 mb-1">Designation *</label>
+                  <label htmlFor="staffDesignation" className="block font-bold text-slate-700 mb-1">
+                    {formState.category === "Teaching"
+                      ? "Teacher Subject Name *"
+                      : "Designation *"}
+                  </label>
                   <input
                     id="staffDesignation"
                     type="text"
@@ -1777,7 +1820,7 @@ const StaffAndTeachers = () => {
                     ["Gender & DOB", `${formState.gender} · ${formState.dob || "—"}`],
                     ["Qualification", formState.qualification],
                     ["Experience & Gov ID", `${formState.experienceYears} yr(s) · ${formState.governmentId}`],
-                    ["Designation", formState.designation],
+                    ["Subject / Designation", formState.designation],
                     ["Employment Type & Salary", `${formState.employmentType} · ₹${Number(formState.monthlySalary || 0).toLocaleString("en-IN")}/mo`],
                     ["Staff Role", activeRolePreset?.title || "—"],
                     ["Module Access", `${formState.moduleAccess.length} module(s) selected`],

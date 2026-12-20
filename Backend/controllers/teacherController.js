@@ -24,6 +24,23 @@ import {
 } from "../utils/emailUnique.js";
 import { assertEmailAvailable, isValidEmail } from "../utils/emailValidation.js";
 import { validateStaffDob } from "../utils/dobValidation.js";
+import {
+  mobileFlexibleRegex,
+  mobileLookupVariants,
+} from "../utils/identityNormalization.js";
+import { parseGovernmentId } from "../utils/governmentId.js";
+
+/** Same-school teacher lookup that tolerates stored phone formats (+91, spaces). */
+const findTeacherByPhone = async (schoolId, phone, excludeId = null) => {
+  const value = String(phone || "").trim();
+  if (!value) return null;
+  const or = [{ phone: { $in: mobileLookupVariants(value) } }];
+  const flexible = mobileFlexibleRegex(value);
+  if (flexible) or.push({ phone: flexible });
+  const filter = { schoolId, $or: or };
+  if (excludeId) filter._id = { $ne: excludeId };
+  return Teacher.findOne(filter).select("_id fullName").lean();
+};
 
 /* ================= GENERATE TEACHER ID ================= */
 
@@ -129,17 +146,21 @@ export const createTeacher = async (req, res) => {
     if (emailUsed) return res.status(400).json({ success: false, message: emailUsed });
     req.body.email = normalizedEmail;
     if (req.body.phone?.trim()) {
-      const dupPhone = await Teacher.findOne({
-        schoolId,
-        phone: req.body.phone.trim(),
-      });
+      const dupPhone = await findTeacherByPhone(schoolId, req.body.phone);
       if (dupPhone) {
         return res.status(400).json({
           success: false,
-          message: "A teacher with this phone already exists in your school",
+          message:
+            "Another teacher in this school already uses this mobile number",
         });
       }
     }
+
+    const govId = parseGovernmentId(req.body.governmentId);
+    if (!govId.ok) {
+      return res.status(400).json({ success: false, message: govId.error });
+    }
+    req.body.governmentId = govId.normalized;
 
     const {
       customRoleId: _omitRole,
@@ -443,6 +464,38 @@ export const updateTeacher = async (req, res) => {
     }
 
     if (!photo) delete updateData.photo;
+
+    if (updateData.phone !== undefined) {
+      const nextPhone = String(updateData.phone || "").trim();
+      if (nextPhone && nextPhone !== String(teacher.phone || "").trim()) {
+        const dupPhone = await findTeacherByPhone(
+          safeSchoolId,
+          nextPhone,
+          teacher._id,
+        );
+        if (dupPhone) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Another teacher in this school already uses this mobile number",
+          });
+        }
+      }
+    }
+
+    if (updateData.governmentId !== undefined) {
+      const incoming = String(updateData.governmentId || "").trim();
+      const current = String(teacher.governmentId || "").trim();
+      if (incoming && incoming !== current) {
+        const govId = parseGovernmentId(incoming);
+        if (!govId.ok) {
+          return res.status(400).json({ success: false, message: govId.error });
+        }
+        updateData.governmentId = govId.normalized;
+      } else if (!incoming) {
+        updateData.governmentId = "";
+      }
+    }
 
     // Module access is assigned directly per person. When the client submits a
     // module list it always wins, and any legacy role link is cleared so a

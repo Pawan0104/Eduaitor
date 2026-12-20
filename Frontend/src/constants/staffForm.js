@@ -486,7 +486,7 @@ export const buildDummyStaffFormValues = (category, staffCode) => {
       gender: "Female",
       mobile: "9876500001",
       email: "meenakshi.sharma@taparia-vidhyalay.edu.in",
-      governmentId: "TCH-2026-001",
+      governmentId: "123456789012",
       address: "12 Vidya Vihar Marg, Jaswantgarh, Rajasthan 341304",
       qualification: "M.Sc. Mathematics, B.Ed.",
       experienceYears: "5",
