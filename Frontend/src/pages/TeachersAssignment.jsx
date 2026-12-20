@@ -121,10 +121,33 @@ export default function TeachersAssignment() {
   };
   const teacherId = (t) => String(t?._id || "");
 
-  const teacherOptions = [
-    ...teachers.map((t) => ({ ...t, _label: teacherLabel(t) })),
-    ...staff.filter((s) => s.staffRole === "teacher" || s.staffRole === "principal" || s.staffRole === "administrator").map((s) => ({ ...s, _label: `${s.fullName || s.name || "Unknown"}${s.designation || s.staffRoleCustom ? ` (${s.designation || s.staffRoleCustom})` : ""}` })),
-  ];
+  const teacherOptions = (() => {
+    // /staff already contains Teacher documents (staffRole "teacher"), so
+    // merging both sources listed every teacher twice. Dedupe by _id and keep
+    // the Teacher-collection record first.
+    const byId = new Map();
+    teachers.forEach((t) => {
+      if (t?._id) byId.set(String(t._id), { ...t, _label: teacherLabel(t) });
+    });
+    staff
+      .filter(
+        (s) =>
+          s.staffRole === "teacher" ||
+          s.staffRole === "principal" ||
+          s.staffRole === "administrator",
+      )
+      .forEach((s) => {
+        const key = String(s?._id || "");
+        if (key && byId.has(key)) return;
+        const label = `${s.fullName || s.name || "Unknown"}${
+          s.designation || s.staffRoleCustom
+            ? ` (${s.designation || s.staffRoleCustom})`
+            : ""
+        }`;
+        if (key) byId.set(key, { ...s, _label: label });
+      });
+    return [...byId.values()];
+  })();
 
   const classSubjects = useMemo(() => {
     const ids = new Set();
