@@ -646,9 +646,78 @@ function AssignmentsScreen({ meta, session }) {
         onClose={() => setDetail(null)}
         width="max-w-3xl"
       >
-        <pre className="text-[11px] text-slate-600 whitespace-pre-wrap break-words bg-slate-50 rounded-lg p-3">
-          {JSON.stringify(detail, null, 2)}
-        </pre>
+        {detail && (
+          <div className="space-y-4 text-xs">
+            <div className="grid gap-2 sm:grid-cols-2">
+              {[
+                ["Student", studentLabel(findById(meta.students, detail.studentId) || detail.studentId)],
+                ["Academic year", detail.academicYear || "—"],
+                ["Structure", structureLabel(findById(meta.structures, detail.structureVersionId), meta)],
+                ["Approval status", assignmentStatusLabel(assignmentStatus(detail))],
+                ["Plan", labelFor(meta.plans, detail.planId)],
+                ["Start date", detail.startDate || "—"],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-lg border border-slate-200 p-2.5">
+                  <div className="text-[9px] font-bold uppercase text-slate-400">{label}</div>
+                  <div className="mt-0.5 font-semibold text-slate-800">{value || "—"}</div>
+                </div>
+              ))}
+            </div>
+
+            <div>
+              <div className="mb-1.5 font-bold text-slate-900">Fee heads</div>
+              <div className="overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full text-left">
+                  <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
+                    <tr>
+                      <th className="px-2.5 py-1.5">Head</th>
+                      <th className="px-2.5 py-1.5">Frequency</th>
+                      <th className="px-2.5 py-1.5 text-right">Original</th>
+                      <th className="px-2.5 py-1.5 text-right">Discount</th>
+                      <th className="px-2.5 py-1.5 text-right">Net</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(detail.snapshot?.lines || []).map((line, index) => (
+                      <tr key={String(line._id || index)} className="border-t border-slate-100">
+                        <td className="px-2.5 py-1.5 font-semibold text-slate-700">{line.headName || "Fee head"}</td>
+                        <td className="px-2.5 py-1.5">{line.frequency || line.collectionType || "One time"}</td>
+                        <td className="px-2.5 py-1.5 text-right tabular-nums">{formatPaise(line.originalPaise)}</td>
+                        <td className="px-2.5 py-1.5 text-right tabular-nums">{formatPaise(line.discountPaise)}</td>
+                        <td className="px-2.5 py-1.5 text-right font-semibold tabular-nums">{formatPaise(line.netPaise)}</td>
+                      </tr>
+                    ))}
+                    {!(detail.snapshot?.lines || []).length && (
+                      <tr>
+                        <td colSpan={5} className="px-2.5 py-3 text-center text-slate-400">
+                          No fee head snapshot.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {[
+                ["Original", detail.originalPaise],
+                ["Discount", detail.discountPaise],
+                ["Adjustment", detail.adjustmentPaise],
+                ["Net payable", detail.netPaise],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-lg border border-slate-200 p-2.5">
+                  <div className="text-[9px] font-bold uppercase text-slate-400">{label}</div>
+                  <div className="mt-0.5 font-bold tabular-nums text-slate-800">{formatPaise(value)}</div>
+                </div>
+              ))}
+            </div>
+
+            {detail.remarks && (
+              <p className="rounded-lg bg-slate-50 p-2.5 text-slate-600">{detail.remarks}</p>
+            )}
+          </div>
+        )}
       </FeeNewModal>
     </FeeNewCard>
   );
