@@ -101,6 +101,7 @@ const pickupRequestSchema = new mongoose.Schema(
         "otp_generated",
         "verified_entry_authorized",
         "awaiting_teacher_handover",
+        "handover_confirmed",
         "released_by_security",
         "completed_exit_confirmed",
         "cancelled",
@@ -135,6 +136,11 @@ const pickupRequestSchema = new mongoose.Schema(
     verifiedByName: { type: String, default: null },
     verifiedByRole: { type: String, default: null },
     entryAuthorizedAt: { type: Date, default: null },
+
+    handoverConfirmedBy: { type: mongoose.Schema.Types.ObjectId, default: null },
+    handoverConfirmedByName: { type: String, default: null },
+    handoverConfirmedByRole: { type: String, default: null },
+    handoverConfirmedAt: { type: Date, default: null },
 
     releasedBy: { type: mongoose.Schema.Types.ObjectId, default: null },
     releasedByName: { type: String, default: null },

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
+import { useAuth } from "../context/AuthContext";
 import {
   FaArrowLeft,
   FaBan,
@@ -38,6 +39,11 @@ const STATUS_META = {
   },
   awaiting_teacher_handover: {
     label: "Awaiting Teacher Handover",
+    step: 4,
+    tone: "blue",
+  },
+  handover_confirmed: {
+    label: "Handover Confirmed",
     step: 4,
     tone: "blue",
   },

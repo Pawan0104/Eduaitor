@@ -10,6 +10,7 @@ import {
   cancelPickupRequest,
   getPickupQueue,
   verifyPickupOtp,
+  confirmTeacherHandover,
   reportPickupMismatch,
   confirmPickupExit,
   getPickupAdminStudents,
@@ -34,6 +35,7 @@ router.patch("/:id/cancel", cancelPickupRequest);
 /* ── SECURITY / ADMIN QUEUE ─────────────────────── */
 router.get("/security/queue", getPickupQueue);
 router.post("/:id/verify-otp", verifyPickupOtp);
+router.post("/:id/teacher-handover", confirmTeacherHandover);
 router.post("/:id/mismatch", reportPickupMismatch);
 router.post("/:id/release", confirmPickupExit);
 

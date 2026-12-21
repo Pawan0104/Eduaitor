@@ -23,6 +23,7 @@ const STATUS_META = {
   otp_generated: { label: "OTP Generated", tone: "yellow" },
   verified_entry_authorized: { label: "Entry Authorised", tone: "blue" },
   awaiting_teacher_handover: { label: "Awaiting Teacher Handover", tone: "blue" },
+  handover_confirmed: { label: "Handover Confirmed", tone: "blue" },
   released_by_security: { label: "Released by Security", tone: "green" },
   completed_exit_confirmed: { label: "Exit Confirmed", tone: "green" },
   cancelled: { label: "Cancelled", tone: "gray" },
@@ -324,6 +325,7 @@ const StaffStudentPickup = () => {
                 const meta = STATUS_META[item.status] || STATUS_META.request_created;
                 const isVerified =
                   item.status === "awaiting_teacher_handover" ||
+                  item.status === "handover_confirmed" ||
                   item.status === "completed_exit_confirmed";
                 const isActive = ![
                   "cancelled",
@@ -435,7 +437,9 @@ const StaffStudentPickup = () => {
                           <div className="flex-1 flex items-center gap-2
                             text-xs font-semibold text-green-600">
                             <FaCheckCircle size={14} />
-                            OTP verified — teacher handover pending
+                            {item.status === "handover_confirmed"
+                              ? "Teacher handover confirmed — exit pending"
+                              : "OTP verified — teacher handover pending"}
                           </div>
                         )}
 
@@ -453,6 +457,24 @@ const StaffStudentPickup = () => {
                             </button>
                           )}
                           {isVerified && item.status === "awaiting_teacher_handover" && (
+                            <button
+                              onClick={() =>
+                                runAction(
+                                  item._id,
+                                  "teacher-handover",
+                                  {},
+                                  "Teacher handover confirmed."
+                                )
+                              }
+                              disabled={busyId === item._id}
+                              className="px-4 py-2 bg-[rgb(var(--primary))]
+                                text-white rounded-lg text-xs font-semibold
+                                hover:opacity-90 disabled:opacity-40"
+                            >
+                              Confirm Teacher Handover
+                            </button>
+                          )}
+                          {isVerified && item.status === "handover_confirmed" && (
                             <button
                               onClick={() =>
                                 runAction(

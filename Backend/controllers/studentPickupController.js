@@ -1,6 +1,7 @@
 import PickupContact from "../models/studentPickupContact.js";
 import PickupRequest from "../models/studentPickupRequest.js";
 import Student from "../models/student.js";
+import Class from "../models/class.js";
 import Staff from "../models/staff.js";
 import SchoolStaffRole from "../models/schoolStaffRole.js";
 import { uploadToCloudinary } from "../utils/uploadToCloudinary.js";
@@ -23,6 +24,7 @@ const ACTIVE_STATUSES = [
   "otp_generated",
   "verified_entry_authorized",
   "awaiting_teacher_handover",
+  "handover_confirmed",
   "released_by_security",
 ];
 
@@ -1179,6 +1181,93 @@ export const reportPickupMismatch = async (req, res, next) => {
 };
 
 /* ═══════════════════════════════════════════════════
+   TEACHER — confirm physical handover to pickup person
+   ═══════════════════════════════════════════════════ */
+export const confirmTeacherHandover = async (req, res, next) => {
+  try {
+    const teacherId = req.user?.teacher_id;
+    if (req.user?.role !== "teacher_admin" || !teacherId) {
+      return res.status(403).json({
+        success: false,
+        message: "Only the student's teacher can confirm handover",
+      });
+    }
+
+    const request = await PickupRequest.findOne({
+      _id: req.params.id,
+      schoolId: req.user.school_id,
+    }).populate("studentId", "firstName lastName classId sectionId");
+
+    if (!request) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Pickup request not found" });
+    }
+
+    if (request.status !== "awaiting_teacher_handover") {
+      return res.status(400).json({
+        success: false,
+        message: `This pickup request is ${request.status.replaceAll("_", " ")}`,
+      });
+    }
+
+    const classId = request.studentId?.classId;
+    const sectionId = request.studentId?.sectionId;
+    const cls = classId
+      ? await Class.findOne({ _id: classId, schoolId: req.user.school_id })
+          .select("details")
+          .lean()
+      : null;
+    const detail = (cls?.details || []).find(
+      (d) => String(d.sectionId || "") === String(sectionId || ""),
+    );
+    const assigned =
+      detail &&
+      (String(detail.teacherId || "") === String(teacherId) ||
+        (detail.subjectTeachers || []).some(
+          (st) => String(st.teacherId || "") === String(teacherId),
+        ));
+    if (!assigned) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not assigned to this student's class/section",
+      });
+    }
+
+    request.status = "handover_confirmed";
+    request.handoverConfirmedBy = req.user._id;
+    request.handoverConfirmedByName = req.user.name || "Teacher";
+    request.handoverConfirmedByRole = "teacher";
+    request.handoverConfirmedAt = new Date();
+    addAudit(
+      request,
+      req,
+      "teacher_handover_confirmed",
+      "Student handed over to the pickup person",
+      "success",
+    );
+    await request.save();
+
+    await notifyParent(
+      req.user.school_id,
+      request.studentId?._id || request.studentId,
+      "Student Handed Over",
+      `${studentName(request.studentId)} has been handed over to ${request.pickupPerson.name}. Security will confirm the exit.`,
+      `handover:${request._id}`,
+      "handover_confirmed",
+    );
+
+    return res.json({
+      success: true,
+      message: "Teacher handover confirmed. Security can confirm exit.",
+      data: serializeForStaff(request),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/* ═══════════════════════════════════════════════════
    SECURITY — final release / exit confirmation
    ═══════════════════════════════════════════════════ */
 export const confirmPickupExit = async (req, res, next) => {
@@ -1202,11 +1291,11 @@ export const confirmPickupExit = async (req, res, next) => {
         .json({ success: false, message: "Pickup request not found" });
     }
 
-    if (request.status !== "awaiting_teacher_handover") {
+    if (request.status !== "handover_confirmed") {
       return res.status(400).json({
         success: false,
         message:
-          "OTP verification and teacher handover must be completed before exit confirmation",
+          "Teacher handover must be confirmed before exit confirmation",
       });
     }
 
