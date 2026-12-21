@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
+import * as XLSX from "xlsx";
 import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
   Briefcase,
   CheckCircle2,
+  Download,
   Eye,
   EyeOff,
   GraduationCap,
@@ -103,6 +105,27 @@ const getGovernmentIdError = (value) => {
   if (/^[A-Z]{5}\d{4}[A-Z]$/.test(compact)) return "";
   return "Enter a valid Aadhaar (12 digits) or PAN (e.g. ABCDE1234F).";
 };
+
+const STAFF_EXPORT_COLUMNS = [
+  ["Staff Code", (m) => m.code],
+  ["Full Name", (m) => m.name],
+  ["Category", (m) => m.category],
+  ["Role", (m) => m.roleLabel],
+  ["Designation / Subject", (m) => m.designation],
+  ["Email", (m) => m.email],
+  ["Mobile", (m) => m.mobile],
+  ["Gender", (m) => m.gender],
+  ["DOB", (m) => m.dob],
+  ["Qualification", (m) => m.qualification],
+  ["Experience (yrs)", (m) => m.experienceYears],
+  ["Government ID", (m) => m.governmentId],
+  ["Employment Type", (m) => m.employmentType],
+  ["Monthly Salary", (m) => m.monthlySalary],
+  ["Joining Date", (m) => m.joined],
+  ["Status", (m) => m.status],
+  ["Duty Area", (m) => m.dutyArea],
+  ["Shift", (m) => m.shiftTiming],
+];
 
 const roleValueFor = (member, category) => {
   if (category === "Teaching") {
@@ -239,6 +262,8 @@ const createFormState = (category, staffCode) => {
     moduleAccess: resolveModuleAccessForRole(roleId, false),
     username: "",
     password: "",
+    subjectIds: [],
+    assignedClassIds: [],
   };
 };
 
@@ -274,6 +299,8 @@ const formStateFromMember = (member) => {
         : resolveModuleAccessForRole(roleId, Boolean(member.isHostelWarden)),
     username: member.username || generateDefaultUsername(member.name, member.code),
     password: "",
+    subjectIds: normalizeIds(member.subjects),
+    assignedClassIds: normalizeIds(member.assignedClasses),
   };
 };
 
@@ -407,6 +434,8 @@ const StaffAndTeachers = () => {
   const [formError, setFormError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [usernameTouched, setUsernameTouched] = useState(false);
+  const [subjects, setSubjects] = useState([]);
+  const [classes, setClasses] = useState([]);
 
   const loadStaff = useCallback(async () => {
     try {
@@ -427,6 +456,28 @@ const StaffAndTeachers = () => {
   useEffect(() => {
     loadStaff();
   }, [loadStaff]);
+
+  // Subject + class pickers for the teaching form (links teacher -> subjects
+  // and -> classes, which the timetable reads back).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [subRes, clsRes] = await Promise.all([
+          axios.get(`${API}/subjects/all`, { withCredentials: true }),
+          axios.get(`${API}/classes/all`, { withCredentials: true }),
+        ]);
+        if (cancelled) return;
+        setSubjects(subRes.data?.subjects || []);
+        setClasses(clsRes.data?.classes || []);
+      } catch {
+        // non-blocking: the rest of the staff form still works
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const loadSchoolRoles = useCallback(async () => {
     try {
@@ -486,6 +537,72 @@ const StaffAndTeachers = () => {
     [staff],
   );
 
+  const exportStaffExcel = () => {
+    try {
+      const rows = staff.map((member) =>
+        Object.fromEntries(
+          STAFF_EXPORT_COLUMNS.map(([label, get]) => [
+            label,
+            get(member) ?? "",
+          ]),
+        ),
+      );
+      const ws = XLSX.utils.json_to_sheet(rows);
+      ws["!cols"] = STAFF_EXPORT_COLUMNS.map(([label]) => ({
+        wch: Math.max(14, label.length + 2),
+      }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Staff Directory");
+      XLSX.writeFile(
+        wb,
+        `staff-directory-${new Date().toISOString().slice(0, 10)}.xlsx`,
+      );
+      toast.success("Staff directory exported to Excel");
+    } catch {
+      toast.error("Could not export Excel");
+    }
+  };
+
+  const exportStaffPdf = async () => {
+    try {
+      const [{ jsPDF }, autoTableModule] = await Promise.all([
+        import("jspdf"),
+        import("jspdf-autotable"),
+      ]);
+      const autoTable = autoTableModule.default || autoTableModule.autoTable;
+      const doc = new jsPDF({
+        orientation: "landscape",
+        unit: "pt",
+        format: "a4",
+      });
+      doc.setFontSize(14);
+      doc.text("Staff Directory", 40, 40);
+      doc.setFontSize(9);
+      doc.text(
+        `Generated ${new Date().toLocaleString()} - ${staff.length} records`,
+        40,
+        56,
+      );
+
+      const skip = new Set(["Qualification", "Experience (yrs)", "Duty Area", "Shift"]);
+      const columns = STAFF_EXPORT_COLUMNS.filter(([label]) => !skip.has(label));
+      autoTable(doc, {
+        startY: 70,
+        head: [columns.map(([label]) => label)],
+        body: staff.map((member) =>
+          columns.map(([, get]) => String(get(member) ?? "")),
+        ),
+        styles: { fontSize: 6.5, cellPadding: 2.5, overflow: "linebreak" },
+        headStyles: { fillColor: [72, 52, 184], fontSize: 7 },
+        margin: { left: 30, right: 30 },
+      });
+      doc.save(`staff-directory-${new Date().toISOString().slice(0, 10)}.pdf`);
+      toast.success("Staff directory exported to PDF");
+    } catch {
+      toast.error("Could not export PDF");
+    }
+  };
+
   const activeRolePreset = rolePresetFor(formState.roleId);
   const availableRoles = useMemo(() => {
     const categoryRoles = rolesForCategory(formState.category);
@@ -528,6 +645,17 @@ const StaffAndTeachers = () => {
 
   const setFormValue = (key, value) =>
     setFormState((previous) => ({ ...previous, [key]: value }));
+
+  const toggleFormArray = (key, id) => {
+    const value = String(id);
+    setFormState((previous) => {
+      const list = Array.isArray(previous[key]) ? previous[key] : [];
+      const next = list.includes(value)
+        ? list.filter((item) => item !== value)
+        : [...list, value];
+      return { ...previous, [key]: next };
+    });
+  };
 
   const openForm = (member, startAtStep = 1) => {
     const nextState = member
@@ -686,6 +814,13 @@ const StaffAndTeachers = () => {
           ? "Please enter the teacher subject name."
           : "Please enter staff designation.";
       }
+      if (
+        formState.category === "Teaching" &&
+        formState.subjectIds.length > 0 &&
+        formState.assignedClassIds.length === 0
+      ) {
+        return "Please select at least one class for the selected subjects.";
+      }
       if (!formState.joiningDate) return "Please select joining date.";
       const salary = Number(formState.monthlySalary);
       if (!formState.monthlySalary.trim() || Number.isNaN(salary) || salary <= 0) {
@@ -808,8 +943,8 @@ const StaffAndTeachers = () => {
         experience: Number.parseInt(formState.experienceYears || "0", 10) || 0,
         designation: formState.designation.trim(),
         department: member?.department || preset?.title || "",
-        subjects: normalizeIds(member?.subjects),
-        assignedClasses: normalizeIds(member?.assignedClasses),
+        subjects: normalizeIds(formState.subjectIds),
+        assignedClasses: normalizeIds(formState.assignedClassIds),
       });
       delete payload.staffRole;
       delete payload.staffRoleCustom;
@@ -962,6 +1097,22 @@ const StaffAndTeachers = () => {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={exportStaffExcel}
+            className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export Excel</span>
+          </button>
+          <button
+            type="button"
+            onClick={exportStaffPdf}
+            className="px-3.5 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export PDF</span>
+          </button>
           <button
             type="button"
             onClick={() => setModal({ type: "roles" })}
@@ -1582,58 +1733,108 @@ const StaffAndTeachers = () => {
             )}
 
             {step === 3 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label htmlFor="staffDesignation" className="block font-bold text-slate-700 mb-1">
-                    {formState.category === "Teaching"
-                      ? "Teacher Subject Name *"
-                      : "Designation *"}
-                  </label>
-                  <input
-                    id="staffDesignation"
-                    type="text"
-                    value={formState.designation}
-                    onChange={(event) => setFormValue("designation", event.target.value)}
-                    placeholder={formState.category === "Teaching" ? "e.g. PGT Mathematics, TGT Science" : "e.g. Office Assistant, Senior Accountant, Librarian"}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
-                  />
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="staffDesignation" className="block font-bold text-slate-700 mb-1">
+                      {formState.category === "Teaching"
+                        ? "Teacher Subject Name *"
+                        : "Designation *"}
+                    </label>
+                    <input
+                      id="staffDesignation"
+                      type="text"
+                      value={formState.designation}
+                      onChange={(event) => setFormValue("designation", event.target.value)}
+                      placeholder={formState.category === "Teaching" ? "e.g. PGT Mathematics, TGT Science" : "e.g. Office Assistant, Senior Accountant, Librarian"}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="staffJoiningDate" className="block font-bold text-slate-700 mb-1">Joining Date *</label>
+                    <input
+                      id="staffJoiningDate"
+                      type="date"
+                      value={formState.joiningDate}
+                      onChange={(event) => setFormValue("joiningDate", event.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="staffEmploymentType" className="block font-bold text-slate-700 mb-1">Employment Type *</label>
+                    <select
+                      id="staffEmploymentType"
+                      value={formState.employmentType}
+                      onChange={(event) => setFormValue("employmentType", event.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#4834b8]"
+                    >
+                      <option value="Full-Time">Full-Time</option>
+                      <option value="Part-Time">Part-Time</option>
+                      <option value="Contract">Contract</option>
+                      <option value="Visiting">Visiting</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="staffSalary" className="block font-bold text-slate-700 mb-1">Salary (Monthly ₹) *</label>
+                    <input
+                      id="staffSalary"
+                      type="number"
+                      min={0}
+                      value={formState.monthlySalary}
+                      onChange={(event) => setFormValue("monthlySalary", event.target.value)}
+                      placeholder="e.g. 45000"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-[#4834b8]"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="staffJoiningDate" className="block font-bold text-slate-700 mb-1">Joining Date *</label>
-                  <input
-                    id="staffJoiningDate"
-                    type="date"
-                    value={formState.joiningDate}
-                    onChange={(event) => setFormValue("joiningDate", event.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="staffEmploymentType" className="block font-bold text-slate-700 mb-1">Employment Type *</label>
-                  <select
-                    id="staffEmploymentType"
-                    value={formState.employmentType}
-                    onChange={(event) => setFormValue("employmentType", event.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#4834b8]"
-                  >
-                    <option value="Full-Time">Full-Time</option>
-                    <option value="Part-Time">Part-Time</option>
-                    <option value="Contract">Contract</option>
-                    <option value="Visiting">Visiting</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="staffSalary" className="block font-bold text-slate-700 mb-1">Salary (Monthly ₹) *</label>
-                  <input
-                    id="staffSalary"
-                    type="number"
-                    min={0}
-                    value={formState.monthlySalary}
-                    onChange={(event) => setFormValue("monthlySalary", event.target.value)}
-                    placeholder="e.g. 45000"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-[#4834b8]"
-                  />
-                </div>
+
+                {formState.category === "Teaching" && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <details className="rounded-xl border border-slate-300 bg-white" open>
+                      <summary className="cursor-pointer px-3 py-2 font-bold text-slate-700">
+                        Subjects ({formState.subjectIds.length} selected)
+                      </summary>
+                      <div className="max-h-52 overflow-y-auto border-t border-slate-100 p-2 grid gap-1">
+                        {subjects.map((subject) => (
+                          <label key={subject._id} className="flex items-center gap-2 rounded px-2 py-1 hover:bg-slate-50 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={formState.subjectIds.includes(String(subject._id))}
+                              onChange={() => toggleFormArray("subjectIds", subject._id)}
+                              className="rounded border-slate-300 text-[#4834b8]"
+                            />
+                            <span>{subject.name}</span>
+                          </label>
+                        ))}
+                        {!subjects.length && (
+                          <p className="px-2 py-1 text-slate-400">No subjects yet.</p>
+                        )}
+                      </div>
+                    </details>
+
+                    <details className="rounded-xl border border-slate-300 bg-white" open>
+                      <summary className="cursor-pointer px-3 py-2 font-bold text-slate-700">
+                        Classes ({formState.assignedClassIds.length} selected)
+                      </summary>
+                      <div className="max-h-52 overflow-y-auto border-t border-slate-100 p-2 grid gap-1">
+                        {classes.map((cls) => (
+                          <label key={cls._id} className="flex items-center gap-2 rounded px-2 py-1 hover:bg-slate-50 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={formState.assignedClassIds.includes(String(cls._id))}
+                              onChange={() => toggleFormArray("assignedClassIds", cls._id)}
+                              className="rounded border-slate-300 text-[#4834b8]"
+                            />
+                            <span>{cls.name}</span>
+                          </label>
+                        ))}
+                        {!classes.length && (
+                          <p className="px-2 py-1 text-slate-400">No classes yet.</p>
+                        )}
+                      </div>
+                    </details>
+                  </div>
+                )}
               </div>
             )}
 

@@ -41,6 +41,7 @@ const normalizeEmploymentType = (value, fallback = "Full-Time") => {
   if (key === "full-time" || key === "fulltime") return "Full-Time";
   if (key === "part-time" || key === "parttime") return "Part-Time";
   if (key === "contract") return "Contract";
+  if (key === "visiting") return "Visiting";
   return raw;
 };
 

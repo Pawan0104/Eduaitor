@@ -1,5 +1,23 @@
 import mongoose from "mongoose";
 
+const employmentTypeSchema = {
+  type: String,
+  enum: ["Full-Time", "Part-Time", "Contract", "Visiting"],
+  default: "Full-Time",
+  // Older clients send "Full Time"/"Part Time"; normalize before the enum
+  // validator so a non-teaching full-time employee saves without an error.
+  set: (value) => {
+    const raw = String(value || "").trim();
+    if (!raw) return "Full-Time";
+    const key = raw.toLowerCase().replace(/[\s_]+/g, "-");
+    if (key === "full-time" || key === "fulltime") return "Full-Time";
+    if (key === "part-time" || key === "parttime") return "Part-Time";
+    if (key === "contract") return "Contract";
+    if (key === "visiting") return "Visiting";
+    return raw;
+  },
+};
+
 const staffSchema = new mongoose.Schema(
   {
     fullName: {
@@ -76,11 +94,7 @@ const staffSchema = new mongoose.Schema(
       type: Date,
     },
 
-    employmentType: {
-      type: String,
-      enum: ["Full-Time", "Part-Time", "Contract"],
-      default: "Full-Time",
-    },
+    employmentType: employmentTypeSchema,
 
     salary: {
       type: Number,

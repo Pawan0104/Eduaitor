@@ -366,14 +366,12 @@ const [classes, setClasses] = useState([]);
           submodulePermissions: Array.isArray(t.submodulePermissions)
             ? t.submodulePermissions
             : [],
+          subjects: (t.subjects || []).map((s) => String(s?._id || s)),
           isHostelWarden: Boolean(t.isHostelWarden),
           customRoleId: "",
           // Normalize to plain IDs in case they come back as populated objects
           assignedClasses: (t.assignedClasses || []).map((c) =>
             typeof c === "object" ? c._id : c,
-          ),
-          subjects: (t.subjects || []).map((s) =>
-            typeof s === "object" ? s._id : s,
           ),
           // Never prefill the stored (hashed) password on edit — an empty
           // field means "keep the current password".
@@ -406,6 +404,23 @@ const [classes, setClasses] = useState([]);
         return updated;
       });
     }
+  };
+
+  const toggleSubject = (subjectId) => {
+    const value = String(subjectId);
+    setForm((prev) => {
+      const list = (prev.subjects || []).map(String);
+      const next = list.includes(value)
+        ? list.filter((id) => id !== value)
+        : [...list, value];
+      return { ...prev, subjects: next };
+    });
+    setErrors((prev) => {
+      if (!prev.subjects) return prev;
+      const updated = { ...prev };
+      delete updated.subjects;
+      return updated;
+    });
   };
 
   /* FILE */
@@ -1018,17 +1033,29 @@ if (
                       Add subject
                     </button>
                   </div>
-                  <Select
-                    name="subjects"
-                    multiple
-                    value={form.subjects}
-                    options={subjects.map((s) => ({
-                      label: s.name,
-                      value: s._id,
-                    }))}
-                    onChange={handleChange}
-                    hideLabel
-                  />
+                  <div className="max-h-52 overflow-y-auto rounded-lg border border-slate-300 bg-white p-2 grid gap-1">
+                    {subjects.map((s) => (
+                      <label
+                        key={s._id}
+                        className="flex items-center gap-2 rounded px-2 py-1 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={(form.subjects || [])
+                            .map(String)
+                            .includes(String(s._id))}
+                          onChange={() => toggleSubject(s._id)}
+                          className="rounded border-slate-300 text-indigo-600"
+                        />
+                        <span>{s.name}</span>
+                      </label>
+                    ))}
+                    {subjects.length === 0 && (
+                      <p className="px-2 py-1 text-xs text-slate-400">
+                        No subjects yet.
+                      </p>
+                    )}
+                  </div>
                   {subjects.length === 0 && (
                     <p className="text-xs text-amber-700 mt-2">
                       No subjects in this school yet. Click{" "}

@@ -359,7 +359,6 @@ export default function TimeTable() {
             <CreateTimetableTab
               classes={classes}
               subjects={subjects}
-              teachers={teachers}
               shifts={shifts}
               askConfirm={askConfirm}
             />
@@ -1127,7 +1126,7 @@ function ClassPeriodsTab({ classes, shifts, askConfirm }) {
    CREATE TIMETABLE
    ═══════════════════════════════════════════════════════════════ */
 
-function CreateTimetableTab({ classes, teachers, shifts, askConfirm }) {
+function CreateTimetableTab({ classes, shifts, askConfirm }) {
   const [entryKey, setEntryKey] = useState("");
   const [shiftId, setShiftId] = useState("");
   const [periodConfigs, setPeriodConfigs] = useState([]);
@@ -1353,13 +1352,12 @@ function CreateTimetableTab({ classes, teachers, shifts, askConfirm }) {
                       const subject = classSubjects.find(
                         (s) => String(s.subjectId) === String(cell.subjectId),
                       );
-                      const teacherOptions =
-                        subject?.assignedTeachers?.length
-                          ? subject.assignedTeachers.map((t) => ({
-                              _id: t.teacherId,
-                              fullName: t.teacherName,
-                            }))
-                          : teachers;
+                      const teacherOptions = subject
+                        ? (subject.assignedTeachers || []).map((t) => ({
+                            _id: t.teacherId,
+                            fullName: t.teacherName,
+                          }))
+                        : [];
                       return (
                         <td key={String(p.id)} className="border border-gray-200 p-1.5 align-top">
                           <div className="space-y-1.5">
