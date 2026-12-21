@@ -487,7 +487,7 @@ function BlogFormModal({ blog, isStudent, onClose, onSave }) {
       const fd = new FormData();
       fd.append("title", form.title.trim());
       fd.append("content", form.content.trim());
-      fd.append("category", form.category);
+      if (!isStudent) fd.append("category", form.category);
       fd.append("isPublic", form.isPublic);
       files.forEach((f) => fd.append("images", f));
       if (blog?._id)
@@ -556,29 +556,31 @@ function BlogFormModal({ blog, isStudent, onClose, onSave }) {
             />
           </div>
 
-          {/* Category */}
-          <div>
-            <label
-              className="block text-sm font-medium mb-1"
-              style={{ color: "rgb(var(--text))" }}
-            >
-              Category
-            </label>
-            <select
-              value={form.category}
-              onChange={(e) => setForm({ ...form, category: e.target.value })}
-              className="w-full rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 transition"
-              style={{
-                background: "rgb(var(--surface))",
-                border: "1px solid rgb(var(--border))",
-                color: "rgb(var(--text))",
-              }}
-            >
-              {CATEGORIES.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          </div>
+          {/* Category (staff/admin only; parents and students post as General) */}
+          {!isStudent && (
+            <div>
+              <label
+                className="block text-sm font-medium mb-1"
+                style={{ color: "rgb(var(--text))" }}
+              >
+                Category
+              </label>
+              <select
+                value={form.category}
+                onChange={(e) => setForm({ ...form, category: e.target.value })}
+                className="w-full rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 transition"
+                style={{
+                  background: "rgb(var(--surface))",
+                  border: "1px solid rgb(var(--border))",
+                  color: "rgb(var(--text))",
+                }}
+              >
+                {CATEGORIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Content */}
           <div>

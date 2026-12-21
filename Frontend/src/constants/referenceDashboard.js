@@ -467,60 +467,7 @@ export const DASHBOARD_MODULES = [
       },
     ],
   },
-  {
-    id: "inventory_assets",
-    label: "Science Labs, Inventory & QC",
-    shortLabel: "Science Labs & Inventory",
-    group: "Operations",
-    description:
-      "Research projects, science labs, sample tracking, experiments, SI reagent stock, equipment calibration & QC.",
-    routeId: "module_inventory_assets",
-    subLinks: [
-      {
-        label: "1. Research Projects",
-        actionHint: "view",
-        routeId: "module_inventory_assets",
-        moduleSubTab: "projects",
-      },
-      {
-        label: "2. Labs & Sample Tracking",
-        actionHint: "view",
-        routeId: "module_inventory_assets",
-        moduleSubTab: "labs_samples",
-      },
-      {
-        label: "3. Experiments & Protocols",
-        actionHint: "view",
-        routeId: "module_inventory_assets",
-        moduleSubTab: "experiments",
-      },
-      {
-        label: "4. Reagents & SI Stock",
-        actionHint: "view",
-        routeId: "module_inventory_assets",
-        moduleSubTab: "reagents_inventory",
-      },
-      {
-        label: "5. Equipment & Calibration",
-        actionHint: "view",
-        routeId: "module_inventory_assets",
-        moduleSubTab: "equipment_calibration",
-      },
-      {
-        label: "6. Testing & Quality Control",
-        actionHint: "view",
-        routeId: "module_inventory_assets",
-        moduleSubTab: "qc_testing",
-      },
-      {
-        label: "7. SOPs, SDS & ERP Audit",
-        actionHint: "view",
-        routeId: "module_inventory_assets",
-        moduleSubTab: "sops_audit",
-      },
-    ],
-  },
-  {
+    {
     id: "parent_communication",
     label: "Notices & Communication",
     shortLabel: "Notices & Messages",

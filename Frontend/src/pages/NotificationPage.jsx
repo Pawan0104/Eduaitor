@@ -499,7 +499,9 @@ export const taskLinkFor = (notificationType, user) => {
     case "result":
       return base === "/parent" || base === "/student" ? `${base}/exam-result` : null;
     case "diary":
-      return base === "/student" ? "/student/diary" : null;
+      return base === "/student" || base === "/parent"
+        ? `${base}/diary`
+        : null;
     default:
       return null;
   }

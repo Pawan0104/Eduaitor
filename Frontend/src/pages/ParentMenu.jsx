@@ -102,6 +102,7 @@ export default function ParentMenu() {
     // Dashboard disabled — welcome/menu hub covers the same actions
     // { name: "Dashboard", icon: <FaTachometerAlt />, path: "/parent/dashboard" },
     { name: "My Child", icon: <FaUserGraduate />, path: "/parent/student" },
+    { name: "Diary", icon: <FaBookOpen />, path: "/parent/diary" },
     {
       name: "Credentials",
       icon: <FaKey />,

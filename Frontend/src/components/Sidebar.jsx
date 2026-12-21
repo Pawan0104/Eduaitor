@@ -963,13 +963,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       group: "operations",
       testId: "sidebar-nav-bulk-upload",
     },
-    {
-      name: "Science Labs & Inventory",
-      path: "/school/commerce/inventory",
-      group: "operations",
-      testId: "sidebar-nav-module_inventory_assets",
-    },
-
+    
     // Comm, Reports & Settings
     {
       name: "Notices & Messages",
@@ -1136,6 +1130,11 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       name: "My Child",
       path: "/parent/student",
       module: "students",
+    },
+    {
+      name: "Diary",
+      path: "/parent/diary",
+      module: "diary",
     },
     {
       name: "Pay Fee",

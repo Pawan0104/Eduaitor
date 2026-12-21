@@ -59,7 +59,7 @@ export const STAFF_ROLE_PRESETS = [
     defaultModules: [
       "student_management", "classes_sections", "subjects_groups", "attendance", "timetable",
       "syllabus", "exam_management", "homework", "assignments", "diary", "certificates",
-      "parent_communication", "reports_analytics",
+      "parent_communication", "reports_analytics", "blogs",
     ],
     staffRole: "teacher",
   },
@@ -71,7 +71,7 @@ export const STAFF_ROLE_PRESETS = [
     suggestedDesignation: "PGT / TGT",
     defaultModules: [
       "student_management", "classes_sections", "attendance", "timetable", "syllabus",
-      "exam_management", "homework", "assignments", "diary", "parent_communication",
+      "exam_management", "homework", "assignments", "diary", "parent_communication", "blogs",
     ],
     staffRole: "teacher",
   },

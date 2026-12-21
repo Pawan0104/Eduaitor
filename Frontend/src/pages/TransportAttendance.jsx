@@ -186,6 +186,12 @@ export default function TransportAttendance() {
                   </p>
                   <p className="text-[11px] text-slate-500">
                     {formatDateLabel(trip.date)} · {trip.riders?.length || 0} rider(s) · P {present} / A {absent}
+                    {trip.startedAt
+                      ? ` · Started ${new Date(trip.startedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`
+                      : ""}
+                    {trip.endedAt
+                      ? ` · Ended ${new Date(trip.endedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`
+                      : ""}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -203,12 +209,15 @@ export default function TransportAttendance() {
                     type="button"
                     disabled={trip.locked}
                     onClick={() => {
-                      patchTrip(trip.id, { locked: true });
-                      toast.success("Trip locked for corrections");
+                      patchTrip(trip.id, {
+                        locked: true,
+                        endedAt: new Date().toISOString(),
+                      });
+                      toast.success("Trip ended");
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                   >
-                    <Lock size={12} /> {trip.locked ? "Locked" : "Save & Lock"}
+                    <Lock size={12} /> {trip.locked ? "Trip Ended" : "End Trip"}
                   </button>
                 </div>
               </div>

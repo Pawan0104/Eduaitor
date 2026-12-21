@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ClipboardList, DoorOpen, FileBarChart, Lock, MoonStar, Sunrise } from "lucide-react";
 import {
   ATTENDANCE_TODAY,
@@ -49,7 +49,13 @@ const listSavedSessions = () => {
 
 export default function HostelAttendance() {
   const navigate = useNavigate();
-  const [tab, setTab] = useState("morning");
+  const [searchParams] = useSearchParams();
+  const requestedTab = String(searchParams.get("tab") || "").trim();
+  const [tab, setTab] = useState(
+    ["morning", "night", "register", "reports"].includes(requestedTab)
+      ? requestedTab
+      : "morning",
+  );
   const [residents, setResidents] = useState([]);
   const [hostels, setHostels] = useState([]);
   const [rooms, setRooms] = useState([]);
