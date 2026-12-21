@@ -1016,7 +1016,9 @@ function CollectFeeScreen({ meta, session, onCollected }) {
         setUtrs([""]);
         setRemarks("");
       }
-      await Promise.all([dues.reload(), history.reload(), onCollected?.()]);
+      // Keep the success/receipt screen mounted: reloading parent meta would
+      // unmount this panel and the receipt would vanish immediately.
+      await Promise.all([dues.reload(), history.reload()]);
     } catch (error) {
       const message = String(error?.message || "Fee collection failed");
       if (
