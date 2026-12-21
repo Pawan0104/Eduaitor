@@ -423,9 +423,44 @@ export const getStaff = async (req, res, next) => {
       (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
     );
 
+    // The same person can exist as both a Staff and a Teacher record (and the
+    // directory also merges drivers). Collapse them into one row per identity
+    // so the panel does not list the same teacher twice.
+    const dedupeKey = (item) => {
+      const phone = String(item?.phone || "").replace(/\D/g, "").slice(-10);
+      if (phone) return `phone:${phone}`;
+      const email = String(item?.email || "").trim().toLowerCase();
+      if (email) return `email:${email}`;
+      return `${item?.model || "row"}:${item?._id || ""}`;
+    };
+    const priority = { Teacher: 3, Staff: 2, Driver: 1 };
+    const byKey = new Map();
+    for (const item of merged) {
+      const key = dedupeKey(item);
+      const existing = byKey.get(key);
+      if (!existing) {
+        byKey.set(key, item);
+        continue;
+      }
+      const keep =
+        (priority[item.model] || 0) > (priority[existing.model] || 0)
+          ? item
+          : existing;
+      const other = keep === item ? existing : item;
+      const roles = new Set(
+        [...(keep.duplicateRoles || []), keep.staffRole, other.staffRole]
+          .filter(Boolean)
+          .map((role) => String(role)),
+      );
+      byKey.set(key, { ...keep, duplicateRoles: [...roles] });
+    }
+    const deduped = [...byKey.values()].sort(
+      (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
+    );
+
     return res.json({
       success: true,
-      data: merged,
+      data: deduped,
     });
   } catch (error) {
     next(error);
