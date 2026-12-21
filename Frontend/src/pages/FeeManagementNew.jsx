@@ -75,14 +75,7 @@ const EMPTY_META = {
   paymentModes: [],
 };
 
-const APPLIES_TO_OPTIONS = [
-  "All",
-  "Day Scholar",
-  "Day Scholar with Transport",
-  "Residential",
-  "Day Boarding",
-  "Day Boarding with Transport",
-];
+const APPLIES_TO_OPTIONS = ["All", "New", "Old"];
 
 const EMPTY_HEAD_FORM = {
   name: "",
