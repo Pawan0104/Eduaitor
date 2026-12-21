@@ -28,13 +28,17 @@ const ACTIVE_STATUSES = [
   "released_by_security",
 ];
 
-const VERIFIABLE_STATUSES = [
-  "request_created",
-  "otp_generated",
-  "verified_entry_authorized",
-];
+const VERIFIABLE_STATUSES = ["otp_generated"];
 
 const SLOT_ORDER = ["Father", "Mother", "Guardian1", "Guardian2"];
+const ID_TYPES = ["Aadhaar", "PAN", "Driving License", "Voter ID"];
+const normalizeId = (value) =>
+  String(value || "").replace(/[\s-]+/g, "").toUpperCase();
+const maskIdNumber = (value) => {
+  const v = String(value || "");
+  if (!v) return null;
+  return v.length <= 4 ? "****" : `${v.slice(0, 2)}****${v.slice(-2)}`;
+};
 const SECURITY_PATTERN = /security|guard/i;
 const RECEPTION_PATTERN = /reception|front office/i;
 const ADMIN_PATTERN = /admin|principal|reception/i;
@@ -100,6 +104,12 @@ const serializeForParent = (doc, otpOverride = undefined) => {
 
   return {
     ...safe,
+    pickupPerson: safe.pickupPerson
+      ? {
+          ...safe.pickupPerson,
+          idNumber: maskIdNumber(safe.pickupPerson.idNumber),
+        }
+      : safe.pickupPerson,
     otp: otp || null,
     otpVisible: Boolean(otp) && otpActive,
     otpVisibleUntil: otpActive ? obj.otpExpiresAt : null,
@@ -110,6 +120,12 @@ const serializeForStaff = (doc) => {
   const obj = toPlain(doc);
   const safe = stripOtpSecrets(obj);
   delete safe.smsLogs;
+  if (safe.pickupPerson) {
+    safe.pickupPerson = {
+      ...safe.pickupPerson,
+      idNumber: maskIdNumber(safe.pickupPerson.idNumber),
+    };
+  }
   return { ...safe, otp: undefined };
 };
 
@@ -597,6 +613,21 @@ export const createPickupRequest = async (req, res, next) => {
       });
     }
 
+    const idType = String(req.body.idType || "").trim();
+    const idNumber = normalizeId(req.body.idNumber);
+    if (!ID_TYPES.includes(idType)) {
+      return res.status(400).json({
+        success: false,
+        message: "Select the pickup person's Government ID type",
+      });
+    }
+    if (idNumber.length < 4) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter the pickup person's Government ID number",
+      });
+    }
+
     const request = await PickupRequest.create({
       schoolId,
       studentId: student._id,
@@ -609,6 +640,8 @@ export const createPickupRequest = async (req, res, next) => {
         relation: contact.relation,
         mobile: normalizeMobile(contact.mobile),
         photo: contact.photo || null,
+        idType,
+        idNumber,
       },
       status: "request_created",
     });
@@ -619,71 +652,30 @@ export const createPickupRequest = async (req, res, next) => {
       "request_created",
       `${contact.relation} selected as pickup person`
     );
-
-    const otp = generateOtp();
-    const salt = createOtpSalt();
-    request.otpSalt = salt;
-    request.otpHash = hashOtp(otp, salt);
-    request.otpCipher = encryptOtp(otp, request._id.toString());
-    request.otpGeneratedAt = new Date();
-    request.otpExpiresAt = otpExpiryDate();
-    request.lastOtpSentAt = new Date();
-    request.status = "otp_generated";
-    addAudit(request, req, "otp_generated", `Valid until ${request.otpExpiresAt.toISOString()}`);
-
-    if (contact.contactType === "Guardian") {
-      const sms = await dispatchSms({
-        schoolId,
-        mobile: contact.mobile,
-        message: guardianOtpMessage(student, otp),
-        purpose: "guardian_otp",
-        recipientContactId: contact.contactId || null,
-      });
-      request.otpDeliveryStatus = sms.dispatchStatus;
-      request.otpDeliveryFailureReason = sms.failureReason;
-      request.smsLogs.push({ purpose: "guardian_otp", ...sms });
-      addAudit(
-        request,
-        req,
-        "guardian_sms_dispatched",
-        `${sms.dispatchStatus}${sms.failureReason ? ` — ${sms.failureReason}` : ""}`,
-        sms.dispatchStatus === "sent" ? "success" : "failed"
-      );
-    } else {
-      request.otpDeliveryStatus = "not_required";
-      addAudit(
-        request,
-        req,
-        "guardian_sms_skipped",
-        "Parent pickup — OTP shown in parent app only"
-      );
-    }
-
     await request.save();
 
     const name = studentName(student);
     await notifyParent(
       schoolId,
       student._id,
-      "Pickup Request Created",
-      `Pickup request for ${name} is active. View the OTP in the app.`,
+      "Pickup Request Awaiting Approval",
+      `Pickup request for ${name} is waiting for school approval.`,
       `created:${request._id}`,
-      "otp_generated"
+      "request_created"
     );
-
     await notifySchool({
       schoolId,
       studentId: student._id,
-      title: "New Student Pickup Request",
-      message: `${name} is being picked up by ${contact.name} (${contact.relation}).`,
+      title: "Pickup Approval Required",
+      message: `${name} pickup request for ${contact.name} (${contact.relation}) needs approval.`,
       key: `created:${request._id}`,
-      status: "otp_generated",
+      status: "request_created",
     });
 
     return res.status(201).json({
       success: true,
-      message: "Pickup request started. OTP generated.",
-      data: serializeForParent(request, otp),
+      message: "Pickup request submitted. Awaiting school approval.",
+      data: serializeForParent(request),
     });
   } catch (error) {
     next(error);
@@ -693,6 +685,152 @@ export const createPickupRequest = async (req, res, next) => {
 /* ═══════════════════════════════════════════════════
    PARENT — active request + history
    ═══════════════════════════════════════════════════ */
+const teacherAssignedToStudent = async (req, student) => {
+  const teacherId = req.user?.teacher_id;
+  if (!teacherId) return false;
+  const classId = student?.classId?._id || student?.classId;
+  const sectionId = student?.sectionId?._id || student?.sectionId;
+  if (!classId) return false;
+  const cls = await Class.findOne({
+    _id: classId,
+    schoolId: req.user.school_id,
+  })
+    .select("details")
+    .lean();
+  const detail = (cls?.details || []).find(
+    (d) => String(d.sectionId || "") === String(sectionId || ""),
+  );
+  return Boolean(
+    detail &&
+      (String(detail.teacherId || "") === String(teacherId) ||
+        (detail.subjectTeachers || []).some(
+          (st) => String(st.teacherId || "") === String(teacherId),
+        )),
+  );
+};
+
+const issuePickupOtp = async (request, req) => {
+  const otp = generateOtp();
+  const salt = createOtpSalt();
+  request.otpSalt = salt;
+  request.otpHash = hashOtp(otp, salt);
+  request.otpCipher = encryptOtp(otp, request._id.toString());
+  request.otpGeneratedAt = new Date();
+  request.otpExpiresAt = otpExpiryDate();
+  request.lastOtpSentAt = new Date();
+  request.otpAttempts = 0;
+  request.otpLocked = false;
+  request.otpUsed = false;
+  request.status = "otp_generated";
+  addAudit(
+    request,
+    req,
+    "otp_generated",
+    `Valid until ${request.otpExpiresAt.toISOString()}`,
+  );
+
+  if (request.selectedContactType === "Guardian") {
+    const sms = await dispatchSms({
+      schoolId: req.user.school_id,
+      mobile: request.pickupPerson.mobile,
+      message: guardianOtpMessage(request.studentId, otp),
+      purpose: "guardian_otp",
+      recipientContactId: request.selectedContactId || null,
+    });
+    request.otpDeliveryStatus = sms.dispatchStatus;
+    request.otpDeliveryFailureReason = sms.failureReason;
+    request.smsLogs.push({ purpose: "guardian_otp", ...sms });
+    addAudit(
+      request,
+      req,
+      "guardian_sms_dispatched",
+      `${sms.dispatchStatus}${sms.failureReason ? ` - ${sms.failureReason}` : ""}`,
+      sms.dispatchStatus === "sent" ? "success" : "failed",
+    );
+  } else {
+    request.otpDeliveryStatus = "not_required";
+    addAudit(
+      request,
+      req,
+      "guardian_sms_skipped",
+      "Parent pickup - OTP shown in parent app only",
+    );
+  }
+  return otp;
+};
+
+/* ═══════════════════════════════════════════════════
+   SCHOOL / TEACHER - approve request and issue OTP
+   ═══════════════════════════════════════════════════ */
+export const approvePickupRequest = async (req, res, next) => {
+  try {
+    const ctx = await getStaffContext(req);
+    if (!ctx || !(ctx.isAdmin || ctx.isReception || ctx.isTeacher)) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "Only school admin, reception or the student's teacher can approve pickup requests",
+      });
+    }
+
+    const request = await PickupRequest.findOne({
+      _id: req.params.id,
+      schoolId: req.user.school_id,
+    }).populate("studentId", "firstName lastName classId sectionId");
+
+    if (!request) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Pickup request not found" });
+    }
+    if (request.status !== "request_created") {
+      return res.status(400).json({
+        success: false,
+        message: `This pickup request is ${request.status.replaceAll("_", " ")}`,
+      });
+    }
+    if (
+      ctx.isTeacher &&
+      !(await teacherAssignedToStudent(req, request.studentId))
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not assigned to this student's class/section",
+      });
+    }
+
+    const otp = await issuePickupOtp(request, req);
+    request.approvedBy = req.user._id;
+    request.approvedByName = req.user.name || ctx.customRoleName || "Staff";
+    request.approvedByRole = ctx.staffRole || ctx.role;
+    request.approvedAt = new Date();
+    addAudit(
+      request,
+      req,
+      "request_approved",
+      `OTP issued to ${request.pickupPerson.name}`,
+    );
+    await request.save();
+
+    await notifyParent(
+      req.user.school_id,
+      request.studentId?._id || request.studentId,
+      "Pickup Approved",
+      `OTP is now available in the app for ${request.pickupPerson.name}.`,
+      `approved:${request._id}`,
+      "otp_generated",
+    );
+
+    return res.json({
+      success: true,
+      message: "Pickup approved. OTP generated.",
+      data: serializeForParent(request, otp),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const getMyPickupRequests = async (req, res, next) => {
   try {
     if (req.user?.role !== "student_admin") {
@@ -984,6 +1122,23 @@ export const verifyPickupOtp = async (req, res, next) => {
         .json({ success: false, message: "Enter the 4-digit OTP" });
     }
 
+    const providedId = normalizeId(req.body.idNumber);
+    const expectedId = normalizeId(request.pickupPerson?.idNumber);
+    if (expectedId && providedId !== expectedId) {
+      addAudit(
+        request,
+        req,
+        "government_id_mismatch",
+        "Pickup person Government ID did not match the request",
+        "failure",
+      );
+      await request.save();
+      return res.status(400).json({
+        success: false,
+        message: "Government ID number does not match the pickup request",
+      });
+    }
+
     const valid = verifyOtpHash(
       otp,
       request.otpSalt,
@@ -1211,22 +1366,7 @@ export const confirmTeacherHandover = async (req, res, next) => {
       });
     }
 
-    const classId = request.studentId?.classId;
-    const sectionId = request.studentId?.sectionId;
-    const cls = classId
-      ? await Class.findOne({ _id: classId, schoolId: req.user.school_id })
-          .select("details")
-          .lean()
-      : null;
-    const detail = (cls?.details || []).find(
-      (d) => String(d.sectionId || "") === String(sectionId || ""),
-    );
-    const assigned =
-      detail &&
-      (String(detail.teacherId || "") === String(teacherId) ||
-        (detail.subjectTeachers || []).some(
-          (st) => String(st.teacherId || "") === String(teacherId),
-        ));
+    const assigned = await teacherAssignedToStudent(req, request.studentId);
     if (!assigned) {
       return res.status(403).json({
         success: false,

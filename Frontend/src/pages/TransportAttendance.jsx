@@ -131,6 +131,10 @@ export default function TransportAttendance() {
       startedAt: new Date().toISOString(),
     };
     setTrips([...trips, trip]);
+    fireTripEvent(
+      form.busId,
+      form.type === "Morning Pickup" ? "pickup" : "depart_school",
+    );
     setModalOpen(false);
     setTab(form.type === "Morning Pickup" ? "morning_pickup" : "evening_drop");
     toast.success(`${form.type} trip started`);
@@ -138,6 +142,20 @@ export default function TransportAttendance() {
 
   const patchTrip = (id, patch) =>
     setTrips(trips.map((trip) => (trip.id === id ? { ...trip, ...patch } : trip)));
+
+  /** Mirror start/end into the server-side Bus trip events (parent alerts). */
+  const fireTripEvent = (busId, event) => {
+    if (!busId) return;
+    axios
+      .post(
+        `${API}/transport/buses/${busId}/trip-event`,
+        { event },
+        { withCredentials: true },
+      )
+      .catch(() => {
+        // Attendance still saves locally if the bus event fails.
+      });
+  };
 
   const setRiderStatus = (trip, riderId, status) => {
     if (trip.locked) return;
@@ -209,6 +227,12 @@ export default function TransportAttendance() {
                     type="button"
                     disabled={trip.locked}
                     onClick={() => {
+                      fireTripEvent(
+                        trip.busId,
+                        trip.type === "Morning Pickup"
+                          ? "arrive_school"
+                          : "arrive_home",
+                      );
                       patchTrip(trip.id, {
                         locked: true,
                         endedAt: new Date().toISOString(),

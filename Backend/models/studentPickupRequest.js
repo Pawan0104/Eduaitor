@@ -92,6 +92,13 @@ const pickupRequestSchema = new mongoose.Schema(
       relation: { type: String, required: true },
       mobile: { type: String, required: true },
       photo: { type: pickupPhotoSchema, default: null },
+      /** Government ID captured from the parent; guard must match it. */
+      idType: {
+        type: String,
+        enum: ["Aadhaar", "PAN", "Driving License", "Voter ID"],
+        default: null,
+      },
+      idNumber: { type: String, default: null },
     },
 
     status: {
@@ -136,6 +143,11 @@ const pickupRequestSchema = new mongoose.Schema(
     verifiedByName: { type: String, default: null },
     verifiedByRole: { type: String, default: null },
     entryAuthorizedAt: { type: Date, default: null },
+
+    approvedBy: { type: mongoose.Schema.Types.ObjectId, default: null },
+    approvedByName: { type: String, default: null },
+    approvedByRole: { type: String, default: null },
+    approvedAt: { type: Date, default: null },
 
     handoverConfirmedBy: { type: mongoose.Schema.Types.ObjectId, default: null },
     handoverConfirmedByName: { type: String, default: null },

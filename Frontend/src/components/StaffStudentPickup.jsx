@@ -55,6 +55,7 @@ const StaffStudentPickup = () => {
   const [denied, setDenied] = useState("");
   const [search, setSearch] = useState("");
   const [otpValues, setOtpValues] = useState({});
+  const [idValues, setIdValues] = useState({});
   const [busyId, setBusyId] = useState(null);
   const [mismatchId, setMismatchId] = useState(null);
 
@@ -165,7 +166,10 @@ const StaffStudentPickup = () => {
     runAction(
       item._id,
       "verify-otp",
-      { otp: otpValues[item._id] || "" },
+      {
+        otp: otpValues[item._id] || "",
+        idNumber: idValues[item._id] || "",
+      },
       "OTP verified. Entry authorised."
     );
 
@@ -390,6 +394,30 @@ const StaffStudentPickup = () => {
                         value={item.selectedContactType} />
                     </div>
 
+                    {item.status === "request_created" && isActive && (
+                      <div className="pt-3 border-t border-[rgb(var(--border))] flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs text-[rgb(var(--text-muted))]">
+                          Parent submitted this request. Approve to generate the OTP.
+                        </p>
+                        <button
+                          onClick={() =>
+                            runAction(
+                              item._id,
+                              "approve",
+                              {},
+                              "Pickup approved. OTP generated."
+                            )
+                          }
+                          disabled={busyId === item._id}
+                          className="px-4 py-2 bg-[rgb(var(--primary))]
+                            text-white rounded-lg text-xs font-semibold
+                            hover:opacity-90 disabled:opacity-40"
+                        >
+                          Approve &amp; Generate OTP
+                        </button>
+                      </div>
+                    )}
+
                     {item.pickupPerson?.photo?.url && (
                       <img src={item.pickupPerson.photo.url}
                         alt="pickup person"
@@ -408,31 +436,54 @@ const StaffStudentPickup = () => {
                       <div className="pt-3 border-t border-[rgb(var(--border))]
                         flex flex-wrap items-end gap-3">
                         {!isVerified ? (
-                          <div className="flex-1 min-w-[180px]">
-                            <label className="text-xs font-semibold
-                              text-[rgb(var(--text-muted))] mb-1 block">
-                              Enter 4-digit OTP from pickup person
-                            </label>
-                            <input
-                              value={otpValues[item._id] || ""}
-                              onChange={(e) =>
-                                setOtpValues((prev) => ({
-                                  ...prev,
-                                  [item._id]: e.target.value
-                                    .replace(/\D/g, "")
-                                    .slice(0, 4),
-                                }))
-                              }
-                              inputMode="numeric"
-                              placeholder="0000"
-                              className="w-full tracking-[0.35em] text-center
-                                text-lg font-bold px-3 py-2 rounded-lg
-                                border border-[rgb(var(--border))]
-                                bg-[rgb(var(--bg))] text-[rgb(var(--text))]
-                                outline-none focus:ring-2
-                                focus:ring-[rgb(var(--primary))]"
-                            />
-                          </div>
+                          <>
+                            <div className="flex-1 min-w-[180px]">
+                              <label className="text-xs font-semibold
+                                text-[rgb(var(--text-muted))] mb-1 block">
+                                Enter 4-digit OTP from pickup person
+                              </label>
+                              <input
+                                value={otpValues[item._id] || ""}
+                                onChange={(e) =>
+                                  setOtpValues((prev) => ({
+                                    ...prev,
+                                    [item._id]: e.target.value
+                                      .replace(/\D/g, "")
+                                      .slice(0, 4),
+                                  }))
+                                }
+                                inputMode="numeric"
+                                placeholder="0000"
+                                className="w-full tracking-[0.35em] text-center
+                                  text-lg font-bold px-3 py-2 rounded-lg
+                                  border border-[rgb(var(--border))]
+                                  bg-[rgb(var(--bg))] text-[rgb(var(--text))]
+                                  outline-none focus:ring-2
+                                  focus:ring-[rgb(var(--primary))]"
+                              />
+                            </div>
+                            <div className="flex-1 min-w-[180px]">
+                              <label className="text-xs font-semibold
+                                text-[rgb(var(--text-muted))] mb-1 block">
+                                Pickup person Government ID number
+                              </label>
+                              <input
+                                value={idValues[item._id] || ""}
+                                onChange={(e) =>
+                                  setIdValues((prev) => ({
+                                    ...prev,
+                                    [item._id]: e.target.value.toUpperCase(),
+                                  }))
+                                }
+                                placeholder="Aadhaar / PAN / DL / Voter ID"
+                                className="w-full px-3 py-2 rounded-lg
+                                  border border-[rgb(var(--border))]
+                                  bg-[rgb(var(--bg))] text-[rgb(var(--text))]
+                                  outline-none focus:ring-2
+                                  focus:ring-[rgb(var(--primary))]"
+                              />
+                            </div>
+                          </>
                         ) : (
                           <div className="flex-1 flex items-center gap-2
                             text-xs font-semibold text-green-600">
@@ -448,7 +499,8 @@ const StaffStudentPickup = () => {
                             <button
                               onClick={() => verifyOtp(item)}
                               disabled={busyId === item._id ||
-                                (otpValues[item._id] || "").length !== 4}
+                                (otpValues[item._id] || "").length !== 4 ||
+                                !(idValues[item._id] || "").trim()}
                               className="px-4 py-2 bg-[rgb(var(--primary))]
                                 text-white rounded-lg text-xs font-semibold
                                 hover:opacity-90 disabled:opacity-40"

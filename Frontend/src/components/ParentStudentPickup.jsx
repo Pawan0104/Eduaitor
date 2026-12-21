@@ -86,6 +86,8 @@ const ParentStudentPickup = () => {
   const [loading, setLoading] = useState(true);
   const [showStart, setShowStart] = useState(false);
   const [selectedContact, setSelectedContact] = useState(null);
+  const [idProofType, setIdProofType] = useState("Aadhaar");
+  const [idProofNumber, setIdProofNumber] = useState("");
   const [starting, setStarting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -137,6 +139,9 @@ const ParentStudentPickup = () => {
     if (!selectedContact) {
       return toast.error("Select the person who has arrived at school");
     }
+    if (!idProofNumber.trim()) {
+      return toast.error("Enter the pickup person's Government ID number");
+    }
     try {
       setStarting(true);
       const res = await axios.post(
@@ -145,12 +150,15 @@ const ParentStudentPickup = () => {
           contactId: selectedContact.contactId,
           contactType: selectedContact.contactType,
           slot: selectedContact.slot,
+          idType: idProofType,
+          idNumber: idProofNumber.trim(),
         },
         { withCredentials: true }
       );
-      toast.success("Pickup started. OTP generated.");
+      toast.success("Pickup request submitted. Awaiting school approval.");
       setShowStart(false);
       setSelectedContact(null);
+      setIdProofNumber("");
       setActive(res.data?.data || null);
       setHistory((prev) => [res.data?.data, ...prev].filter(Boolean));
     } catch (err) {
@@ -312,11 +320,15 @@ const ParentStudentPickup = () => {
                   bg-[rgb(var(--bg))] p-4 flex items-start gap-2">
                   <FaInfoCircle className="text-[rgb(var(--text-muted))] mt-0.5" size={14} />
                   <p className="text-xs text-[rgb(var(--text-muted))]">
-                    {active.status === "awaiting_teacher_handover"
-                      ? "Entry is authorised. The teacher will hand your ward to the selected pickup person; security will confirm the exit."
-                      : active.status === "completed_exit_confirmed"
-                        ? "Pickup completed. Exit was confirmed by school security."
-                        : "OTP is no longer active for this request."}
+                    {active.status === "request_created"
+                      ? "Awaiting school approval. OTP will appear here after the school approves this pickup."
+                      : active.status === "awaiting_teacher_handover"
+                        ? "Entry is authorised. The teacher will hand your ward to the selected pickup person; security will confirm the exit."
+                        : active.status === "handover_confirmed"
+                          ? "Teacher handover confirmed. Security will confirm the exit."
+                          : active.status === "completed_exit_confirmed"
+                            ? "Pickup completed. Exit was confirmed by school security."
+                            : "OTP is no longer active for this request."}
                   </p>
                 </div>
               )}
@@ -508,6 +520,36 @@ const ParentStudentPickup = () => {
                   </button>
                 );
               })}
+            </div>
+
+            <div className="px-6 pb-4 space-y-2 shrink-0">
+              <p className="text-xs font-semibold text-[rgb(var(--text))]">
+                Pickup person Government ID *
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  value={idProofType}
+                  onChange={(e) => setIdProofType(e.target.value)}
+                  className="px-3 py-2 rounded-lg border border-[rgb(var(--border))]
+                    bg-[rgb(var(--surface))] text-sm"
+                >
+                  {["Aadhaar", "PAN", "Driving License", "Voter ID"].map((type) => (
+                    <option key={type} value={type}>
+                      {type}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  value={idProofNumber}
+                  onChange={(e) => setIdProofNumber(e.target.value.toUpperCase())}
+                  placeholder="ID number"
+                  className="px-3 py-2 rounded-lg border border-[rgb(var(--border))]
+                    bg-[rgb(var(--surface))] text-sm"
+                />
+              </div>
+              <p className="text-[11px] text-[rgb(var(--text-muted))]">
+                The security guard will match this ID number with the person at the gate.
+              </p>
             </div>
 
             <div className="flex items-center justify-between px-6 py-4
