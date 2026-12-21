@@ -53,7 +53,7 @@ const HostelResidents = () => {
       const [h, r, s, res, activeRes] = await Promise.all([
         axios.get(`${API}/hostel`, { withCredentials: true }),
         axios.get(`${API}/hostel/rooms`, { withCredentials: true }),
-        axios.get(`${API}/students`, { withCredentials: true }),
+        axios.get(`${API}/students`, { withCredentials: true, params: { limit: "all" } }),
         axios.get(`${API}/hostel/residents`, {
           withCredentials: true,
           params: { status: filterStatus === "" ? "all" : filterStatus },
@@ -107,7 +107,7 @@ const HostelResidents = () => {
     const type = String(s?.studentType || s?.admissionType || "")
       .trim()
       .toLowerCase();
-    if (!type) return true; // legacy records without explicit flag
+    if (!type) return false; // no residence opt-in on record
     return ["hosteller", "hostel", "residential", "boarder", "boarding"].some((k) =>
       type.includes(k)
     );

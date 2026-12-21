@@ -2476,7 +2476,7 @@ export const getStudentDocuments = async (req, res) => {
     const students = await Student.find(filter)
       .setOptions({ skipSession: true })
       .select(
-        "firstName lastName studentId rollNo fatherName motherName isActive classId sectionId documents extraDocuments customFields",
+        "firstName lastName studentId rollNo fatherName motherName isActive classId sectionId documents extraDocuments customFields hostelOpted studentType",
       )
       .populate("classId", "name className")
       .populate("sectionId", "name sectionName")
