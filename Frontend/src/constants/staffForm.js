@@ -11,7 +11,7 @@ export const ERP_MODULES = [
   { id: "classes_sections", label: "Classes & Sections", group: "Academics", permissionKey: "classes" },
   { id: "subjects_groups", label: "Subjects & Groups", group: "Academics", permissionKey: "groups" },
   { id: "teacher_management", label: "Staff & Teacher Management", group: "Administration", permissionKey: "staff" },
-  { id: "access_control", label: "Access Control & Roles", group: "Administration", permissionKey: "access_control" },
+  { id: "access_control", label: "Access Control & Roles", group: "Administration", permissionKey: null },
   { id: "attendance", label: "Attendance", group: "Academics", permissionKey: "attendance" },
   { id: "timetable", label: "Timetable", group: "Academics", permissionKey: "timetable" },
   { id: "syllabus", label: "Syllabus", group: "Academics", permissionKey: "syllabus" },
@@ -21,16 +21,16 @@ export const ERP_MODULES = [
   { id: "diary", label: "Diary", group: "Academics", permissionKey: "diary" },
   { id: "certificates", label: "Certificates", group: "Finance & Admin", permissionKey: "certificates" },
   { id: "fee_management", label: "Fee Management", group: "Finance & Admin", permissionKey: "fees" },
-  { id: "payroll_accounts", label: "Payroll & Accounts", group: "Finance & Admin", permissionKey: "payroll_accounts" },
+  { id: "payroll_accounts", label: "Payroll & Accounts", group: "Finance & Admin", permissionKey: null },
   { id: "school_commerce", label: "School Commerce Suite", group: "Finance & Admin", permissionKey: "commerce" },
   { id: "transport_management", label: "Transport & GPS Fleet", group: "Operations", permissionKey: "transport" },
   { id: "bus_gps_tracking", label: "Bus GPS Tracking", group: "Operations", permissionKey: "gpsTracking" },
   { id: "hostel_management", label: "Hostel Management", group: "Operations", permissionKey: "hostel" },
   { id: "library", label: "Library", group: "Operations", permissionKey: "library" },
   { id: "house_allocation", label: "House Allocation", group: "Operations", permissionKey: "house" },
-  { id: "inventory_assets", label: "Science Labs, Inventory & QC", group: "Operations", permissionKey: "inventory_assets" },
+  { id: "inventory_assets", label: "Science Labs, Inventory & QC", group: "Operations", permissionKey: null },
   { id: "parent_communication", label: "Notices & Communication", group: "Academics", permissionKey: "notices" },
-  { id: "reports_analytics", label: "Reports & Analytics", group: "Finance & Admin", permissionKey: "reports_analytics" },
+  { id: "reports_analytics", label: "Reports & Analytics", group: "Finance & Admin", permissionKey: null },
 ];
 
 export const ALL_ERP_MODULE_IDS = ERP_MODULES.map((module) => module.id);
@@ -443,7 +443,12 @@ export const generateNextStaffCode = (staffMembers = []) => {
 export const permissionKeysForModuleIds = (moduleIds = []) =>
   [...new Set(
     moduleIds
-      .map((id) => MODULE_BY_ID[id]?.permissionKey || id)
+      .map((id) => {
+        const module = MODULE_BY_ID[id];
+        // Reference-only modules (no backend module key) grant nothing.
+        if (module) return module.permissionKey || null;
+        return id; // already a backend permission key
+      })
       .filter(Boolean),
   )];
 

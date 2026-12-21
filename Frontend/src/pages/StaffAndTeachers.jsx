@@ -1997,6 +1997,9 @@ const StaffAndTeachers = () => {
                               <span className="leading-tight">
                                 {module.label}
                                 {isExtra && <span className="ml-1 text-[9px] font-bold text-emerald-700">EXTRA</span>}
+                                {!module.permissionKey && (
+                                  <span className="ml-1 text-[9px] font-bold text-amber-700">REFERENCE</span>
+                                )}
                               </span>
                             </label>
                           );
