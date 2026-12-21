@@ -1,5 +1,5 @@
 import express from "express";
-import { authMiddleware } from "../auth/auth.js";
+import { authMiddleware, requireRoles } from "../auth/auth.js";
 import checkModuleAccess from "../middlewares/checkModuleAccess.js";
 import upload from "../middlewares/upload.js";
 import {
@@ -42,6 +42,7 @@ router.post(
 router.post(
   "/verify",
   authMiddleware,
+  requireRoles("school_admin", "staff_admin", "teacher_admin"),
   verifyGatePassCode
 );
 
@@ -57,7 +58,7 @@ router.patch(
 router.get(
   "/manage",
   authMiddleware,
- 
+  requireRoles("school_admin", "staff_admin", "teacher_admin"),
   getManageGatePasses
 );
 
@@ -65,6 +66,7 @@ router.get(
 router.patch(
   "/:id/action",
   authMiddleware,
+  requireRoles("school_admin", "staff_admin"),
   actionGatePass
 );
 

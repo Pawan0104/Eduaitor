@@ -65,7 +65,8 @@ export const getResidents = async (req, res, next) => {
     let residents = await HostelResident.find(filter)
       .populate({
         path: "studentId",
-        select: "firstName lastName studentId gender rollNo classId sectionId",
+        select:
+          "firstName lastName studentId gender rollNo classId sectionId fatherName fatherMobile fatherEmail motherName motherMobile motherEmail guardianName guardianMobile guardianEmail documents.fatherPhoto documents.motherPhoto documents.guardianPhoto",
         populate: [
           { path: "classId", select: "name className" },
           { path: "sectionId", select: "name sectionName" },
@@ -216,7 +217,8 @@ export const createResident = async (req, res, next) => {
     const populated = await HostelResident.findById(resident._id)
       .populate({
         path: "studentId",
-        select: "firstName lastName studentId gender rollNo classId sectionId",
+        select:
+          "firstName lastName studentId gender rollNo classId sectionId fatherName fatherMobile fatherEmail motherName motherMobile motherEmail guardianName guardianMobile guardianEmail documents.fatherPhoto documents.motherPhoto documents.guardianPhoto",
         populate: [
           { path: "classId", select: "name className" },
           { path: "sectionId", select: "name sectionName" },
@@ -346,7 +348,8 @@ export const updateResident = async (req, res, next) => {
     const populated = await HostelResident.findById(resident._id)
       .populate({
         path: "studentId",
-        select: "firstName lastName studentId gender rollNo classId sectionId",
+        select:
+          "firstName lastName studentId gender rollNo classId sectionId fatherName fatherMobile fatherEmail motherName motherMobile motherEmail guardianName guardianMobile guardianEmail documents.fatherPhoto documents.motherPhoto documents.guardianPhoto",
         populate: [
           { path: "classId", select: "name className" },
           { path: "sectionId", select: "name sectionName" },

@@ -248,7 +248,7 @@ const HostelVisitors = () => {
 
   const [search, setSearch] = useState("");
   const [filterHostel, setFilterHostel] = useState("");
-  const [filterStatus, setFilterStatus] = useState("Pending");
+  const [filterStatus, setFilterStatus] = useState("");
   const [residentQuery, setResidentQuery] = useState("");
 
   const [formModal, setFormModal] = useState(false);
@@ -942,9 +942,9 @@ const HostelVisitors = () => {
                   const st = res?.studentId;
                   if (!st) return null;
                   const rows = [
-                    ["Father", st.fatherName, st.fatherMobile],
-                    ["Mother", st.motherName, st.motherMobile],
-                    ["Guardian", st.guardianName, st.guardianMobile],
+                    ["Father", st.fatherName, st.fatherMobile, st.documents?.fatherPhoto?.url],
+                    ["Mother", st.motherName, st.motherMobile, st.documents?.motherPhoto?.url],
+                    ["Guardian", st.guardianName, st.guardianMobile, st.documents?.guardianPhoto?.url],
                   ].filter(([, name]) => name);
                   return (
                     <div className="sm:col-span-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
@@ -956,11 +956,24 @@ const HostelVisitors = () => {
                           No registered parent/guardian details on this student record.
                         </p>
                       ) : (
-                        rows.map(([rel, name, mobile]) => (
-                          <p key={rel} className="text-xs text-emerald-900">
-                            <span className="font-semibold">{rel}:</span> {name}
-                            {mobile ? ` - ${mobile}` : ""}
-                          </p>
+                        rows.map(([rel, name, mobile, photo]) => (
+                          <div key={rel} className="flex items-center gap-2 py-0.5 text-xs text-emerald-900">
+                            {photo ? (
+                              <img
+                                src={photo}
+                                alt={`${rel} photo`}
+                                className="h-9 w-9 rounded-full object-cover border border-emerald-300"
+                              />
+                            ) : (
+                              <span className="h-9 w-9 rounded-full bg-emerald-100 border border-emerald-300 flex items-center justify-center text-[9px] font-bold">
+                                {rel[0]}
+                              </span>
+                            )}
+                            <p>
+                              <span className="font-semibold">{rel}:</span> {name}
+                              {mobile ? ` - ${mobile}` : ""}
+                            </p>
+                          </div>
                         ))
                       )}
                       <p className="text-[11px] text-emerald-700 mt-1">
@@ -970,15 +983,6 @@ const HostelVisitors = () => {
                   );
                 })()}
 
-                Whom visiting
-                <input
-                  value={form.whomVisiting}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, whomVisiting: e.target.value }))
-                  }
-                  className="mt-1 w-full border rounded-lg px-3 py-2 text-sm bg-[rgb(var(--bg))]"
-                  placeholder="Resident / relative name"
-                />
               </label>
 
               <label className="sm:col-span-2 text-xs font-bold uppercase text-[rgb(var(--text-muted))]">
