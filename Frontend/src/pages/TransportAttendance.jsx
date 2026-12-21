@@ -14,21 +14,30 @@ import {
   FilterSelect,
   StatusButtons,
   formatDateLabel,
-  personName,
-  useStoredState,
 } from "../components/AttendanceShared";
 
 const API = import.meta.env.VITE_API_URL;
 
 const routeName = (route) => route?.name || route?.routeName || "Unnamed route";
 const busName = (bus) => bus?.busId || bus?.busNumber || bus?.registrationNumber || "Unassigned bus";
-const routeIdOf = (student) =>
-  String(student?.transport?._id || student?.transport || "");
 
-const newId = () =>
-  typeof crypto !== "undefined" && crypto.randomUUID
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+/** Server trip -> the shape this screen renders. */
+const mapTrip = (trip) => ({
+  ...trip,
+  id: String(trip?._id || trip?.id || ""),
+  riders: (trip?.riders || []).map((rider) => ({
+    id: String(rider.studentId),
+    name: rider.name,
+    className: rider.className,
+    admissionNumber: rider.admissionNumber,
+  })),
+  statuses: Object.fromEntries(
+    (trip?.riders || []).map((rider) => [
+      String(rider.studentId),
+      rider.status || "Pending",
+    ]),
+  ),
+});
 
 export default function TransportAttendance() {
   const navigate = useNavigate();
@@ -36,8 +45,7 @@ export default function TransportAttendance() {
   const [date, setDate] = useState(ATTENDANCE_TODAY);
   const [routes, setRoutes] = useState([]);
   const [buses, setBuses] = useState([]);
-  const [students, setStudents] = useState([]);
-  const [trips, setTrips] = useStoredState("transport.trips", []);
+  const [trips, setTrips] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({
     type: "Morning Pickup",
@@ -48,19 +56,14 @@ export default function TransportAttendance() {
   useEffect(() => {
     let active = true;
     const load = async () => {
-      const [routeRes, busRes, studentRes] = await Promise.allSettled([
+      const [routeRes, busRes] = await Promise.allSettled([
         axios.get(`${API}/transport/routes`, { withCredentials: true }),
         axios.get(`${API}/transport/buses`, { withCredentials: true }),
-        axios.get(`${API}/students`, {
-          params: { page: 1, limit: 500, status: "Active" },
-          withCredentials: true,
-        }),
       ]);
       if (!active) return;
       const routeList = routeRes.value?.data?.data || [];
       setRoutes(routeList);
       setBuses(busRes.value?.data?.data || []);
-      setStudents(studentRes.value?.data?.data || []);
       setForm((current) => ({
         ...current,
         routeId: current.routeId || routeList[0]?._id || "",
@@ -72,6 +75,23 @@ export default function TransportAttendance() {
       active = false;
     };
   }, []);
+
+  const loadTrips = async () => {
+    try {
+      const res = await axios.get(`${API}/transport/trips`, {
+        params: { date },
+        withCredentials: true,
+      });
+      setTrips((res.data?.data || []).map(mapTrip));
+    } catch {
+      setTrips([]);
+    }
+  };
+
+  useEffect(() => {
+    loadTrips();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [date]);
 
   const dayTrips = useMemo(
     () => trips.filter((trip) => trip?.date === date),
@@ -99,49 +119,35 @@ export default function TransportAttendance() {
     setModalOpen(true);
   };
 
-  const createTrip = () => {
+  const createTrip = async () => {
     if (!form.routeId) {
       toast.error("Select a route before starting the trip");
       return;
     }
-    const route = routes.find((item) => item._id === form.routeId);
-    const bus = buses.find((item) => item._id === form.busId);
-    const riders = students.filter((student) => routeIdOf(student) === form.routeId);
-    const trip = {
-      id: newId(),
-      date,
-      type: form.type,
-      routeId: form.routeId,
-      routeName: routeName(route),
-      busId: form.busId,
-      busName: busName(bus),
-      riderCount: riders.length,
-      riders: riders.map((student) => ({
-        id: student._id,
-        name: personName(student),
-        className:
-          student.classId?.name || student.classId?.className || student.className || "—",
-        admissionNumber: student.admissionNumber || student.studentId || "—",
-      })),
-      statuses: riders.reduce((acc, student) => {
-        acc[student._id] = "Pending";
-        return acc;
-      }, {}),
-      locked: false,
-      startedAt: new Date().toISOString(),
-    };
-    setTrips([...trips, trip]);
-    fireTripEvent(
-      form.busId,
-      form.type === "Morning Pickup" ? "pickup" : "depart_school",
-    );
-    setModalOpen(false);
-    setTab(form.type === "Morning Pickup" ? "morning_pickup" : "evening_drop");
-    toast.success(`${form.type} trip started`);
+    try {
+      const res = await axios.post(
+        `${API}/transport/trips`,
+        {
+          date,
+          type: form.type,
+          routeId: form.routeId,
+          busId: form.busId || undefined,
+        },
+        { withCredentials: true },
+      );
+      const trip = mapTrip(res.data?.data);
+      setTrips((prev) => [trip, ...prev]);
+      fireTripEvent(
+        form.busId,
+        form.type === "Morning Pickup" ? "pickup" : "depart_school",
+      );
+      setModalOpen(false);
+      setTab(form.type === "Morning Pickup" ? "morning_pickup" : "evening_drop");
+      toast.success(`${form.type} trip started`);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to start trip");
+    }
   };
-
-  const patchTrip = (id, patch) =>
-    setTrips(trips.map((trip) => (trip.id === id ? { ...trip, ...patch } : trip)));
 
   /** Mirror start/end into the server-side Bus trip events (parent alerts). */
   const fireTripEvent = (busId, event) => {
@@ -157,11 +163,28 @@ export default function TransportAttendance() {
       });
   };
 
-  const setRiderStatus = (trip, riderId, status) => {
+  const setRiderStatus = async (trip, riderId, status) => {
     if (trip.locked) return;
-    patchTrip(trip.id, {
-      statuses: { ...trip.statuses, [riderId]: status },
-    });
+    setTrips((prev) =>
+      prev.map((t) =>
+        t.id === trip.id
+          ? { ...t, statuses: { ...t.statuses, [riderId]: status } }
+          : t,
+      ),
+    );
+    try {
+      const res = await axios.patch(
+        `${API}/transport/trips/${trip.id}/riders/${riderId}`,
+        { status },
+        { withCredentials: true },
+      );
+      setTrips((prev) =>
+        prev.map((t) => (t.id === trip.id ? mapTrip(res.data?.data) : t)),
+      );
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to save attendance");
+      loadTrips();
+    }
   };
 
   const tabs = [
@@ -226,18 +249,30 @@ export default function TransportAttendance() {
                   <button
                     type="button"
                     disabled={trip.locked}
-                    onClick={() => {
+                    onClick={async () => {
                       fireTripEvent(
                         trip.busId,
                         trip.type === "Morning Pickup"
                           ? "arrive_school"
                           : "arrive_home",
                       );
-                      patchTrip(trip.id, {
-                        locked: true,
-                        endedAt: new Date().toISOString(),
-                      });
-                      toast.success("Trip ended");
+                      try {
+                        const res = await axios.post(
+                          `${API}/transport/trips/${trip.id}/end`,
+                          {},
+                          { withCredentials: true },
+                        );
+                        setTrips((prev) =>
+                          prev.map((t) =>
+                            t.id === trip.id ? mapTrip(res.data?.data) : t,
+                          ),
+                        );
+                        toast.success("Trip ended");
+                      } catch (err) {
+                        toast.error(
+                          err.response?.data?.message || "Failed to end trip",
+                        );
+                      }
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                   >

@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Student from "../models/student.js";
 import School from "../models/school.js";
+import TransportAttendanceTrip from "../models/transport/attendanceTrip.js";
 import { Driver, Bus, TransportRoute, Activity, TransportStop, Attendant, Vendor } from "../models/transport.js";
 import { createNotificationHelper } from "./notificationController.js";
 import { uploadToCloudinary } from "../utils/uploadToCloudinary.js";
@@ -2473,5 +2474,147 @@ export const deleteVendor = async (req, res) => {
     res.json({ success: true, message: "Vendor deleted" });
   } catch (err) {
     serverError(res, err);
+  }
+};
+/* -- Transport attendance trips (server-side register) ----------- */
+
+const tripActor = (req) => ({
+  id: req.user?._id || null,
+  name: req.user?.name || "",
+  role: req.user?.role || "",
+});
+
+const tripForClient = (trip) => {
+  const plain = typeof trip?.toObject === "function" ? trip.toObject() : trip;
+  return { ...plain, id: String(plain._id) };
+};
+
+export const listTransportTrips = async (req, res) => {
+  try {
+    const school_id = req.user?.school_id;
+    if (!school_id) return missingSchoolId(res);
+
+    const filter = { schoolId: toId(school_id) };
+    const date = String(req.query.date || "").trim();
+    const type = String(req.query.type || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) filter.date = date;
+    if (["Morning Pickup", "Evening Drop"].includes(type)) filter.type = type;
+
+    const trips = await TransportAttendanceTrip.find(filter)
+      .sort({ createdAt: -1 })
+      .lean();
+    return res.json({ success: true, data: trips.map(tripForClient) });
+  } catch (err) {
+    return serverError(res, err);
+  }
+};
+
+export const startTransportTrip = async (req, res) => {
+  try {
+    const school_id = req.user?.school_id;
+    if (!school_id) return missingSchoolId(res);
+
+    const date = String(req.body?.date || "").trim();
+    const type = String(req.body?.type || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ success: false, message: "date is required (YYYY-MM-DD)" });
+    }
+    if (!["Morning Pickup", "Evening Drop"].includes(type)) {
+      return res.status(400).json({ success: false, message: "type must be Morning Pickup or Evening Drop" });
+    }
+
+    const routeId = mongoose.isValidObjectId(req.body?.routeId) ? toId(req.body.routeId) : null;
+    const busId = mongoose.isValidObjectId(req.body?.busId) ? toId(req.body.busId) : null;
+    if (!routeId) {
+      return res.status(400).json({ success: false, message: "Select a route before starting the trip" });
+    }
+
+    const [route, bus, students] = await Promise.all([
+      TransportRoute.findById(routeId).select("name").lean(),
+      busId ? Bus.findById(busId).select("busId regNo").lean() : null,
+      Student.find({ schoolId: toId(school_id), transport: routeId, isActive: { $ne: false } })
+        .select("firstName lastName studentId classId")
+        .populate("classId", "name")
+        .lean(),
+    ]);
+
+    const trip = await TransportAttendanceTrip.create({
+      schoolId: toId(school_id),
+      academicYear: req.academicYear || "",
+      date,
+      type,
+      routeId,
+      routeName: route?.name || "",
+      busId,
+      busName: bus?.busId || bus?.regNo || "",
+      riders: students.map((student) => ({
+        studentId: student._id,
+        name: `${student.firstName || ""} ${student.lastName || ""}`.trim(),
+        className: student.classId?.name || "",
+        admissionNumber: student.studentId || "",
+        status: "Pending",
+      })),
+      startedAt: new Date(),
+      startedBy: tripActor(req),
+    });
+
+    return res.status(201).json({ success: true, data: tripForClient(trip) });
+  } catch (err) {
+    return serverError(res, err);
+  }
+};
+
+export const updateTransportTripRider = async (req, res) => {
+  try {
+    const school_id = req.user?.school_id;
+    if (!school_id) return missingSchoolId(res);
+
+    const status = String(req.body?.status || "").trim();
+    if (!["Pending", "Present", "Absent"].includes(status)) {
+      return res.status(400).json({ success: false, message: "Invalid status" });
+    }
+
+    const trip = await TransportAttendanceTrip.findOne({
+      _id: req.params.id,
+      schoolId: toId(school_id),
+    });
+    if (!trip) return res.status(404).json({ success: false, message: "Trip not found" });
+    if (trip.locked) {
+      return res.status(400).json({ success: false, message: "Trip is locked" });
+    }
+
+    const rider = (trip.riders || []).find(
+      (row) => String(row.studentId) === String(req.params.studentId),
+    );
+    if (!rider) return res.status(404).json({ success: false, message: "Rider not found" });
+    rider.status = status;
+    await trip.save();
+
+    return res.json({ success: true, data: tripForClient(trip) });
+  } catch (err) {
+    return serverError(res, err);
+  }
+};
+
+export const endTransportTrip = async (req, res) => {
+  try {
+    const school_id = req.user?.school_id;
+    if (!school_id) return missingSchoolId(res);
+
+    const trip = await TransportAttendanceTrip.findOne({
+      _id: req.params.id,
+      schoolId: toId(school_id),
+    });
+    if (!trip) return res.status(404).json({ success: false, message: "Trip not found" });
+
+    if (!trip.locked) {
+      trip.locked = true;
+      trip.endedAt = new Date();
+      trip.endedBy = tripActor(req);
+      await trip.save();
+    }
+    return res.json({ success: true, data: tripForClient(trip) });
+  } catch (err) {
+    return serverError(res, err);
   }
 };

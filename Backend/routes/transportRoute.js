@@ -20,6 +20,10 @@ import {
   updateBusStatus,
   updateBusGps,
   recordBusTripEvent,
+  listTransportTrips,
+  startTransportTrip,
+  updateTransportTripRider,
+  endTransportTrip,
   getSchoolTransportLocation,
   updateSchoolTransportLocation,
   deleteBus,
@@ -169,6 +173,16 @@ router.put("/school-location", ...gpsGuard, updateSchoolTransportLocation);
 
 // Daily trip parent notifications: pickup → school arrive → school depart → home
 router.post("/buses/:id/trip-event", ...gpsGuard, recordBusTripEvent);
+
+// Transport attendance trips (server-side register for driver/attendant).
+router.get("/trips", ...transportGuard, listTransportTrips);
+router.post("/trips", ...transportGuard, startTransportTrip);
+router.patch(
+  "/trips/:id/riders/:studentId",
+  ...transportGuard,
+  updateTransportTripRider,
+);
+router.post("/trips/:id/end", ...transportGuard, endTransportTrip);
 
 // GET    /transport/buses
 router.get("/buses", ...transportGuard, getBuses);
