@@ -1046,33 +1046,65 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     if (typeof window !== "undefined") window.print();
   };
 
-  const saveReceipt = () => {
+  const saveReceipt = async () => {
     const receipt = successPayment || {};
-    const lines = [
-      `Receipt: ${receipt.receiptNo || ""}`,
-      `Student: ${studentLabel(findById(meta.students, receipt.studentId) || receipt.studentId)}`,
-      `Payment date: ${formatDateOnly(receipt.paymentDate)}`,
-      `Receipt date: ${formatDateOnly(receipt.createdAt)}`,
-      `Mode: ${receipt.paymentMode || ""}`,
-      `School Receipt No: ${receipt.referenceNo || "—"}`,
-      `Payment Note: ${receipt.remarks || "—"}`,
-      `Gross: ${formatPaise(receipt.grossPaise || 0)}`,
-      `Late fee: ${formatPaise(receipt.lateFeePaise || 0)}`,
-      `Discount: ${formatPaise(receipt.discountPaise || 0)}`,
-      `Collected: ${formatPaise(receipt.amountPaise || 0)}`,
-      `UTR: ${(receipt.utrs || []).join(", ") || receipt.utr || "—"}`,
-    ];
-    const blob = new Blob([lines.join("\n")], {
-      type: "text/plain;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${receipt.receiptNo || "fee-receipt"}.txt`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    try {
+      const { jsPDF } = await import("jspdf");
+      const doc = new jsPDF({ unit: "pt", format: "a5" });
+      const money = (paise) =>
+        `Rs. ${(Number(paise || 0) / 100).toLocaleString("en-IN")}`;
+      const rows = [
+        ["Receipt No", receipt.receiptNo || "-"],
+        ["Student", studentLabel(findById(meta.students, receipt.studentId) || receipt.studentId)],
+        ["Payment date", formatDateOnly(receipt.paymentDate)],
+        ["Receipt date", formatDateOnly(receipt.createdAt)],
+        ["Mode", receipt.paymentMode || "-"],
+        ["School Receipt No", receipt.referenceNo || "-"],
+        ["Payment Note", receipt.remarks || "-"],
+        ["Gross", money(receipt.grossPaise)],
+        ["Late fee", money(receipt.lateFeePaise)],
+        ["Discount", money(receipt.discountPaise)],
+        ["Collected", money(receipt.amountPaise)],
+        ["UTR", (receipt.utrs || []).join(", ") || receipt.utr || "-"],
+      ];
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(16);
+      doc.text("Fee Receipt", 40, 45);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.text("Eduaitor", 40, 62);
+
+      let y = 85;
+      for (const [label, value] of rows) {
+        const text = String(value ?? "-");
+        const wrapped = doc.splitTextToSize(text, 300);
+        doc.setFont("helvetica", "bold");
+        doc.text(`${label}:`, 40, y);
+        doc.setFont("helvetica", "normal");
+        doc.text(wrapped, 150, y);
+        y += Math.max(18, wrapped.length * 12);
+      }
+
+      const approval = receipt.discountApproval;
+      if (approval?.status && approval.status !== "not_required") {
+        y += 8;
+        doc.setFont("helvetica", "bold");
+        doc.text("Discount approval", 40, y);
+        y += 14;
+        doc.setFont("helvetica", "normal");
+        doc.text(`Status: ${approval.status}`, 40, y);
+        y += 13;
+        doc.text(`Approved by: ${approvalActorLabel(approval.approver)}`, 40, y);
+        y += 13;
+        doc.text(`Verified by: ${approvalActorLabel(approval.verifier)}`, 40, y);
+      }
+
+      doc.save(`${receipt.receiptNo || "fee-receipt"}.pdf`);
+      toast.success("Receipt saved as PDF");
+    } catch {
+      toast.error("Could not save receipt PDF");
+    }
   };
 
   if (successPayment) {

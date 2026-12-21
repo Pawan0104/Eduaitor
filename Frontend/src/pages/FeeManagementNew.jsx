@@ -915,6 +915,25 @@ function FeeServiceEnrollments({ meta, onStudentGroups }) {
   const [rows, setRows] = useState([]);
   const [filter, setFilter] = useState("all");
   const [loading, setLoading] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [deleteRow, setDeleteRow] = useState(null);
+  const emptyForm = {
+    studentId: "",
+    type: "transport",
+    route: "",
+    bus: "",
+    hostel: "",
+    roomType: "",
+    messPlan: "",
+    pickupPoint: "",
+    startDate: todayISO(),
+    endDate: "",
+    referenceNo: "",
+    active: true,
+  };
+  const [form, setForm] = useState(emptyForm);
   const students = asArray(meta.students);
   const classes = asArray(meta.classes);
 
@@ -942,6 +961,72 @@ function FeeServiceEnrollments({ meta, onStudentGroups }) {
     return filter === "all" || type === filter;
   });
 
+  const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm({ ...emptyForm, studentId: idOf(students[0]) || "" });
+    setFormOpen(true);
+  };
+
+  const openEdit = (row) => {
+    setEditing(row);
+    setForm({
+      studentId: idOf(row.studentId),
+      type: row.type || "transport",
+      route: row.route || "",
+      bus: row.bus || "",
+      hostel: row.hostel || "",
+      roomType: row.roomType || "",
+      messPlan: row.messPlan || "",
+      pickupPoint: row.pickupPoint || "",
+      startDate: row.startDate ? String(row.startDate).slice(0, 10) : "",
+      endDate: row.endDate ? String(row.endDate).slice(0, 10) : "",
+      referenceNo: row.referenceNo || "",
+      active: row.active !== false,
+    });
+    setFormOpen(true);
+  };
+
+  const save = async (event) => {
+    event.preventDefault();
+    if (!form.studentId) return toast.error("Select a student");
+    if (!form.startDate) return toast.error("Start date is required");
+    setSaving(true);
+    try {
+      if (editing) {
+        await financeHttp.put(`/fee-new/enrollments/${idOf(editing)}`, form);
+      } else {
+        await financeHttp.post("/fee-new/enrollments", form);
+      }
+      toast.success(editing ? "Enrollment updated" : "Enrollment created");
+      setFormOpen(false);
+      await load();
+    } catch (error) {
+      toast.error(
+        error?.response?.data?.message ||
+          error.message ||
+          "Failed to save enrollment",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!deleteRow) return;
+    try {
+      await financeHttp.delete(`/fee-new/enrollments/${idOf(deleteRow)}`);
+      toast.success("Enrollment deleted");
+      setDeleteRow(null);
+      await load();
+    } catch (error) {
+      toast.error(
+        error?.response?.data?.message || "Failed to delete enrollment",
+      );
+    }
+  };
+
   return (
     <FeeNewCard
       title="Transport / Hostel Enrollment Fee Management"
@@ -950,6 +1035,9 @@ function FeeServiceEnrollments({ meta, onStudentGroups }) {
         <>
           <FeeNewButton size="sm" onClick={load}>
             <RefreshCw size={13} /> Refresh
+          </FeeNewButton>
+          <FeeNewButton size="sm" variant="primary" onClick={openCreate}>
+            <Plus size={13} /> New Enrollment
           </FeeNewButton>
           <FeeNewButton size="sm" variant="primary" onClick={onStudentGroups}>
             <Users size={13} /> Student Groups
@@ -987,6 +1075,7 @@ function FeeServiceEnrollments({ meta, onStudentGroups }) {
           "End Date",
           "Status",
           "Reference",
+          "Actions",
         ]}
       >
         {visibleRows.map((row, index) => {
@@ -1025,6 +1114,26 @@ function FeeServiceEnrollments({ meta, onStudentGroups }) {
               <td className="px-3 py-2.5 text-slate-500">
                 {row?.referenceNo || "—"}
               </td>
+              <td className="px-3 py-2.5">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => openEdit(row)}
+                    className="p-1.5 rounded border border-slate-200 bg-white text-slate-600 hover:bg-indigo-50 hover:text-[#4834b8] cursor-pointer"
+                    title="Edit enrollment"
+                  >
+                    <Pencil size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteRow(row)}
+                    className="p-1.5 rounded border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    title="Delete enrollment"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              </td>
             </tr>
           );
         })}
@@ -1033,6 +1142,110 @@ function FeeServiceEnrollments({ meta, onStudentGroups }) {
         loading={loading}
         empty={!loading && visibleRows.length === 0}
         emptyText="No transport / hostel enrollment fee records available."
+      />
+
+      <FeeNewModal
+        open={formOpen}
+        title={editing ? "Edit Enrollment" : "New Enrollment"}
+        onClose={() => setFormOpen(false)}
+        footer={
+          <>
+            <FeeNewButton onClick={() => setFormOpen(false)}>Cancel</FeeNewButton>
+            <FeeNewButton
+              type="submit"
+              variant="primary"
+              form="fee-enrollment-form"
+              disabled={saving}
+            >
+              {saving ? "Saving…" : editing ? "Update Enrollment" : "Create Enrollment"}
+            </FeeNewButton>
+          </>
+        }
+      >
+        <form id="fee-enrollment-form" onSubmit={save} className="space-y-3">
+          <div className="grid sm:grid-cols-2 gap-3">
+            <FeeNewField label="Student *">
+              <select
+                className={feeNewFieldClass}
+                value={form.studentId}
+                onChange={(e) => setField("studentId", e.target.value)}
+                disabled={Boolean(editing)}
+              >
+                <option value="">Select student</option>
+                {students.map((s) => (
+                  <option key={idOf(s)} value={idOf(s)}>
+                    {studentLabel(s)}
+                  </option>
+                ))}
+              </select>
+            </FeeNewField>
+            <FeeNewField label="Service Type *">
+              <select
+                className={feeNewFieldClass}
+                value={form.type}
+                onChange={(e) => setField("type", e.target.value)}
+              >
+                <option value="transport">Transport</option>
+                <option value="hostel">Hostel</option>
+              </select>
+            </FeeNewField>
+
+            {form.type === "transport" ? (
+              <>
+                <FeeNewField label="Route">
+                  <input className={feeNewFieldClass} value={form.route} onChange={(e) => setField("route", e.target.value)} />
+                </FeeNewField>
+                <FeeNewField label="Bus">
+                  <input className={feeNewFieldClass} value={form.bus} onChange={(e) => setField("bus", e.target.value)} />
+                </FeeNewField>
+                <FeeNewField label="Pickup point">
+                  <input className={feeNewFieldClass} value={form.pickupPoint} onChange={(e) => setField("pickupPoint", e.target.value)} />
+                </FeeNewField>
+              </>
+            ) : (
+              <>
+                <FeeNewField label="Hostel">
+                  <input className={feeNewFieldClass} value={form.hostel} onChange={(e) => setField("hostel", e.target.value)} />
+                </FeeNewField>
+                <FeeNewField label="Room type">
+                  <input className={feeNewFieldClass} value={form.roomType} onChange={(e) => setField("roomType", e.target.value)} />
+                </FeeNewField>
+                <FeeNewField label="Mess plan">
+                  <input className={feeNewFieldClass} value={form.messPlan} onChange={(e) => setField("messPlan", e.target.value)} />
+                </FeeNewField>
+              </>
+            )}
+
+            <FeeNewField label="Start date *">
+              <input type="date" className={feeNewFieldClass} value={form.startDate} onChange={(e) => setField("startDate", e.target.value)} />
+            </FeeNewField>
+            <FeeNewField label="End date">
+              <input type="date" className={feeNewFieldClass} value={form.endDate} onChange={(e) => setField("endDate", e.target.value)} />
+            </FeeNewField>
+            <FeeNewField label="Reference no">
+              <input className={feeNewFieldClass} value={form.referenceNo} onChange={(e) => setField("referenceNo", e.target.value)} />
+            </FeeNewField>
+            <FeeNewField label="Status">
+              <select
+                className={feeNewFieldClass}
+                value={form.active ? "active" : "inactive"}
+                onChange={(e) => setField("active", e.target.value === "active")}
+              >
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </FeeNewField>
+          </div>
+        </form>
+      </FeeNewModal>
+
+      <FeeNewConfirm
+        open={Boolean(deleteRow)}
+        title="Delete enrollment"
+        message={`Delete this ${deleteRow?.type || ""} enrollment? This cannot be undone.`}
+        onClose={() => setDeleteRow(null)}
+        onConfirm={remove}
+        confirmLabel="Delete Enrollment"
       />
     </FeeNewCard>
   );

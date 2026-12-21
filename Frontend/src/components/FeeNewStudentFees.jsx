@@ -856,7 +856,20 @@ function DuesScreen({ meta, session }) {
                 <td className="px-3 py-2.5">
                   {headLabel(meta.heads, row, row.label || row.name || "Fee due")}
                 </td>
-                <td className="px-3 py-2.5">{row.dueDate || "—"}</td>
+                <td className="px-3 py-2.5">
+                  {row.dueDate
+                    ? (() => {
+                        const d = new Date(row.dueDate);
+                        return Number.isNaN(d.getTime())
+                          ? String(row.dueDate)
+                          : d.toLocaleDateString("en-IN", {
+                              day: "2-digit",
+                              month: "short",
+                              year: "numeric",
+                            });
+                      })()
+                    : "—"}
+                </td>
                 <td className="px-3 py-2.5">
                   {displayAmount(row, ["netPaise", "amountPaise", "totalPaise"], ["amount"])}
                 </td>

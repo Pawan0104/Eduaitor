@@ -1,5 +1,5 @@
 import express from "express";
-import { authMiddleware } from "../auth/auth.js";
+import { authMiddleware, requireRoles } from "../auth/auth.js";
 import checkModuleAccess from "../middlewares/checkModuleAccess.js";
 import upload from "../middlewares/upload.js";
 import {
@@ -76,8 +76,10 @@ router.post("/residents/:id/checkout", ...guard, checkoutResident);
 router.delete("/residents/:id", ...guard, deleteResident);
 
 router.get("/visitors", ...guard, getVisitors);
-router.post("/visitors", ...guard, visitorPhotoUpload, createVisitor);
-router.put("/visitors/:id", ...guard, visitorPhotoUpload, updateVisitor);
+// Visitor requests are filled by counselor/security (staff), never by the
+// school admin or a parent through this route.
+router.post("/visitors", ...guard, requireRoles("staff_admin"), visitorPhotoUpload, createVisitor);
+router.put("/visitors/:id", ...guard, requireRoles("staff_admin"), visitorPhotoUpload, updateVisitor);
 router.post("/visitors/:id/approve", ...guard, approveVisitor);
 router.post("/visitors/:id/reject", ...guard, rejectVisitor);
 router.post("/visitors/:id/checkout", ...guard, checkoutVisitor);

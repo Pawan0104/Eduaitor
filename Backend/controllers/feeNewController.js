@@ -1538,7 +1538,9 @@ export const createEnrollment = feeNewAsyncHandler(async (req, res) => {
     studentId,
     type: validateEnum(req.body?.type, ["transport", "hostel"], "type"),
     route: optionalString(req.body?.route, { max: 120 }),
+    bus: optionalString(req.body?.bus, { max: 120 }),
     pickupPoint: optionalString(req.body?.pickupPoint, { max: 120 }),
+    hostel: optionalString(req.body?.hostel, { max: 120 }),
     roomType: optionalString(req.body?.roomType, { max: 120 }),
     messPlan: optionalString(req.body?.messPlan, { max: 120 }),
     startDate,
@@ -1569,7 +1571,7 @@ export const updateEnrollment = feeNewAsyncHandler(async (req, res) => {
     doc.endDate = optionalDate(req.body.endDate, "endDate");
   }
   validateEnrollmentDates(doc.startDate, doc.endDate);
-  for (const key of ["route", "pickupPoint", "roomType", "messPlan", "referenceNo"]) {
+  for (const key of ["route", "bus", "pickupPoint", "hostel", "roomType", "messPlan", "referenceNo"]) {
     if (req.body?.[key] !== undefined) {
       doc[key] = optionalString(req.body[key], { max: 120 });
     }
