@@ -469,6 +469,7 @@ const App = () => {
           <Route path="dashboard" element={<Navigate to="/parent/menu" replace />} />
           <Route path="notification" element={<NotificationPage />} />
           <Route path="student" element={<MyChild />} /> {/* child profile */}
+          <Route path="diary" element={<DiaryParent />} />
           <Route path="credentials" element={<ParentStudentCredentials />} />
           <Route path="fees" element={<ParentFee />} />
           <Route path="fees/receipt/:paymentId" element={<FeeReceipt />} />
@@ -615,6 +616,8 @@ const App = () => {
           <Route path="hostel/rooms" element={<HostelRooms />} />
           <Route path="hostel/residents" element={<HostelResidents />} />
           <Route path="hostel/visitors" element={<HostelVisitors />} />
+          <Route path="hostel-attendance" element={<HostelAttendance />} />
+          <Route path="hostel-outing" element={<HostelOuting />} />
           <Route path="gatepass" element={<TeacherGatepass />} />
           <Route path="leave-request" element={<ManageLeaveRequests pageTitle="Student Leave Requests" />} />
           <Route path="my-leave" element={<StaffApplyLeave />} />
