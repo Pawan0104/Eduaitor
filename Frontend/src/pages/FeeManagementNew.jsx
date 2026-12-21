@@ -49,7 +49,6 @@ const TABS = [
   { key: "student-fees", label: "Student Fees" },
   { key: "student-groups", label: "Student Groups" },
   { key: "collection", label: "Collection" },
-  { key: "enrollments", label: "Transport / Hostel Enrollment" },
   { key: "reports", label: "Reports" },
   { key: "audit", label: "Audit Trail" },
 ];
@@ -1302,12 +1301,17 @@ export default function FeeManagementNew() {
       .map((id) => SUBMODULE_BY_ID[id]?.label || id);
   }, [user]);
 
-  const changeTab = (tab) => {
+  const changeTab = (tab, screen = null) => {
     const next = new URLSearchParams(searchParams);
     next.set("tab", tab);
     const screens = SUB_TABS[tab] || [];
-    if (screens.length) next.set("screen", screens[0].key);
-    else next.delete("screen");
+    if (screen && screens.some((item) => item.key === screen)) {
+      next.set("screen", screen);
+    } else if (screens.length) {
+      next.set("screen", screens[0].key);
+    } else {
+      next.delete("screen");
+    }
     setSearchParams(next);
   };
 
@@ -1337,6 +1341,14 @@ export default function FeeManagementNew() {
             <FeeHeadsScreen meta={meta} refreshMeta={() => loadMeta(false)} />
           );
         }
+        if (activeScreen === "enrollments") {
+          return (
+            <FeeServiceEnrollments
+              meta={meta}
+              onStudentGroups={() => changeTab("student-groups")}
+            />
+          );
+        }
         return (
           <FeeNewConfiguration
             screen={activeScreen}
@@ -1360,13 +1372,6 @@ export default function FeeManagementNew() {
               onCollected={() => loadMeta(false)}
             />
           </div>
-        );
-      case "enrollments":
-        return (
-          <FeeServiceEnrollments
-            meta={meta}
-            onStudentGroups={() => changeTab("student-groups")}
-          />
         );
       case "reports":
         return (
@@ -1412,10 +1417,10 @@ export default function FeeManagementNew() {
           <FeeNewButton size="sm" onClick={() => changeTab("student-groups")}>
             <Users size={13} /> Student Groups
           </FeeNewButton>
-          <FeeNewButton size="sm" onClick={() => changeTab("enrollments")}>
+          <FeeNewButton size="sm" onClick={() => changeTab("configuration", "enrollments")}>
             <BedDouble size={13} /> Transport / Hostel Fee
           </FeeNewButton>
-          <FeeNewButton size="sm" onClick={() => changeTab("enrollments")}>
+          <FeeNewButton size="sm" onClick={() => changeTab("configuration", "enrollments")}>
             <Bus size={13} /> Enrollments
           </FeeNewButton>
           <FeeNewButton size="sm" onClick={() => loadMeta(true)}>
