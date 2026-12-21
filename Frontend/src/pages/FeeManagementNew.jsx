@@ -126,6 +126,7 @@ function normaliseMeta(body) {
     discountRules: pick("discountRules"),
     students: pick("students"),
     classes: pick("classes"),
+    employees: pick("employees"),
     paymentModes: pick("paymentModes"),
   };
 }
