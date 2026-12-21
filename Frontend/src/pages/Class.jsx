@@ -713,10 +713,7 @@ export default function ClassPage() {
             if (isTeacher) {
               /* ── TEACHER: ONE CARD PER CLASS (sections aggregated) ── */
               const details = cls.details || [];
-              const totalStudents = details.reduce(
-                (s, d) => s + (d.studentCount || 0),
-                0,
-              );
+              const totalStudents = details.reduce((s, d) => s + (d.studentCount || 0), 0) + Number(cls.unassignedStudentCount || 0);
               const totalCapacity = details.reduce(
                 (s, d) => s + (d.capacity || 0),
                 0,
@@ -873,10 +870,7 @@ export default function ClassPage() {
             }
 
             const details = cls.details || [];
-            const totalStudents = details.reduce(
-              (s, d) => s + (d.studentCount || 0),
-              0,
-            );
+            const totalStudents = details.reduce((s, d) => s + (d.studentCount || 0), 0) + Number(cls.unassignedStudentCount || 0);
             const totalCapacity = details.reduce(
               (s, d) => s + (d.capacity || 0),
               0,

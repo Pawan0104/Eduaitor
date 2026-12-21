@@ -249,39 +249,31 @@ const attachLiveStudentCounts = async (classes, schoolId) => {
     const classKey = String(cls._id);
     const buckets = byClass.get(classKey) || [];
     const details = cls.details || [];
-    const detailSectionKeys = new Set(
-      details
-        .map((d) => {
-          const ref = d.sectionId?._id || d.sectionId || null;
-          return ref ? String(ref) : null;
-        })
-        .filter(Boolean),
-    );
 
     for (const detail of details) {
       detail.studentCount = 0;
     }
 
+    // Students whose section is missing or not linked to this class must not
+    // be attributed to the first section (that made section A look occupied
+    // while its roster was empty).
+    let unassignedCount = 0;
     for (const bucket of buckets) {
-      let target = null;
-      if (bucket.sectionId) {
-        target = details.find((d) => {
-          const ref = d.sectionId?._id || d.sectionId || null;
-          return ref && String(ref) === bucket.sectionId;
-        });
-        // Student section not on any class detail → count on first detail
-        if (!target) target = details[0];
-      } else {
-        // No section on student → prefer detail without section, else first
-        target =
-          details.find((d) => !(d.sectionId?._id || d.sectionId)) ||
-          details[0];
+      if (!bucket.sectionId) {
+        const target = details.find((d) => !(d.sectionId?._id || d.sectionId));
+        if (target) target.studentCount = (target.studentCount || 0) + bucket.count;
+        else unassignedCount += bucket.count;
+        continue;
       }
+      const target = details.find((d) => {
+        const ref = d.sectionId?._id || d.sectionId || null;
+        return ref && String(ref) === bucket.sectionId;
+      });
       if (target) target.studentCount = (target.studentCount || 0) + bucket.count;
+      else unassignedCount += bucket.count;
     }
 
-    // Ignore unused set (kept for clarity / future filters)
-    void detailSectionKeys;
+    cls.unassignedStudentCount = unassignedCount;
   }
 
   return classes;

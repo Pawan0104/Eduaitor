@@ -126,6 +126,33 @@ export default function ClassesSubjects() {
     );
   };
 
+  const loadRoster = async (sectionDetail) => {
+    if (!selectedClass || !sectionDetail) return;
+    setRosterSection(sectionDetail);
+    setRosterOpen(true);
+    setRosterLoading(true);
+    setRosterStudents([]);
+    try {
+      // Default API page size is 10, so a section could look empty even when
+      // the class has students beyond the first page.
+      const res = await axios.get(`${API}/students`, {
+        params: { classId: selectedClass._id, status: "all", limit: "all" },
+        withCredentials: true,
+      });
+      const all = res.data?.data || res.data || [];
+      const secId = sectionDetail.sectionId?._id || sectionDetail.sectionId;
+      setRosterStudents(
+        (Array.isArray(all) ? all : []).filter(
+          (st) => String(st.sectionId?._id || st.sectionId) === String(secId),
+        ),
+      );
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to load roster.");
+    } finally {
+      setRosterLoading(false);
+    }
+  };
+
   const openEditClassModal = (cls) => {
     setEditClassData(cls);
     setEditClassOpen(true);
@@ -508,6 +535,12 @@ export default function ClassesSubjects() {
               </button>
             </div>
           </div>
+          {selectedClass && Number(selectedClass.unassignedStudentCount) > 0 && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+              {selectedClass.unassignedStudentCount} student(s) in this class
+              have no section. Assign a section from Students → Edit.
+            </div>
+          )}
           <div className="space-y-2.5">
             {selectedClass ? (
               sectionsForClass(selectedClass).length > 0 ? (
@@ -532,28 +565,7 @@ export default function ClassesSubjects() {
                             </span>
                             <button
                               type="button"
-                              onClick={async () => {
-                                setRosterSection(d);
-                                setRosterOpen(true);
-                                setRosterLoading(true);
-                                setRosterStudents([]);
-                                try {
-                                  const res = await axios.get(`${API}/students`, {
-                                    params: { classId: selectedClass._id, status: "all" },
-                                    withCredentials: true,
-                                  });
-                                  const all = res.data?.data || res.data || [];
-                                  const secId = d.sectionId?._id || d.sectionId;
-                                  const filtered = (Array.isArray(all) ? all : []).filter(
-                                    (st) => String(st.sectionId?._id || st.sectionId) === String(secId),
-                                  );
-                                  setRosterStudents(filtered);
-                                } catch (err) {
-                                  toast.error(err?.response?.data?.message || "Failed to load roster.");
-                                } finally {
-                                  setRosterLoading(false);
-                                }
-                              }}
+                              onClick={() => loadRoster(d)}
                               className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-[#4834b8] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                             >
                               <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><path d="M16 3.128a4 4 0 0 1 0 7.744"></path><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><circle cx="9" cy="7" r="4"></circle></svg>
@@ -570,9 +582,9 @@ export default function ClassesSubjects() {
                               </button>
                               {sectionMenuIndex === i && (
                                 <div className="absolute right-0 mt-1 w-48 bg-white border border-slate-200 rounded-lg shadow-lg z-10 py-1">
-                                  <button type="button" onClick={() => { setSectionMenuIndex(null); setRosterSection(d); setRosterOpen(true); }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">View Section Roster</button>
-                                  <button type="button" onClick={async () => { setSectionMenuIndex(null); setMonitorSection(d); setMonitorOpen(true); setMonitorLoading(true); setMonitorStudents([]); try { const res = await axios.get(`${API}/students`, { params: { classId: selectedClass._id, status: "all" }, withCredentials: true }); const all = res.data?.data || res.data || []; const secId = d.sectionId?._id || d.sectionId; const filtered = (Array.isArray(all) ? all : []).filter((st) => String(st.sectionId?._id || st.sectionId) === String(secId)); setMonitorStudents(filtered); } catch (err) { toast.error(err?.response?.data?.message || "Failed to load students."); } finally { setMonitorLoading(false); } }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">Assign Class Monitor</button>
-                                  <button type="button" onClick={async () => { setSectionMenuIndex(null); setRollNoSection(d); setRollNoOpen(true); setRollNoLoading(true); setRollNoStudents([]); try { const res = await axios.get(`${API}/students`, { params: { classId: selectedClass._id, status: "all" }, withCredentials: true }); const all = res.data?.data || res.data || []; const secId = d.sectionId?._id || d.sectionId; const filtered = (Array.isArray(all) ? all : []).filter((st) => String(st.sectionId?._id || st.sectionId) === String(secId)); setRollNoStudents(filtered); } catch (err) { toast.error(err?.response?.data?.message || "Failed to load students."); } finally { setRollNoLoading(false); } }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">Auto-Assign Roll No.</button>
+                                  <button type="button" onClick={() => { setSectionMenuIndex(null); loadRoster(d); }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">View Section Roster</button>
+                                  <button type="button" onClick={async () => { setSectionMenuIndex(null); setMonitorSection(d); setMonitorOpen(true); setMonitorLoading(true); setMonitorStudents([]); try { const res = await axios.get(`${API}/students`, { params: { classId: selectedClass._id, status: "all", limit: "all" }, withCredentials: true }); const all = res.data?.data || res.data || []; const secId = d.sectionId?._id || d.sectionId; const filtered = (Array.isArray(all) ? all : []).filter((st) => String(st.sectionId?._id || st.sectionId) === String(secId)); setMonitorStudents(filtered); } catch (err) { toast.error(err?.response?.data?.message || "Failed to load students."); } finally { setMonitorLoading(false); } }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">Assign Class Monitor</button>
+                                  <button type="button" onClick={async () => { setSectionMenuIndex(null); setRollNoSection(d); setRollNoOpen(true); setRollNoLoading(true); setRollNoStudents([]); try { const res = await axios.get(`${API}/students`, { params: { classId: selectedClass._id, status: "all", limit: "all" }, withCredentials: true }); const all = res.data?.data || res.data || []; const secId = d.sectionId?._id || d.sectionId; const filtered = (Array.isArray(all) ? all : []).filter((st) => String(st.sectionId?._id || st.sectionId) === String(secId)); setRollNoStudents(filtered); } catch (err) { toast.error(err?.response?.data?.message || "Failed to load students."); } finally { setRollNoLoading(false); } }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">Auto-Assign Roll No.</button>
                                   <button type="button" onClick={() => { setSectionMenuIndex(null); setEditSectionClass(selectedClass); setEditSectionDetail(d); setEditSectionName(d.sectionName || ""); setEditSectionCapacity(d.capacity || 40); setEditSectionRoom(d.roomNumber || ""); setEditSectionOpen(true); }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">Edit Section Details</button>
                                   <button type="button" onClick={() => { setSectionMenuIndex(null); if (window.confirm(`Delete section ${d.sectionName}?`)) toast.info("Delete section coming soon."); }} className="w-full text-left px-3 py-2 text-xs text-rose-600 hover:bg-rose-50">Delete Section</button>
                                 </div>
