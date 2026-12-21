@@ -263,7 +263,6 @@ const createFormState = (category, staffCode) => {
     username: "",
     password: "",
     subjectIds: [],
-    assignedClassIds: [],
   };
 };
 
@@ -300,7 +299,6 @@ const formStateFromMember = (member) => {
     username: member.username || generateDefaultUsername(member.name, member.code),
     password: "",
     subjectIds: normalizeIds(member.subjects),
-    assignedClassIds: normalizeIds(member.assignedClasses),
   };
 };
 
@@ -435,7 +433,6 @@ const StaffAndTeachers = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [usernameTouched, setUsernameTouched] = useState(false);
   const [subjects, setSubjects] = useState([]);
-  const [classes, setClasses] = useState([]);
 
   const loadStaff = useCallback(async () => {
     try {
@@ -457,19 +454,17 @@ const StaffAndTeachers = () => {
     loadStaff();
   }, [loadStaff]);
 
-  // Subject + class pickers for the teaching form (links teacher -> subjects
-  // and -> classes, which the timetable reads back).
+  // Subject picker for the teaching form: links teacher -> subjects only.
+  // Class/section linkage is managed in Classes & Subjects.
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [subRes, clsRes] = await Promise.all([
-          axios.get(`${API}/subjects/all`, { withCredentials: true }),
-          axios.get(`${API}/classes/all`, { withCredentials: true }),
-        ]);
+        const subRes = await axios.get(`${API}/subjects/all`, {
+          withCredentials: true,
+        });
         if (cancelled) return;
         setSubjects(subRes.data?.subjects || []);
-        setClasses(clsRes.data?.classes || []);
       } catch {
         // non-blocking: the rest of the staff form still works
       }
@@ -814,13 +809,6 @@ const StaffAndTeachers = () => {
           ? "Please enter the teacher subject name."
           : "Please enter staff designation.";
       }
-      if (
-        formState.category === "Teaching" &&
-        formState.subjectIds.length > 0 &&
-        formState.assignedClassIds.length === 0
-      ) {
-        return "Please select at least one class for the selected subjects.";
-      }
       if (!formState.joiningDate) return "Please select joining date.";
       const salary = Number(formState.monthlySalary);
       if (!formState.monthlySalary.trim() || Number.isNaN(salary) || salary <= 0) {
@@ -944,7 +932,7 @@ const StaffAndTeachers = () => {
         designation: formState.designation.trim(),
         department: member?.department || preset?.title || "",
         subjects: normalizeIds(formState.subjectIds),
-        assignedClasses: normalizeIds(formState.assignedClassIds),
+        assignedClasses: normalizeIds(member?.assignedClasses),
       });
       delete payload.staffRole;
       delete payload.staffRoleCustom;
@@ -1808,28 +1796,6 @@ const StaffAndTeachers = () => {
                         ))}
                         {!subjects.length && (
                           <p className="px-2 py-1 text-slate-400">No subjects yet.</p>
-                        )}
-                      </div>
-                    </details>
-
-                    <details className="rounded-xl border border-slate-300 bg-white" open>
-                      <summary className="cursor-pointer px-3 py-2 font-bold text-slate-700">
-                        Classes ({formState.assignedClassIds.length} selected)
-                      </summary>
-                      <div className="max-h-52 overflow-y-auto border-t border-slate-100 p-2 grid gap-1">
-                        {classes.map((cls) => (
-                          <label key={cls._id} className="flex items-center gap-2 rounded px-2 py-1 hover:bg-slate-50 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={formState.assignedClassIds.includes(String(cls._id))}
-                              onChange={() => toggleFormArray("assignedClassIds", cls._id)}
-                              className="rounded border-slate-300 text-[#4834b8]"
-                            />
-                            <span>{cls.name}</span>
-                          </label>
-                        ))}
-                        {!classes.length && (
-                          <p className="px-2 py-1 text-slate-400">No classes yet.</p>
                         )}
                       </div>
                     </details>
