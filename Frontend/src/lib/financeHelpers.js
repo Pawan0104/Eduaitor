@@ -145,7 +145,10 @@ export function deriveFeeStatus(due = {}, referenceDate = todayISO()) {
     ? requestedLastDate
     : dueDate;
   const today = isoDay(referenceDate) || todayISO();
-  if (today < dueDate) return "upcoming";
+  // Due starts from the 1st of the due month (collection desk rule), not on
+  // the due date itself: upcoming → due → late.
+  const periodStart = `${dueDate.slice(0, 8)}01`;
+  if (today < periodStart) return "upcoming";
   if (today <= windowEnd) return "due";
   return "late";
 }
