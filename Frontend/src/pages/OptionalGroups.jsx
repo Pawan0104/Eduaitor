@@ -80,6 +80,15 @@ export default function OptionalGroups() {
   const [groupMin, setGroupMin] = useState(1);
   const [groupMax, setGroupMax] = useState(2);
 
+  // Assign optional subject(s) to students in bulk
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [assignGroup, setAssignGroup] = useState(null);
+  const [assignStudents, setAssignStudents] = useState([]);
+  const [assignSelected, setAssignSelected] = useState([]);
+  const [assignSubjectIds, setAssignSubjectIds] = useState([]);
+  const [assignLoading, setAssignLoading] = useState(false);
+  const [assignSaving, setAssignSaving] = useState(false);
+
   const fetchAll = async () => {
     try {
       setLoading(true);
@@ -204,6 +213,79 @@ export default function OptionalGroups() {
     }
   };
 
+  const subjectName = (id) =>
+    subjects.find((s) => String(s._id) === String(id))?.name || "Subject";
+
+  const openAssignModal = async (group) => {
+    if (!selectedClass) return;
+    setAssignGroup(group);
+    setAssignOpen(true);
+    setAssignSelected([]);
+    setAssignStudents([]);
+    const min = Math.max(1, Number(group?.min) || 1);
+    setAssignSubjectIds((group?.subjectIds || []).slice(0, min).map(String));
+    setAssignLoading(true);
+    try {
+      const res = await axios.get(`${API}/students/optional/unassigned`, {
+        params: {
+          classId: selectedClass._id,
+          ...(group?.scope === "Stream" && group?.streamId
+            ? { streamId: group.streamId }
+            : {}),
+        },
+        withCredentials: true,
+      });
+      setAssignStudents(res.data?.students || []);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to load students.");
+    } finally {
+      setAssignLoading(false);
+    }
+  };
+
+  const toggleAssignStudent = (id) => {
+    const key = String(id);
+    setAssignSelected((prev) =>
+      prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key],
+    );
+  };
+
+  const toggleAssignSubject = (id) => {
+    const key = String(id);
+    setAssignSubjectIds((prev) =>
+      prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key],
+    );
+  };
+
+  const submitAssign = async () => {
+    if (!assignSelected.length) {
+      toast.error("Select at least one student.");
+      return;
+    }
+    if (!assignSubjectIds.length) {
+      toast.error("Select at least one subject.");
+      return;
+    }
+    setAssignSaving(true);
+    try {
+      const res = await axios.post(
+        `${API}/students/optional/assign`,
+        { studentIds: assignSelected, subjectIds: assignSubjectIds },
+        { withCredentials: true },
+      );
+      const updated = Number(res.data?.updated) || 0;
+      toast.success(`${updated} student(s) assigned optional subject.`);
+      setAssignStudents((prev) =>
+        prev.filter((s) => !assignSelected.includes(String(s._id))),
+      );
+      setAssignSelected([]);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to assign optional subjects.");
+    } finally {
+      setAssignSaving(false);
+    }
+  };
+
   if (loading) return <LoadingSpinner />;
 
   return (
@@ -305,6 +387,9 @@ export default function OptionalGroups() {
                       <div className="flex flex-wrap gap-1.5">
                         {(g.subjectNames || []).map((n) => (<span key={n} className="px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-[10.5px] text-[#4834b8] font-semibold">{n}</span>))}
                       </div>
+                      <button type="button" onClick={() => openAssignModal(g)} className="w-full px-3 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer">
+                        <PlusIcon className="w-3 h-3" /> Assign Optional Subject to Students
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -475,6 +560,108 @@ export default function OptionalGroups() {
             <div className="px-5 py-4 border-t border-slate-200 flex justify-end gap-2">
               <button type="button" onClick={() => setGroupOpen(false)} className="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 rounded-lg">Cancel</button>
               <button type="button" onClick={saveGroup} className="px-4 py-2 text-sm font-semibold text-white bg-[#4834b8] rounded-lg">Create Group</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Assign Optional Subject to Students modal */}
+      {assignOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Assign Optional Subject to Students
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {selectedClass?.name || "Class"} · {assignGroup?.name || "Optional Group"}
+                </p>
+              </div>
+              <button type="button" onClick={() => setAssignOpen(false)} className="text-slate-400 hover:text-slate-600">✕</button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto">
+              <div>
+                <div className="text-xs font-semibold text-slate-700 mb-1.5">
+                  Subjects (from this group)
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {(assignGroup?.subjectIds || []).map((id) => {
+                    const key = String(id);
+                    const checked = assignSubjectIds.includes(key);
+                    return (
+                      <label key={key} className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 ${checked ? "bg-indigo-50 border-[#4834b8] text-[#4834b8]" : "bg-white border-slate-200 text-slate-700"}`}>
+                        <input type="checkbox" checked={checked} onChange={() => toggleAssignSubject(key)} className="accent-[#4834b8]" />
+                        {subjectName(key)}
+                      </label>
+                    );
+                  })}
+                  {!(assignGroup?.subjectIds || []).length && (
+                    <p className="text-xs text-slate-400">No subjects in this group.</p>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <div className="text-xs font-semibold text-slate-700">
+                    Students without optional subject ({assignStudents.length})
+                  </div>
+                  {assignStudents.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAssignSelected(
+                          assignSelected.length === assignStudents.length
+                            ? []
+                            : assignStudents.map((s) => String(s._id)),
+                        )
+                      }
+                      className="text-[11px] font-semibold text-[#4834b8] hover:underline"
+                    >
+                      {assignSelected.length === assignStudents.length
+                        ? "Clear all"
+                        : "Select all"}
+                    </button>
+                  )}
+                </div>
+
+                {assignLoading ? (
+                  <div className="py-8 text-center text-xs text-slate-400">Loading students…</div>
+                ) : assignStudents.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
+                    No students pending optional subject in this class.
+                  </div>
+                ) : (
+                  <div className="max-h-64 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+                    {assignStudents.map((st) => {
+                      const key = String(st._id);
+                      const name = `${st.firstName || ""} ${st.lastName || ""}`.trim();
+                      return (
+                        <label key={key} className="flex items-center gap-2.5 px-3 py-2 hover:bg-slate-50 cursor-pointer">
+                          <input type="checkbox" checked={assignSelected.includes(key)} onChange={() => toggleAssignStudent(key)} className="accent-[#4834b8]" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-xs font-semibold text-slate-800 truncate">
+                              {name || st.studentId || "Student"}
+                            </span>
+                            <span className="block text-[10.5px] text-slate-500">
+                              {[st.classId?.name, st.sectionId?.name, st.rollNo].filter(Boolean).join(" · ")}
+                            </span>
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-400">{st.studentId || ""}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-5 py-4 border-t border-slate-200 flex justify-end gap-2">
+              <button type="button" onClick={() => setAssignOpen(false)} className="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 rounded-lg">Cancel</button>
+              <button type="button" onClick={submitAssign} disabled={assignSaving || !assignSelected.length || !assignSubjectIds.length} className="px-4 py-2 text-sm font-semibold text-white bg-[#4834b8] rounded-lg disabled:opacity-50">
+                {assignSaving ? "Assigning…" : `Assign to ${assignSelected.length} student(s)`}
+              </button>
             </div>
           </div>
         </div>

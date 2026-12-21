@@ -10,10 +10,17 @@ import {
 } from "../controllers/diaryController.js";
 
 import { authMiddleware } from "../auth/auth.js";
+import upload, { handleUploadError } from "../middlewares/upload.js";
 
 const router = express.Router();
 
-router.post("/", authMiddleware, createDiary);
+router.post(
+  "/",
+  authMiddleware,
+  upload.array("attachments", 3),
+  handleUploadError,
+  createDiary,
+);
 router.get("/", authMiddleware, getDiary);
 router.get("/principal/filters", authMiddleware, getPrincipalDiaryFilters);
 router.get("/principal", authMiddleware, getPrincipalDiary);

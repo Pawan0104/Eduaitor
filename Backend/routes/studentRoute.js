@@ -1,5 +1,5 @@
 import express from "express";
-import upload, { handleUploadError } from "../middlewares/upload.js";import { authMiddleware } from "../auth/auth.js";
+import upload, { handleUploadError } from "../middlewares/upload.js";import { authMiddleware, requireRoles } from "../auth/auth.js";
 import {
   createStudent,
   getStudents,
@@ -14,6 +14,8 @@ import {
   getStudentDocuments,
   updateStudentDocumentMeta,
   deleteStudentDocument,
+  getStudentsWithoutOptionalSubjects,
+  assignOptionalSubjectsBulk,
 } from "../controllers/studentController.js";
 import uploadSpreadsheet from "../middlewares/uploadSpreadsheet.js";
 import {
@@ -71,6 +73,20 @@ router.get(
   "/next-admission-number",
   authMiddleware,
   getNextAdmissionNumber,
+);
+
+// Optional-subject bulk assignment (Optional Groups page).
+router.get(
+  "/optional/unassigned",
+  authMiddleware,
+  requireRoles("school_admin", "staff_admin"),
+  getStudentsWithoutOptionalSubjects,
+);
+router.post(
+  "/optional/assign",
+  authMiddleware,
+  requireRoles("school_admin", "staff_admin"),
+  assignOptionalSubjectsBulk,
 );
 
 router.put("/:id", authMiddleware, withUpload, updateStudent);

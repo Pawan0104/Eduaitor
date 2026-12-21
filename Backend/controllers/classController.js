@@ -864,10 +864,28 @@ export const getTeacherClasses = async (req, res) => {
       .sort({ name: 1 })
       .lean();
 
-    await attachLiveStudentCounts(classes, schoolId);
-    await attachStreamIdsToClasses(classes, schoolId);
+    // A teacher may only see the sections they actually teach: class-teacher
+    // slot or one of the subject-teacher rows. Other sections of the same
+    // class must not appear (e.g. diary/homework dropdowns).
+    const teacherKey = String(rawTeacherId);
+    const teacherClasses = classes
+      .map((cls) => ({
+        ...cls,
+        details: (cls.details || []).filter(
+          (d) =>
+            String(d.teacherId?._id || d.teacherId || "") === teacherKey ||
+            (d.subjectTeachers || []).some(
+              (st) =>
+                String(st.teacherId?._id || st.teacherId || "") === teacherKey,
+            ),
+        ),
+      }))
+      .filter((cls) => cls.details.length > 0);
 
-    res.json({ success: true, classes });
+    await attachLiveStudentCounts(teacherClasses, schoolId);
+    await attachStreamIdsToClasses(teacherClasses, schoolId);
+
+    res.json({ success: true, classes: teacherClasses });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

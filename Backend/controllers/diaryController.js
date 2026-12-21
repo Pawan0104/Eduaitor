@@ -3,12 +3,26 @@ import Class from "../models/class.js";
 import Student from "../models/student.js";
 import mongoose from "mongoose";
 import { createNotificationHelper } from "./notificationController.js"; // Import the helper function
+import { uploadToCloudinary } from "../utils/uploadToCloudinary.js";
 
 
 export const createDiary = async (req, res) => {
   try {
+    const files = Array.isArray(req.files) ? req.files : [];
+    const attachments = [];
+    for (const file of files) {
+      const uploaded = await uploadToCloudinary(file, "diary");
+      attachments.push({
+        url: uploaded.url,
+        public_id: uploaded.public_id,
+        name: file.originalname || "Attachment",
+        type: file.mimetype || "",
+      });
+    }
+
     const data = await Diary.create({
       ...req.body,
+      attachments,
       schoolId: req.user.school_id,
       teacherId: req.user.teacher_id,
     });

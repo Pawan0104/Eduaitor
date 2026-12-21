@@ -288,6 +288,8 @@ export default function DiaryTeacher() {
   const [subjects, setSubjects] = useState([]);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
+  const [attachments, setAttachments] = useState([]);
+  const [fileInputKey, setFileInputKey] = useState(0);
 
   // List state
   const [deleteId, setDeleteId] = useState(null);
@@ -357,11 +359,21 @@ export default function DiaryTeacher() {
     }
     setSubmitting(true);
     try {
-      await axios.post(`${API}/diary`, form, { withCredentials: true });
+      const payload = new FormData();
+      Object.entries(form).forEach(([key, value]) => {
+        if (value !== "" && value !== null && value !== undefined) {
+          payload.append(key, value);
+        }
+      });
+      attachments.forEach((file) => payload.append("attachments", file));
+
+      await axios.post(`${API}/diary`, payload, { withCredentials: true });
       toast.success("Diary entry added successfully");
       setForm(EMPTY_FORM);
       setSections([]);
       setSubjects([]);
+      setAttachments([]);
+      setFileInputKey((k) => k + 1);
       setErrors({});
       fetchDiary();
     } catch {
@@ -518,6 +530,25 @@ export default function DiaryTeacher() {
               />
             </Field>
 
+            {/* Attachment */}
+            <Field label="Attachment (optional)">
+              <input
+                key={fileInputKey}
+                type="file"
+                multiple
+                accept="image/*,.pdf"
+                onChange={(e) =>
+                  setAttachments(Array.from(e.target.files || []))
+                }
+                className="block w-full text-xs text-[rgb(var(--text))] file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-[rgb(var(--primary))] file:text-white cursor-pointer"
+              />
+              {attachments.length > 0 && (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {attachments.map((f) => f.name).join(", ")}
+                </p>
+              )}
+            </Field>
+
             {/* Due Date — only for homework */}
             {form.type === "homework" && (
               <Field label="Due date" error={errors.dueDate}>
@@ -635,6 +666,22 @@ export default function DiaryTeacher() {
                     <p className="text-sm text-[rgb(var(--text))] leading-relaxed">
                       {d.content}
                     </p>
+
+                    {(d.attachments || []).length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {d.attachments.map((a, i) => (
+                          <a
+                            key={`${a.url}-${i}`}
+                            href={a.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-blue-700 hover:underline"
+                          >
+                            {a.name || "Attachment"}
+                          </a>
+                        ))}
+                      </div>
+                    )}
 
                     {/* Footer */}
                     {d.type === "homework" && d.dueDate && (

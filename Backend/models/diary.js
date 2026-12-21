@@ -51,6 +51,16 @@ const diarySchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+
+    /** Optional homework worksheets / files uploaded by the teacher. */
+    attachments: [
+      {
+        url: { type: String, required: true },
+        public_id: { type: String, default: "" },
+        name: { type: String, default: "" },
+        type: { type: String, default: "" },
+      },
+    ],
   },
   { timestamps: true },
 );

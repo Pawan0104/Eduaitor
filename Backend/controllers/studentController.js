@@ -2700,3 +2700,141 @@ export const deleteStudentDocument = async (req, res) => {
     });
   }
 };
+
+/* ============ OPTIONAL SUBJECT BULK ASSIGNMENT ============ */
+
+/** Students of a class who have not chosen any optional subject yet. */
+export const getStudentsWithoutOptionalSubjects = async (req, res) => {
+  try {
+    const schoolId = req.user?.school_id;
+    if (!schoolId) {
+      return res
+        .status(400)
+        .json({ success: false, message: "School ID is required" });
+    }
+
+    const classId = String(req.query.classId || "").trim();
+    const streamId = String(req.query.streamId || "").trim();
+    const filter = {
+      schoolId,
+      $or: [
+        { optionalSubjectIds: { $exists: false } },
+        { optionalSubjectIds: { $size: 0 } },
+      ],
+    };
+    if (classId) {
+      if (!mongoose.Types.ObjectId.isValid(classId)) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Invalid classId" });
+      }
+      filter.classId = classId;
+    }
+    if (streamId) {
+      if (!mongoose.Types.ObjectId.isValid(streamId)) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Invalid streamId" });
+      }
+      filter.streamId = streamId;
+    }
+
+    const students = await Student.find(filter)
+      .select("firstName lastName studentId rollNo classId sectionId")
+      .populate("classId", "name")
+      .populate("sectionId", "name")
+      .sort({ firstName: 1, lastName: 1 })
+      .lean();
+
+    return res.json({ success: true, count: students.length, students });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Failed to load students",
+    });
+  }
+};
+
+/** Assign optional subjects to selected students (only those with none). */
+export const assignOptionalSubjectsBulk = async (req, res) => {
+  try {
+    const schoolId = req.user?.school_id;
+    if (!schoolId) {
+      return res
+        .status(400)
+        .json({ success: false, message: "School ID is required" });
+    }
+
+    const rawStudentIds = Array.isArray(req.body?.studentIds)
+      ? req.body.studentIds
+      : [];
+    const studentIds = [
+      ...new Set(
+        rawStudentIds
+          .map((id) => String(id || "").trim())
+          .filter((id) => mongoose.Types.ObjectId.isValid(id)),
+      ),
+    ];
+    if (!studentIds.length) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Select at least one student" });
+    }
+
+    const rawSubjectIds = Array.isArray(req.body?.subjectIds)
+      ? req.body.subjectIds
+      : [];
+    if (!rawSubjectIds.length) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Select at least one subject" });
+    }
+
+    const students = await Student.find({
+      _id: { $in: studentIds },
+      schoolId,
+    }).select("classId streamId optionalSubjectIds");
+
+    const skipped = [];
+    const failed = [];
+    let updated = 0;
+
+    for (const student of students) {
+      if ((student.optionalSubjectIds || []).length) {
+        skipped.push({
+          studentId: student._id,
+          reason: "Optional subject already assigned",
+        });
+        continue;
+      }
+      try {
+        const resolved = await resolveOptionalSubjectIds(schoolId, {
+          optionalSubjectIds: rawSubjectIds,
+          streamId: student.streamId,
+        });
+        if (!resolved || !resolved.length) {
+          failed.push({
+            studentId: student._id,
+            reason: "No valid subject for this student",
+          });
+          continue;
+        }
+        student.optionalSubjectIds = resolved;
+        await student.save();
+        updated += 1;
+      } catch (error) {
+        failed.push({
+          studentId: student._id,
+          reason: error.message || "Failed to assign",
+        });
+      }
+    }
+
+    return res.json({ success: true, updated, skipped, failed });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Failed to assign optional subjects",
+    });
+  }
+};
