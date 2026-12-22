@@ -186,7 +186,14 @@ const App = () => {
         <Route
           path="/change-password"
           element={
-            <ProtectedRoute allowedRoles={["student_admin", "staff_admin"]}>
+            <ProtectedRoute
+              allowedRoles={[
+                "student_admin",
+                "staff_admin",
+                "teacher_admin",
+                "school_admin",
+              ]}
+            >
               <ChangePassword />
             </ProtectedRoute>
           }

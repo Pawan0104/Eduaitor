@@ -93,6 +93,24 @@ const ProfileSheet = ({ onClose }) => {
                 className="w-full h-11 [&_button]:h-11 [&_button]:w-full [&_button]:justify-start [&_button]:px-3"
               />
             </div>
+
+            {["school_admin", "staff_admin", "teacher_admin", "student_admin"].includes(role) && (
+              <div>
+                <p className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-[rgb(var(--text-muted))]">
+                  {t("profile.security", "Security")}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose?.();
+                    navigate("/change-password");
+                  }}
+                  className="w-full rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2.5 text-left text-xs font-bold text-[rgb(var(--text))] hover:bg-[rgba(var(--primary),0.06)]"
+                >
+                  {t("profile.changePassword", "Change login password")}
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
