@@ -556,14 +556,14 @@ export default function ClassesSubjects() {
         {/* Sections & Strength */}
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-            <div className="min-w-0 flex-1">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 break-words">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
                 Sections &amp; Strength Capacity
                 {selectedClass ? ` — ${selectedClass.name}` : ""}
               </h3>
 
             </div>
-            <div className="flex flex-wrap items-center justify-end gap-2 min-w-0 max-w-full">
+            <div className="flex flex-wrap items-center justify-end gap-2 max-w-full ml-auto">
               {selectedClass && (
                 <span className="px-2.5 py-1 rounded-md bg-indigo-50 border border-indigo-200 text-[#4834b8] font-mono font-bold text-[11px] tabular-nums min-w-0 max-w-full truncate">
                   {sectionsForClass(selectedClass).length} Sec ({sectionsForClass(selectedClass).map((d) => d.sectionName).join(", ") || "—"})
