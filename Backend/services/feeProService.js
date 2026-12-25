@@ -1,0 +1,1317 @@
+/**
+ * Independent Fee Management ("Fee Pro") business logic.
+ * No import from the legacy or fee-new fee modules.
+ */
+import mongoose from "mongoose";
+import Student from "../models/student.js";
+import Class from "../models/class.js";
+import Section from "../models/section.js";
+import {
+  FeeProAllocation,
+  FeeProAssignment,
+  FeeProAudit,
+  FeeProConcession,
+  FeeProCounter,
+  FeeProHead,
+  FeeProInstallment,
+  FeeProLedger,
+  FeeProRefund,
+  FeeProStructure,
+  FeeProTransaction,
+} from "../models/feeProModels.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FREQUENCY_COUNT = {
+  one_time: 1,
+  monthly: 12,
+  quarterly: 4,
+  half_yearly: 2,
+  yearly: 1,
+};
+const FREQUENCY_MONTHS = {
+  one_time: 0,
+  monthly: 1,
+  quarterly: 3,
+  half_yearly: 6,
+  yearly: 12,
+};
+
+export class FeeProError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+export const badRequest = (m) => new FeeProError(400, m);
+export const notFound = (m) => new FeeProError(404, m);
+export const conflict = (m) => new FeeProError(409, m);
+export const forbidden = (m) => new FeeProError(403, m);
+
+export const schoolIdFromReq = (req) => {
+  const schoolId = req?.user?.school_id;
+  if (!schoolId) throw badRequest("School context is missing");
+  return new mongoose.Types.ObjectId(String(schoolId));
+};
+
+export const academicYearFromReq = (req) => {
+  const year = String(
+    req?.academicYear ||
+      req?.headers?.["x-academic-year"] ||
+      req?.user?.academicYear ||
+      "",
+  ).trim();
+  if (!year || year.toLowerCase() === "all") {
+    throw badRequest("Select a single academic session first");
+  }
+  return year;
+};
+
+const actorFromReq = (req) => ({
+  id: req?.user?.staff_id || req?.user?._id || null,
+  role: req?.user?.role || "",
+  name: req?.user?.name || req?.user?.fullName || req?.user?.email || "",
+  email: req?.user?.email || "",
+});
+
+const objectId = (value, label) => {
+  const id = String(value || "").trim();
+  if (!mongoose.Types.ObjectId.isValid(id)) throw badRequest(`${label} is invalid`);
+  return new mongoose.Types.ObjectId(id);
+};
+const optionalObjectId = (value, label) =>
+  value === undefined || value === null || value === "" ? null : objectId(value, label);
+const optionalString = (value, max = 200) =>
+  String(value ?? "").trim().slice(0, max);
+const requiredString = (value, label, max = 200) => {
+  const text = optionalString(value, max);
+  if (!text) throw badRequest(`${label} is required`);
+  return text;
+};
+const money = (value, label) => {
+  const amount = Number(value);
+  if (!Number.isSafeInteger(amount) || amount < 0) {
+    throw badRequest(`${label} must be a non-negative integer amount in paise`);
+  }
+  return amount;
+};
+const allowed = (value, list, label, fallback) => {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (!list.includes(value)) throw badRequest(`Invalid ${label}`);
+  return value;
+};
+
+const withTransaction = async (fn) => {
+  const session = await mongoose.startSession();
+  try {
+    let result;
+    await session.withTransaction(async () => {
+      result = await fn(session);
+    });
+    return result;
+  } finally {
+    await session.endSession();
+  }
+};
+
+const audit = async (req, action, entityType, entityId, summary, session = null) => {
+  await FeeProAudit.create(
+    [
+      {
+        schoolId: schoolIdFromReq(req),
+        action,
+        entityType,
+        entityId: entityId || null,
+        summary,
+        actor: actorFromReq(req),
+      },
+    ],
+    session ? { session } : undefined,
+  );
+};
+
+const splitPaise = (total, count) => {
+  if (count <= 0) return [];
+  const base = Math.floor(total / count);
+  let remainder = total - base * count;
+  return Array.from({ length: count }, () => {
+    const value = base + (remainder > 0 ? 1 : 0);
+    if (remainder > 0) remainder -= 1;
+    return value;
+  });
+};
+
+const dueDateFor = (year, index, frequency, dueDay) => {
+  const startYear = Number(String(year).slice(0, 4));
+  const safeStart = Number.isFinite(startYear) ? startYear : new Date().getFullYear();
+  const date = new Date(safeStart, 3 + index * FREQUENCY_MONTHS[frequency], dueDay || 10);
+  return date;
+};
+
+const lateFeeFor = (installment, asOf = new Date()) => {
+  if (!installment || installment.status === "cancelled") return 0;
+  const dueDate = new Date(installment.dueDate);
+  if (Number.isNaN(dueDate.getTime())) return 0;
+  const graceMs = (Number(installment.graceDays) || 0) * DAY_MS;
+  const overdueMs = asOf.getTime() - (dueDate.getTime() + graceMs);
+  if (overdueMs <= 0) return 0;
+  const overdueDays = Math.floor(overdueMs / DAY_MS);
+  const value = Number(installment.lateFeeValue) || 0;
+  const base = Number(installment.amountPaise || 0);
+  let fee = 0;
+  if (installment.lateFeeType === "fixed") fee = value;
+  else if (installment.lateFeeType === "percent") fee = Math.round((base * value) / 100);
+  else if (installment.lateFeeType === "per_day") fee = value * overdueDays;
+  if (Number(installment.lateFeeMaxPaise) > 0) {
+    fee = Math.min(fee, Number(installment.lateFeeMaxPaise));
+  }
+  return Math.max(0, fee - Number(installment.lateFeeWaivedPaise || 0) - Number(installment.lateFeePaidPaise || 0));
+};
+
+const installmentOutstanding = (installment, asOf = new Date()) =>
+  installment.status === "cancelled"
+    ? 0
+    : Math.max(
+        0,
+        Number(installment.amountPaise || 0) -
+          Number(installment.concessionPaise || 0) -
+          Number(installment.paidPaise || 0) +
+          Number(installment.refundedPaise || 0),
+      ) + lateFeeFor(installment, asOf);
+
+const statusFor = (installment, asOf = new Date()) => {
+  if (installment.status === "cancelled") return "cancelled";
+  const outstanding = installmentOutstanding(installment, asOf);
+  if (outstanding <= 0) return "paid";
+  if (new Date(installment.dueDate).getTime() < asOf.getTime()) return "overdue";
+  if (Number(installment.paidPaise || 0) > 0) return "partial";
+  return "pending";
+};
+
+const serializeInstallment = (doc, asOf = new Date()) => {
+  const plain = typeof doc.toObject === "function" ? doc.toObject() : { ...doc };
+  return {
+    ...plain,
+    lateFeePaise: lateFeeFor(plain, asOf),
+    outstandingPaise: installmentOutstanding(plain, asOf),
+    status: statusFor(plain, asOf),
+  };
+};
+
+const addLedger = async (rows, session = null) => {
+  if (!rows.length) return;
+  await FeeProLedger.insertMany(rows, session ? { session } : undefined);
+};
+
+/* ── Meta / dashboard ─────────────────────────────────────────────────── */
+export async function getMeta(req) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const [heads, classes, structures, sections] = await Promise.all([
+    FeeProHead.find({ schoolId, active: true }).sort({ name: 1 }).lean(),
+    Class.find({ schoolId }).sort({ name: 1 }).select("name sections").lean(),
+    FeeProStructure.find({ schoolId, academicYear: year, status: "Published" })
+      .sort({ createdAt: -1 })
+      .lean(),
+    Section.find({ schoolId }).sort({ name: 1 }).select("name classId").lean(),
+  ]);
+  const students = await Student.find({ schoolId, isActive: { $ne: false } })
+    .sort({ firstName: 1 })
+    .select("firstName lastName studentId classId sectionId fatherMobile")
+    .populate("classId", "name")
+    .populate("sectionId", "name")
+    .lean();
+  return { academicYear: year, heads, classes, sections, structures, students };
+}
+
+export async function getDashboard(req) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const base = { schoolId, academicYear: year };
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const monthStart = new Date(todayStart.getFullYear(), todayStart.getMonth(), 1);
+
+  const [installments, transactions] = await Promise.all([
+    FeeProInstallment.find(base).lean(),
+    FeeProTransaction.find({ ...base, status: "settled" }).lean(),
+  ]);
+  const rows = installments
+    .map((item) => serializeInstallment(item))
+    .filter((item) => item.status !== "cancelled");
+  const collectedPaise = transactions.reduce(
+    (sum, item) => sum + Number(item.amountPaise || 0),
+    0,
+  );
+  const expectedPaise = rows.reduce(
+    (sum, item) => sum + Number(item.amountPaise || 0) - Number(item.concessionPaise || 0),
+    0,
+  );
+  const outstandingPaise = rows.reduce(
+    (sum, item) => sum + Number(item.outstandingPaise || 0),
+    0,
+  );
+  const pendingStudents = new Set(
+    rows.filter((item) => item.outstandingPaise > 0).map((item) => String(item.studentId)),
+  );
+  const now = new Date();
+  return {
+    academicYear: year,
+    totalExpectedPaise: expectedPaise,
+    totalCollectedPaise: collectedPaise,
+    totalOutstandingPaise: outstandingPaise,
+    todayCollectionPaise: transactions
+      .filter((item) => new Date(item.paymentDate) >= todayStart)
+      .reduce((sum, item) => sum + Number(item.amountPaise || 0), 0),
+    monthlyCollectionPaise: transactions
+      .filter((item) => new Date(item.paymentDate) >= monthStart)
+      .reduce((sum, item) => sum + Number(item.amountPaise || 0), 0),
+    studentsWithPendingFees: pendingStudents.size,
+    upcomingInstallments: rows.filter(
+      (item) => item.outstandingPaise > 0 && new Date(item.dueDate) >= now,
+    ).length,
+    overdueInstallments: rows.filter(
+      (item) => item.outstandingPaise > 0 && new Date(item.dueDate) < now,
+    ).length,
+    recentTransactions: [...transactions]
+      .sort((a, b) => new Date(b.paymentDate) - new Date(a.paymentDate))
+      .slice(0, 10),
+  };
+}
+
+/* ── Fee heads ───────────────────────────────────────────────────────── */
+export async function listHeads(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const filter = { schoolId };
+  if (query.active !== undefined) filter.active = String(query.active) === "true";
+  if (query.search) filter.name = { $regex: String(query.search).trim(), $options: "i" };
+  return FeeProHead.find(filter).sort({ name: 1 }).lean();
+}
+
+export async function createHead(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const name = requiredString(body.name, "Fee head name", 120);
+  if (await FeeProHead.findOne({ schoolId, name })) {
+    throw conflict("A fee head with this name already exists");
+  }
+  const doc = await FeeProHead.create({
+    schoolId,
+    name,
+    code: optionalString(body.code, 60),
+    category: optionalString(body.category, 80),
+    serviceType: allowed(body.serviceType, ["none", "transport", "hostel"], "service type", "none"),
+    collectionType: allowed(body.collectionType, ["Recurring", "One Time"], "collection type", "Recurring"),
+    compulsory: body.compulsory !== false,
+    active: body.active !== false,
+    createdBy: actorFromReq(req),
+  });
+  await audit(req, "head_created", "FeeProHead", doc._id, name);
+  return doc;
+}
+
+export async function updateHead(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeProHead.findOne({ _id: objectId(id, "headId"), schoolId });
+  if (!doc) throw notFound("Fee head not found");
+  if (body.name !== undefined) doc.name = requiredString(body.name, "Fee head name", 120);
+  if (body.code !== undefined) doc.code = optionalString(body.code, 60);
+  if (body.category !== undefined) doc.category = optionalString(body.category, 80);
+  if (body.serviceType !== undefined) doc.serviceType = allowed(body.serviceType, ["none", "transport", "hostel"], "service type", "none");
+  if (body.collectionType !== undefined) doc.collectionType = allowed(body.collectionType, ["Recurring", "One Time"], "collection type", "Recurring");
+  if (body.compulsory !== undefined) doc.compulsory = Boolean(body.compulsory);
+  if (body.active !== undefined) doc.active = Boolean(body.active);
+  doc.updatedBy = actorFromReq(req);
+  await doc.save();
+  await audit(req, "head_updated", "FeeProHead", doc._id, doc.name);
+  return doc;
+}
+
+export async function deleteHead(req, id) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeProHead.findOne({ _id: objectId(id, "headId"), schoolId });
+  if (!doc) throw notFound("Fee head not found");
+  const used =
+    (await FeeProStructure.countDocuments({ schoolId, "lines.headId": doc._id })) +
+    (await FeeProAssignment.countDocuments({ schoolId, "lines.headId": doc._id })) +
+    (await FeeProInstallment.countDocuments({ schoolId, headId: doc._id })) +
+    (await FeeProConcession.countDocuments({ schoolId, headId: doc._id }));
+  if (used > 0) {
+    throw conflict("This fee head is used in fee records. Deactivate it instead.");
+  }
+  await doc.deleteOne();
+  await audit(req, "head_deleted", "FeeProHead", doc._id, doc.name);
+  return { deleted: true };
+}
+
+/* ── Structures ──────────────────────────────────────────────────────── */
+const structureQuery = (schoolId, year, filters = {}) => {
+  const query = { schoolId, academicYear: year };
+  if (filters.status) query.status = filters.status;
+  if (filters.classId) query.classId = objectId(filters.classId, "classId");
+  return query;
+};
+
+export async function listStructures(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = String(query.academicYear || academicYearFromReq(req)).trim();
+  return FeeProStructure.find(structureQuery(schoolId, year, query))
+    .sort({ createdAt: -1 })
+    .lean();
+}
+
+const normalizeLines = async (schoolId, lines) => {
+  if (!Array.isArray(lines) || !lines.length) {
+    throw badRequest("Add at least one fee head to the structure");
+  }
+  const headIds = lines.map((line) => objectId(line.headId, "fee head"));
+  const heads = await FeeProHead.find({ schoolId, _id: { $in: headIds }, active: true }).lean();
+  const byId = new Map(heads.map((head) => [String(head._id), head]));
+  const normalized = lines.map((line) => {
+    const head = byId.get(String(line.headId));
+    if (!head) throw badRequest("A fee head on this structure is invalid or inactive");
+    const amountPaise = money(line.amountPaise, "amount");
+    if (amountPaise <= 0) throw badRequest("Fee head amount must be greater than zero");
+    return {
+      headId: head._id,
+      headName: head.name,
+      serviceType: head.serviceType,
+      collectionType: head.collectionType,
+      amountPaise,
+      frequency: allowed(line.frequency, Object.keys(FREQUENCY_COUNT), "frequency", "yearly"),
+      dueDay: Math.min(Math.max(Number(line.dueDay) || 10, 1), 31),
+      graceDays: Math.max(0, Number(line.graceDays) || 0),
+      lateFeeType: allowed(line.lateFeeType, ["none", "fixed", "percent", "per_day"], "late fee type", "none"),
+      lateFeeValue: Math.max(0, Number(line.lateFeeValue) || 0),
+      lateFeeMaxPaise: Math.max(0, Number(line.lateFeeMaxPaise) || 0),
+    };
+  });
+  const totalPaise = normalized.reduce((sum, line) => sum + line.amountPaise, 0);
+  return { lines: normalized, totalPaise };
+};
+
+export async function createStructure(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const { lines, totalPaise } = await normalizeLines(schoolId, body.lines);
+  const targetType = allowed(body.targetType, ["class", "section", "student"], "target type", "class");
+  const classId = optionalObjectId(body.classId, "classId");
+  const sectionId = optionalObjectId(body.sectionId, "sectionId");
+  const studentId = optionalObjectId(body.studentId, "studentId");
+  if (targetType === "class" && !classId) throw badRequest("Select a class");
+  if (targetType === "section" && (!classId || !sectionId)) throw badRequest("Select a class and section");
+  if (targetType === "student" && !studentId) throw badRequest("Select a student");
+
+  const doc = await FeeProStructure.create({
+    schoolId,
+    academicYear: year,
+    name: requiredString(body.name, "Structure name", 160),
+    targetType,
+    classId,
+    sectionId,
+    studentId,
+    lines,
+    totalPaise,
+    status: "Draft",
+    createdBy: actorFromReq(req),
+  });
+  await audit(req, "structure_created", "FeeProStructure", doc._id, doc.name);
+  return doc;
+}
+
+export async function updateStructure(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeProStructure.findOne({ _id: objectId(id, "structureId"), schoolId });
+  if (!doc) throw notFound("Fee structure not found");
+  if (doc.status !== "Draft") throw conflict("Only draft structures can be edited");
+  if (body.name !== undefined) doc.name = requiredString(body.name, "Structure name", 160);
+  if (body.lines !== undefined) {
+    const { lines, totalPaise } = await normalizeLines(schoolId, body.lines);
+    doc.lines = lines;
+    doc.totalPaise = totalPaise;
+  }
+  doc.updatedBy = actorFromReq(req);
+  await doc.save();
+  await audit(req, "structure_updated", "FeeProStructure", doc._id, doc.name);
+  return doc;
+}
+
+/**
+ * Unpublishing a structure must stop it from adding to student fees: cancel
+ * its active assignments and every fully unpaid installment. Installments with
+ * payments stay for receipts, refunds and audit history.
+ */
+async function closeAssignmentsForStructure(req, structureId, reason) {
+  const schoolId = schoolIdFromReq(req);
+  const assignments = await FeeProAssignment.find({
+    schoolId,
+    structureId,
+    status: "active",
+  })
+    .select("_id")
+    .lean();
+  if (!assignments.length) return { assignments: 0, cancelledInstallments: 0 };
+  const assignmentIds = assignments.map((row) => row._id);
+  const result = await FeeProInstallment.updateMany(
+    {
+      schoolId,
+      assignmentId: { $in: assignmentIds },
+      status: { $ne: "cancelled" },
+      paidPaise: { $in: [0, null] },
+      lateFeePaidPaise: { $in: [0, null] },
+    },
+    { $set: { status: "cancelled" } },
+  );
+  await FeeProAssignment.updateMany(
+    { schoolId, _id: { $in: assignmentIds } },
+    { $set: { status: "cancelled" } },
+  );
+  await audit(
+    req,
+    "assignments_closed",
+    "FeeProAssignment",
+    null,
+    `${assignmentIds.length} assignment(s) closed: ${reason}`,
+  );
+  return {
+    assignments: assignmentIds.length,
+    cancelledInstallments: result.modifiedCount || 0,
+  };
+}
+
+export async function publishStructure(req, id) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeProStructure.findOne({ _id: objectId(id, "structureId"), schoolId });
+  if (!doc) throw notFound("Fee structure not found");
+  if (doc.status === "Published") throw conflict("Fee structure is already published");
+  if (!doc.lines.length) throw badRequest("Add fee heads before publishing");
+
+  const targetFilter = {
+    schoolId,
+    academicYear: doc.academicYear,
+    targetType: doc.targetType,
+    classId: doc.classId,
+    sectionId: doc.sectionId,
+    studentId: doc.studentId,
+    status: "Published",
+  };
+  const previous = await FeeProStructure.find(targetFilter).sort({ version: -1 }).lean();
+  if (previous.length) {
+    await FeeProStructure.updateMany(
+      { _id: { $in: previous.map((row) => row._id) }, schoolId },
+      { $set: { status: "Archived" } },
+    );
+  }
+  doc.status = "Published";
+  doc.version = (Number(previous[0]?.version) || 0) + 1;
+  doc.publishedAt = new Date();
+  doc.publishedBy = actorFromReq(req);
+  await doc.save();
+  for (const prev of previous) {
+    await closeAssignmentsForStructure(
+      req,
+      prev._id,
+      `Replaced by ${doc.name} v${doc.version}`,
+    );
+  }
+  await audit(req, "structure_published", "FeeProStructure", doc._id, `${doc.name} v${doc.version}`);
+  return doc;
+}
+
+export async function archiveStructure(req, id) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeProStructure.findOne({ _id: objectId(id, "structureId"), schoolId });
+  if (!doc) throw notFound("Fee structure not found");
+  if (doc.status === "Archived") return doc;
+  doc.status = "Archived";
+  await doc.save();
+  await closeAssignmentsForStructure(req, doc._id, "Fee structure archived");
+  await audit(req, "structure_archived", "FeeProStructure", doc._id, doc.name);
+  return doc;
+}
+
+/* ── Assignment + installments ──────────────────────────────────────── */
+export async function assignStudents(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const structure = await FeeProStructure.findOne({
+    _id: objectId(body.structureId, "structureId"),
+    schoolId,
+    academicYear: year,
+    status: "Published",
+  }).lean();
+  if (!structure) throw notFound("Published fee structure not found");
+
+  const studentFilter = { schoolId, isActive: { $ne: false } };
+  if (structure.targetType === "student") studentFilter._id = structure.studentId;
+  else {
+    if (structure.classId) studentFilter.classId = structure.classId;
+    if (structure.targetType === "section" && structure.sectionId) {
+      studentFilter.sectionId = structure.sectionId;
+    }
+  }
+  if (Array.isArray(body.studentIds) && body.studentIds.length) {
+    studentFilter._id = { $in: body.studentIds.map((value) => objectId(value, "studentId")) };
+  }
+  const students = await Student.find(studentFilter, "_id classId sectionId").lean();
+  if (!students.length) throw notFound("No active students match this structure");
+
+  const actor = actorFromReq(req);
+  const results = [];
+  for (const student of students) {
+    const existing = await FeeProAssignment.findOne({
+      schoolId,
+      academicYear: year,
+      studentId: student._id,
+      structureId: structure._id,
+      status: "active",
+    }).lean();
+    if (existing) {
+      results.push({ studentId: student._id, status: "already_assigned" });
+      continue;
+    }
+    const assignment = await withTransaction(async (session) => {
+      const row = new FeeProAssignment({
+        schoolId,
+        academicYear: year,
+        studentId: student._id,
+        classId: student.classId,
+        sectionId: student.sectionId || null,
+        structureId: structure._id,
+        structureVersion: structure.version,
+        lines: structure.lines,
+        totalPaise: structure.totalPaise,
+        concessionPaise: 0,
+        payablePaise: structure.totalPaise,
+        status: "active",
+        assignedBy: actor,
+      });
+      await row.save({ session });
+
+      const installments = [];
+      for (const line of structure.lines) {
+        const count = FREQUENCY_COUNT[line.frequency] || 1;
+        const amounts = splitPaise(Number(line.amountPaise), count);
+        amounts.forEach((amount, index) => {
+          installments.push({
+            schoolId,
+            academicYear: year,
+            assignmentId: row._id,
+            studentId: student._id,
+            classId: student.classId,
+            headId: line.headId,
+            headName: line.headName,
+            label: `${line.headName} #${index + 1}`,
+            periodIndex: index + 1,
+            dueDate: dueDateFor(year, index, line.frequency, line.dueDay),
+            graceDays: line.graceDays,
+            lateFeeType: line.lateFeeType,
+            lateFeeValue: line.lateFeeValue,
+            lateFeeMaxPaise: line.lateFeeMaxPaise,
+            amountPaise: amount,
+            status: "pending",
+          });
+        });
+      }
+      await FeeProInstallment.insertMany(installments, { session });
+      await addLedger(
+        [
+          {
+            schoolId,
+            academicYear: year,
+            studentId: student._id,
+            entryDate: new Date(),
+            kind: "charge",
+            refType: "assignment",
+            refId: row._id,
+            debitPaise: structure.totalPaise,
+            note: `Fee assigned from ${structure.name}`,
+          },
+        ],
+        session,
+      );
+      return row;
+    });
+    results.push({ studentId: student._id, status: "assigned", assignmentId: assignment._id });
+  }
+  await audit(req, "fees_assigned", "FeeProAssignment", null, `${results.filter((r) => r.status === "assigned").length} student(s) assigned`);
+  return { structure: { id: structure._id, name: structure.name }, total: students.length, assigned: results.filter((r) => r.status === "assigned").length, results };
+}
+
+export async function listAssignments(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = String(query.academicYear || academicYearFromReq(req)).trim();
+  const filter = { schoolId, academicYear: year };
+  if (query.studentId) filter.studentId = objectId(query.studentId, "studentId");
+  if (query.classId) filter.classId = objectId(query.classId, "classId");
+  if (query.status) filter.status = query.status;
+  return FeeProAssignment.find(filter).sort({ createdAt: -1 }).lean();
+}
+
+export async function listInstallments(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = String(query.academicYear || academicYearFromReq(req)).trim();
+  const filter = { schoolId, academicYear: year };
+  if (query.studentId) filter.studentId = objectId(query.studentId, "studentId");
+  if (query.assignmentId) filter.assignmentId = objectId(query.assignmentId, "assignmentId");
+  if (query.classId) filter.classId = objectId(query.classId, "classId");
+  const docs = await FeeProInstallment.find(filter).sort({ dueDate: 1 }).lean();
+  const rows = docs.map((doc) => serializeInstallment(doc));
+  if (query.status) return rows.filter((row) => row.status === query.status);
+  return rows;
+}
+
+export async function getStudentFeeSummary(req, studentId) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const id = objectId(studentId, "studentId");
+  const [student, installments, transactions] = await Promise.all([
+    Student.findOne({ _id: id, schoolId }).select("firstName lastName studentId classId sectionId").populate("classId", "name").populate("sectionId", "name").lean(),
+    FeeProInstallment.find({ schoolId, academicYear: year, studentId: id }).lean(),
+    FeeProTransaction.find({ schoolId, academicYear: year, studentId: id, status: "settled" }).sort({ paymentDate: -1 }).lean(),
+  ]);
+  if (!student) throw notFound("Student not found");
+  const rows = installments.map((row) => serializeInstallment(row));
+  const activeRows = rows.filter((row) => row.status !== "cancelled");
+  return {
+    student,
+    academicYear: year,
+    totalPayablePaise: activeRows.reduce((sum, row) => sum + Number(row.amountPaise || 0) - Number(row.concessionPaise || 0), 0),
+    totalPaidPaise: activeRows.reduce((sum, row) => sum + Number(row.paidPaise || 0) + Number(row.lateFeePaidPaise || 0), 0),
+    outstandingPaise: activeRows.reduce((sum, row) => sum + Number(row.outstandingPaise || 0), 0),
+    advancePaise: transactions.reduce((sum, row) => sum + Number(row.advancePaise || 0), 0),
+    installments: rows,
+    transactions,
+  };
+}
+
+/* ── Collection ─────────────────────────────────────────────────────── */
+export async function collectFee(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const studentId = objectId(body.studentId, "studentId");
+  const student = await Student.findOne({ _id: studentId, schoolId }, "_id").lean();
+  if (!student) throw notFound("Student not found");
+
+  const mode = allowed(body.mode, ["Cash", "UPI", "Bank Transfer", "Cheque", "Online"], "payment mode", "Cash");
+  const referenceNo = optionalString(body.referenceNo, 120);
+  if (["UPI", "Bank Transfer", "Cheque", "Online"].includes(mode) && !referenceNo) {
+    throw badRequest(`Reference number is required for ${mode}`);
+  }
+  const idempotencyKey = requiredString(body.idempotencyKey, "idempotencyKey", 180);
+  if (await FeeProTransaction.findOne({ schoolId, idempotencyKey })) {
+    throw conflict("This payment was already submitted");
+  }
+  const requestedAmount = money(body.amountPaise, "amountPaise");
+  if (requestedAmount <= 0) throw badRequest("Payment amount must be greater than zero");
+  const remarks = optionalString(body.remarks, 300);
+  const paymentDate = body.paymentDate ? new Date(body.paymentDate) : new Date();
+  if (Number.isNaN(paymentDate.getTime())) throw badRequest("Invalid payment date");
+
+  return withTransaction(async (session) => {
+    const installments = await FeeProInstallment.find({
+      schoolId,
+      academicYear: year,
+      studentId,
+      status: { $ne: "cancelled" },
+    })
+      .sort({ dueDate: 1, periodIndex: 1 })
+      .session(session);
+    const requestedIds = Array.isArray(body.installmentIds)
+      ? body.installmentIds.map((value) => String(value))
+      : [];
+    const eligible = requestedIds.length
+      ? installments.filter((row) => requestedIds.includes(String(row._id)))
+      : installments;
+    if (requestedIds.length && eligible.length !== requestedIds.length) {
+      throw badRequest("One or more installments were not found for this student");
+    }
+
+    let remaining = requestedAmount;
+    const allocations = [];
+    for (const installment of eligible) {
+      if (remaining <= 0) break;
+      const outstanding = installmentOutstanding(installment, paymentDate);
+      if (outstanding <= 0) continue;
+      const applied = Math.min(remaining, outstanding);
+      const baseOutstanding = Math.max(
+        0,
+        Number(installment.amountPaise || 0) -
+          Number(installment.concessionPaise || 0) -
+          Number(installment.paidPaise || 0),
+      );
+      const baseApplied = Math.min(applied, baseOutstanding);
+      const lateApplied = applied - baseApplied;
+      const updated = await FeeProInstallment.findOneAndUpdate(
+        {
+          _id: installment._id,
+          schoolId,
+          paidPaise: installment.paidPaise,
+          lateFeePaidPaise: installment.lateFeePaidPaise,
+        },
+        {
+          $inc: { paidPaise: baseApplied, lateFeePaidPaise: lateApplied },
+        },
+        { new: true, session },
+      );
+      if (!updated) throw conflict("Installment balance changed; refresh and retry");
+      updated.status = statusFor(updated, paymentDate);
+      await updated.save({ session });
+      allocations.push({
+        installmentId: installment._id,
+        baseAmount: baseApplied,
+        lateAmount: lateApplied,
+        amountPaise: applied,
+        outstandingAfter: installmentOutstanding(updated, paymentDate),
+      });
+      remaining -= applied;
+    }
+
+    const allocatedPaise = requestedAmount - remaining;
+    if (allocatedPaise <= 0) throw badRequest("No outstanding installment to allocate this payment");
+    const advancePaise = remaining;
+
+    const seq = await FeeProCounter.nextReceipt(schoolId, session);
+    const receiptNo = `FP-${String(seq).padStart(6, "0")}`;
+    const transaction = new FeeProTransaction({
+      schoolId,
+      academicYear: year,
+      studentId,
+      receiptNo,
+      amountPaise: requestedAmount,
+      advancePaise,
+      mode,
+      referenceNo,
+      utr: optionalString(body.utr, 60),
+      chequeNo: optionalString(body.chequeNo, 60),
+      bankName: optionalString(body.bankName, 80),
+      paymentDate,
+      idempotencyKey,
+      remarks,
+      collectedBy: actorFromReq(req),
+    });
+    await transaction.save({ session });
+
+    for (const allocation of allocations) {
+      await FeeProAllocation.create(
+        [
+          {
+            schoolId,
+            transactionId: transaction._id,
+            installmentId: allocation.installmentId,
+            studentId,
+            amountPaise: allocation.amountPaise,
+          },
+        ],
+        { session },
+      );
+    }
+
+    const ledgerRows = [
+      {
+        schoolId,
+        academicYear: year,
+        studentId,
+        entryDate: paymentDate,
+        kind: "payment",
+        refType: "transaction",
+        refId: transaction._id,
+        creditPaise: allocatedPaise,
+        note: `Receipt ${receiptNo} (${mode})`,
+      },
+    ];
+    if (advancePaise > 0) {
+      ledgerRows.push({
+        schoolId,
+        academicYear: year,
+        studentId,
+        entryDate: paymentDate,
+        kind: "advance",
+        refType: "transaction",
+        refId: transaction._id,
+        creditPaise: advancePaise,
+        note: `Advance kept on receipt ${receiptNo}`,
+      });
+    }
+    await addLedger(ledgerRows, session);
+    await audit(req, "fee_collected", "FeeProTransaction", transaction._id, `${receiptNo}: ${requestedAmount} paise`, session);
+
+    return {
+      transaction: transaction.toObject(),
+      allocations,
+      allocatedPaise,
+      advancePaise,
+    };
+  });
+}
+
+/* ── Receipts / ledger ──────────────────────────────────────────────── */
+export async function listTransactions(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = String(query.academicYear || academicYearFromReq(req)).trim();
+  const filter = { schoolId, academicYear: year };
+  if (query.studentId) filter.studentId = objectId(query.studentId, "studentId");
+  if (query.mode) filter.mode = query.mode;
+  if (query.status) filter.status = query.status;
+  if (query.from || query.to) {
+    filter.paymentDate = {};
+    if (query.from) filter.paymentDate.$gte = new Date(query.from);
+    if (query.to) {
+      const end = new Date(query.to);
+      end.setHours(23, 59, 59, 999);
+      filter.paymentDate.$lte = end;
+    }
+  }
+  return FeeProTransaction.find(filter).sort({ paymentDate: -1 }).limit(500).lean();
+}
+
+export async function getReceipt(req, id) {
+  const schoolId = schoolIdFromReq(req);
+  const transaction = await FeeProTransaction.findOne({
+    _id: objectId(id, "receiptId"),
+    schoolId,
+  }).lean();
+  if (!transaction) throw notFound("Receipt not found");
+  const [student, allocations] = await Promise.all([
+    Student.findOne({ _id: transaction.studentId, schoolId })
+      .select("firstName lastName studentId classId sectionId")
+      .populate("classId", "name")
+      .populate("sectionId", "name")
+      .lean(),
+    FeeProAllocation.find({ schoolId, transactionId: transaction._id })
+      .populate("installmentId", "headName label dueDate amountPaise concessionPaise paidPaise")
+      .lean(),
+  ]);
+  return { transaction, student, allocations };
+}
+
+export async function getLedger(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = String(query.academicYear || academicYearFromReq(req)).trim();
+  const filter = { schoolId, academicYear: year };
+  if (query.studentId) filter.studentId = objectId(query.studentId, "studentId");
+  if (query.from || query.to) {
+    filter.entryDate = {};
+    if (query.from) filter.entryDate.$gte = new Date(query.from);
+    if (query.to) filter.entryDate.$lte = new Date(query.to);
+  }
+  const rows = await FeeProLedger.find(filter).sort({ entryDate: 1, _id: 1 }).lean();
+  let balance = 0;
+  return rows.map((row) => {
+    balance += Number(row.debitPaise || 0) - Number(row.creditPaise || 0);
+    return { ...row, runningBalancePaise: balance };
+  });
+}
+
+/* ── Concessions ───────────────────────────────────────────────────── */
+export async function createConcession(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const studentId = objectId(body.studentId, "studentId");
+  if (!(await Student.findOne({ _id: studentId, schoolId }, "_id").lean())) {
+    throw notFound("Student not found");
+  }
+  const type = allowed(body.type, ["fixed", "percent"], "concession type", "fixed");
+  const value = money(body.value, "value");
+  if (value <= 0) throw badRequest("Concession value must be greater than zero");
+  const headId = optionalObjectId(body.headId, "headId");
+  const installments = await FeeProInstallment.find({
+    schoolId,
+    academicYear: year,
+    studentId,
+    ...(headId ? { headId } : {}),
+    status: { $ne: "cancelled" },
+  }).sort({ dueDate: 1 });
+  if (!installments.length) throw badRequest("No installments found for this concession");
+  const base = installments.reduce(
+    (sum, row) => sum + Math.max(0, Number(row.amountPaise || 0) - Number(row.concessionPaise || 0) - Number(row.paidPaise || 0)),
+    0,
+  );
+  const amountPaise = type === "percent" ? Math.round((base * value) / 100) : value;
+  if (amountPaise <= 0) throw badRequest("Concession amount is zero");
+  const doc = await FeeProConcession.create({
+    schoolId,
+    academicYear: year,
+    studentId,
+    headId,
+    type,
+    value,
+    amountPaise,
+    reason: requiredString(body.reason, "reason", 300),
+    status: "pending",
+    requestedBy: actorFromReq(req),
+  });
+  await audit(req, "concession_requested", "FeeProConcession", doc._id, doc.reason);
+  return doc;
+}
+
+export async function reviewConcession(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const action = allowed(body.action, ["approve", "reject"], "action", "approve");
+  const doc = await FeeProConcession.findOne({ _id: objectId(id, "concessionId"), schoolId });
+  if (!doc) throw notFound("Concession not found");
+  if (doc.status !== "pending") throw conflict("Concession is already reviewed");
+  if (action === "reject") {
+    doc.status = "rejected";
+    await doc.save();
+    await audit(req, "concession_rejected", "FeeProConcession", doc._id, doc.reason);
+    return doc;
+  }
+  doc.status = "approved";
+  doc.approvedBy = actorFromReq(req);
+  doc.approvedAt = new Date();
+  await doc.save();
+
+  let remaining = Number(doc.amountPaise);
+  const installments = await FeeProInstallment.find({
+    schoolId,
+    academicYear: doc.academicYear,
+    studentId: doc.studentId,
+    ...(doc.headId ? { headId: doc.headId } : {}),
+    status: { $ne: "cancelled" },
+  }).sort({ dueDate: 1 });
+  for (const installment of installments) {
+    if (remaining <= 0) break;
+    const baseOutstanding = Math.max(
+      0,
+      Number(installment.amountPaise || 0) - Number(installment.concessionPaise || 0) - Number(installment.paidPaise || 0),
+    );
+    const applied = Math.min(remaining, baseOutstanding);
+    if (applied <= 0) continue;
+    installment.concessionPaise = Number(installment.concessionPaise || 0) + applied;
+    installment.status = statusFor(installment);
+    await installment.save();
+    remaining -= applied;
+  }
+  await addLedger([
+    {
+      schoolId,
+      academicYear: doc.academicYear,
+      studentId: doc.studentId,
+      entryDate: new Date(),
+      kind: "concession",
+      refType: "concession",
+      refId: doc._id,
+      creditPaise: Number(doc.amountPaise) - remaining,
+      note: doc.reason,
+    },
+  ]);
+  await audit(req, "concession_approved", "FeeProConcession", doc._id, doc.reason);
+  return doc;
+}
+
+export async function listConcessions(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const filter = { schoolId };
+  if (query.studentId) filter.studentId = objectId(query.studentId, "studentId");
+  if (query.status) filter.status = query.status;
+  return FeeProConcession.find(filter).sort({ createdAt: -1 }).limit(200).lean();
+}
+
+/* ── Refunds / reversals ───────────────────────────────────────────── */
+export async function createRefund(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const transactionId = objectId(body.transactionId, "transactionId");
+  const transaction = await FeeProTransaction.findOne({ _id: transactionId, schoolId }).lean();
+  if (!transaction) throw notFound("Receipt not found");
+  if (transaction.status !== "settled") throw conflict("Only settled receipts can be refunded");
+  const type = allowed(body.type, ["refund", "reversal"], "type", "refund");
+  const amountPaise = money(body.amountPaise, "amountPaise");
+  if (amountPaise <= 0) throw badRequest("Refund amount must be greater than zero");
+  if (amountPaise > Number(transaction.amountPaise)) {
+    throw badRequest("Refund cannot exceed the receipt amount");
+  }
+  const idempotencyKey = requiredString(body.idempotencyKey, "idempotencyKey", 180);
+  if (await FeeProRefund.findOne({ schoolId, idempotencyKey })) {
+    throw conflict("This refund was already submitted");
+  }
+  const doc = await FeeProRefund.create({
+    schoolId,
+    academicYear: year,
+    transactionId,
+    studentId: transaction.studentId,
+    amountPaise,
+    type,
+    reason: requiredString(body.reason, "reason", 300),
+    referenceNo: optionalString(body.referenceNo, 120),
+    idempotencyKey,
+    status: "pending",
+    requestedBy: actorFromReq(req),
+  });
+  await audit(req, "refund_requested", "FeeProRefund", doc._id, doc.reason);
+  return doc;
+}
+
+export async function reviewRefund(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const action = allowed(body.action, ["approve", "reject"], "action", "approve");
+  return withTransaction(async (session) => {
+    const doc = await FeeProRefund.findOne({
+      _id: objectId(id, "refundId"),
+      schoolId,
+      status: "pending",
+    }).session(session);
+    if (!doc) throw notFound("Pending refund not found");
+    if (action === "reject") {
+      doc.status = "rejected";
+      doc.approvedBy = actorFromReq(req);
+      doc.approvedAt = new Date();
+      await doc.save({ session });
+      await audit(req, "refund_rejected", "FeeProRefund", doc._id, doc.reason, session);
+      return doc;
+    }
+    const transaction = await FeeProTransaction.findOne({
+      _id: doc.transactionId,
+      schoolId,
+      status: "settled",
+    }).session(session);
+    if (!transaction) throw conflict("Receipt is no longer settled");
+    const alreadyRefunded = await FeeProRefund.aggregate([
+      { $match: { schoolId, transactionId: transaction._id, status: "approved" } },
+      { $group: { _id: null, total: { $sum: "$amountPaise" } } },
+    ]).session(session);
+    const refunded = Number(alreadyRefunded[0]?.total || 0);
+    if (refunded + Number(doc.amountPaise) > Number(transaction.amountPaise)) {
+      throw conflict("Refund total would exceed the receipt amount");
+    }
+
+    const allocations = await FeeProAllocation.find({
+      transactionId: transaction._id,
+      schoolId,
+      status: "active",
+    }).session(session);
+    let remaining = Number(doc.amountPaise);
+    for (const allocation of allocations) {
+      if (remaining <= 0) break;
+      const applied = Math.min(remaining, Number(allocation.amountPaise));
+      const installment = await FeeProInstallment.findOne({ _id: allocation.installmentId, schoolId }).session(session);
+      if (!installment) continue;
+      await FeeProInstallment.updateOne(
+        { _id: installment._id, schoolId },
+        { $inc: { paidPaise: -applied, refundedPaise: applied } },
+        { session },
+      );
+      const fresh = await FeeProInstallment.findOne({ _id: installment._id, schoolId }).session(session);
+      fresh.status = statusFor(fresh);
+      await fresh.save({ session });
+      await FeeProAllocation.updateOne(
+        { _id: allocation._id, schoolId },
+        { $inc: { amountPaise: -applied }, $set: { status: applied >= Number(allocation.amountPaise) ? "reversed" : "active" } },
+        { session },
+      );
+      remaining -= applied;
+    }
+    if (remaining > 0) throw conflict("Refund could not be allocated to this receipt");
+
+    await addLedger([
+      {
+        schoolId,
+        academicYear: doc.academicYear,
+        studentId: doc.studentId,
+        entryDate: new Date(),
+        kind: "refund",
+        refType: "refund",
+        refId: doc._id,
+        debitPaise: Number(doc.amountPaise),
+        note: doc.reason,
+      },
+    ], session);
+
+    doc.status = "approved";
+    doc.approvedBy = actorFromReq(req);
+    doc.approvedAt = new Date();
+    await doc.save({ session });
+    await audit(req, "refund_approved", "FeeProRefund", doc._id, doc.reason, session);
+    return doc;
+  });
+}
+
+export async function listRefunds(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const filter = { schoolId };
+  if (query.status) filter.status = query.status;
+  if (query.studentId) filter.studentId = objectId(query.studentId, "studentId");
+  return FeeProRefund.find(filter).sort({ createdAt: -1 }).limit(200).lean();
+}
+
+/* ── Reports ───────────────────────────────────────────────────────── */
+const inRange = (date, from, to) => {
+  const time = new Date(date).getTime();
+  if (from && time < new Date(from).getTime()) return false;
+  if (to && time > new Date(to).setHours(23, 59, 59, 999)) return false;
+  return true;
+};
+
+export async function getReport(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = String(query.academicYear || academicYearFromReq(req)).trim();
+  const type = String(query.type || "daily");
+  const from = query.from || "";
+  const to = query.to || "";
+  const classId = query.classId ? objectId(query.classId, "classId") : null;
+  const studentId = query.studentId ? objectId(query.studentId, "studentId") : null;
+
+  if (["daily", "monthly", "datewise", "mode", "cashier"].includes(type)) {
+    const transactions = await FeeProTransaction.find({
+      schoolId,
+      academicYear: year,
+      status: "settled",
+      ...(studentId ? { studentId } : {}),
+      ...(query.mode ? { mode: query.mode } : {}),
+    }).lean();
+    const rows = transactions
+      .filter((row) => inRange(row.paymentDate, from, to))
+      .map((row) => ({
+        receiptNo: row.receiptNo,
+        paymentDate: row.paymentDate,
+        studentId: row.studentId,
+        amountPaise: row.amountPaise,
+        advancePaise: row.advancePaise || 0,
+        mode: row.mode,
+        referenceNo: row.referenceNo,
+      }));
+    if (type === "mode" || type === "cashier") {
+      const grouped = new Map();
+      for (const row of rows) {
+        const key = row.mode;
+        const current = grouped.get(key) || { mode: key, count: 0, amountPaise: 0 };
+        current.count += 1;
+        current.amountPaise += Number(row.amountPaise || 0);
+        grouped.set(key, current);
+      }
+      return { type, rows: [...grouped.values()], totalPaise: rows.reduce((sum, row) => sum + Number(row.amountPaise || 0), 0) };
+    }
+    if (type === "monthly") {
+      const grouped = new Map();
+      for (const row of rows) {
+        const key = String(row.paymentDate).slice(0, 7);
+        const current = grouped.get(key) || { month: key, count: 0, amountPaise: 0 };
+        current.count += 1;
+        current.amountPaise += Number(row.amountPaise || 0);
+        grouped.set(key, current);
+      }
+      return { type, rows: [...grouped.values()].sort((a, b) => a.month.localeCompare(b.month)), totalPaise: rows.reduce((sum, row) => sum + Number(row.amountPaise || 0), 0) };
+    }
+    return { type, rows, totalPaise: rows.reduce((sum, row) => sum + Number(row.amountPaise || 0), 0) };
+  }
+
+  if (type === "class") {
+    const installments = await FeeProInstallment.find({ schoolId, academicYear: year, status: { $ne: "cancelled" }, ...(classId ? { classId } : {}) }).lean();
+    const classes = await Class.find({ schoolId, _id: { $in: [...new Set(installments.map((row) => String(row.classId)))] } }, "name").lean();
+    const nameById = new Map(classes.map((row) => [String(row._id), row.name]));
+    const grouped = new Map();
+    for (const row of installments) {
+      const key = String(row.classId);
+      const current = grouped.get(key) || { classId: key, className: nameById.get(key) || "", expectedPaise: 0, paidPaise: 0, outstandingPaise: 0 };
+      current.expectedPaise += Number(row.amountPaise || 0) - Number(row.concessionPaise || 0);
+      current.paidPaise += Number(row.paidPaise || 0);
+      current.outstandingPaise += installmentOutstanding(row);
+      grouped.set(key, current);
+    }
+    return { type, rows: [...grouped.values()] };
+  }
+
+  if (type === "head") {
+    const allocations = await FeeProAllocation.find({ schoolId }).populate("installmentId", "headName academicYear").lean();
+    const grouped = new Map();
+    for (const row of allocations) {
+      if (String(row.installmentId?.academicYear || "") !== year) continue;
+      const key = String(row.installmentId?.headName || "Unknown");
+      const current = grouped.get(key) || { headName: key, amountPaise: 0, count: 0 };
+      current.amountPaise += Number(row.amountPaise || 0);
+      current.count += 1;
+      grouped.set(key, current);
+    }
+    return { type, rows: [...grouped.values()] };
+  }
+
+  if (type === "outstanding" || type === "overdue") {
+    const installments = await FeeProInstallment.find({ schoolId, academicYear: year, ...(classId ? { classId } : {}), ...(studentId ? { studentId } : {}) }).lean();
+    const now = new Date();
+    const rows = installments
+      .map((row) => serializeInstallment(row))
+      .filter((row) => row.outstandingPaise > 0)
+      .filter((row) => type !== "overdue" || new Date(row.dueDate) < now);
+    return { type, rows, totalPaise: rows.reduce((sum, row) => sum + row.outstandingPaise, 0) };
+  }
+
+  if (type === "ledger") {
+    if (!studentId) throw badRequest("Select a student for the ledger report");
+    const rows = await getLedger(req, { academicYear: year, studentId, from, to });
+    return { type, rows, totalPaise: rows.at(-1)?.runningBalancePaise || 0 };
+  }
+
+  if (type === "concession") {
+    const rows = await FeeProConcession.find({ schoolId, academicYear: year }).lean();
+    return { type, rows, totalPaise: rows.reduce((sum, row) => sum + (row.status === "approved" ? Number(row.amountPaise || 0) : 0), 0) };
+  }
+
+  if (type === "refund") {
+    const rows = await FeeProRefund.find({ schoolId, academicYear: year }).lean();
+    return { type, rows, totalPaise: rows.reduce((sum, row) => sum + (row.status === "approved" ? Number(row.amountPaise || 0) : 0), 0) };
+  }
+
+  if (type === "advance") {
+    const rows = await FeeProTransaction.find({ schoolId, academicYear: year, advancePaise: { $gt: 0 } }).lean();
+    return { type, rows, totalPaise: rows.reduce((sum, row) => sum + Number(row.advancePaise || 0), 0) };
+  }
+
+  throw badRequest("Unknown report type");
+}
+
+/* ── Advance application ──────────────────────────────────────────── */
+export async function applyAdvance(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const studentId = objectId(body.studentId, "studentId");
+  const transactions = await FeeProTransaction.find({
+    schoolId,
+    academicYear: year,
+    studentId,
+    status: "settled",
+    advancePaise: { $gt: 0 },
+  });
+  const available = transactions.reduce((sum, row) => sum + Number(row.advancePaise || 0), 0);
+  if (available <= 0) throw badRequest("No advance balance available for this student");
+  const installments = await FeeProInstallment.find({
+    schoolId,
+    academicYear: year,
+    studentId,
+    status: { $ne: "cancelled" },
+  }).sort({ dueDate: 1 });
+  let remaining = available;
+  let applied = 0;
+  for (const installment of installments) {
+    if (remaining <= 0) break;
+    const outstanding = installmentOutstanding(installment);
+    if (outstanding <= 0) continue;
+    const amount = Math.min(remaining, outstanding);
+    installment.paidPaise = Number(installment.paidPaise || 0) + amount;
+    installment.status = statusFor(installment);
+    await installment.save();
+    remaining -= amount;
+    applied += amount;
+  }
+  if (applied <= 0) throw badRequest("No outstanding installment for the available advance");
+  let toConsume = applied;
+  for (const transaction of transactions) {
+    if (toConsume <= 0) break;
+    const consume = Math.min(toConsume, Number(transaction.advancePaise || 0));
+    transaction.advancePaise = Number(transaction.advancePaise || 0) - consume;
+    await transaction.save();
+    toConsume -= consume;
+  }
+  await addLedger([
+    {
+      schoolId,
+      academicYear: year,
+      studentId,
+      entryDate: new Date(),
+      kind: "adjustment",
+      refType: "advance",
+      creditPaise: applied,
+      note: "Advance adjusted against outstanding installments",
+    },
+  ]);
+  await audit(req, "advance_applied", "FeeProTransaction", null, `${applied} paise advance applied`);
+  return { appliedPaise: applied, remainingAdvancePaise: available - applied };
+}

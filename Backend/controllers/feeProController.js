@@ -1,0 +1,87 @@
+/**
+ * HTTP layer for the independent Fee Management ("Fee Pro") module.
+ * All business rules live in feeProService.js.
+ */
+import {
+  FeeProError,
+  applyAdvance,
+  archiveStructure,
+  assignStudents,
+  collectFee,
+  createConcession,
+  createHead,
+  createRefund,
+  createStructure,
+  deleteHead,
+  getDashboard,
+  getLedger,
+  getMeta,
+  getReceipt,
+  getReport,
+  getStudentFeeSummary,
+  listAssignments,
+  listConcessions,
+  listHeads,
+  listInstallments,
+  listRefunds,
+  listStructures,
+  listTransactions,
+  publishStructure,
+  reviewConcession,
+  reviewRefund,
+  updateHead,
+  updateStructure,
+} from "../services/feeProService.js";
+
+const asyncHandler = (fn) => (req, res, next) =>
+  Promise.resolve(fn(req, res, next)).catch((error) => {
+    if (error instanceof FeeProError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    if (error?.code === 11000) {
+      return res.status(409).json({ success: false, message: "A record with these values already exists." });
+    }
+    if (error?.name === "ValidationError" || error?.name === "CastError") {
+      return res.status(400).json({ success: false, message: "Invalid input." });
+    }
+    console.error("[fee-pro] unhandled error:", { name: error?.name, message: error?.message });
+    return res.status(500).json({ success: false, message: "Fee request failed." });
+  });
+
+const ok = (res, data, message = "Success", status = 200) =>
+  res.status(status).json({ success: true, message, data });
+
+export const meta = asyncHandler(async (req, res) => ok(res, await getMeta(req)));
+export const dashboard = asyncHandler(async (req, res) => ok(res, await getDashboard(req)));
+
+export const headsList = asyncHandler(async (req, res) => ok(res, await listHeads(req, req.query)));
+export const headsCreate = asyncHandler(async (req, res) => ok(res, await createHead(req, req.body || {}), "Fee head created", 201));
+export const headsUpdate = asyncHandler(async (req, res) => ok(res, await updateHead(req, req.params.id, req.body || {}), "Fee head updated"));
+export const headsDelete = asyncHandler(async (req, res) => ok(res, await deleteHead(req, req.params.id), "Fee head deleted"));
+
+export const structuresList = asyncHandler(async (req, res) => ok(res, await listStructures(req, req.query)));
+export const structuresCreate = asyncHandler(async (req, res) => ok(res, await createStructure(req, req.body || {}), "Fee structure created", 201));
+export const structuresUpdate = asyncHandler(async (req, res) => ok(res, await updateStructure(req, req.params.id, req.body || {}), "Fee structure updated"));
+export const structuresPublish = asyncHandler(async (req, res) => ok(res, await publishStructure(req, req.params.id), "Fee structure published"));
+export const structuresArchive = asyncHandler(async (req, res) => ok(res, await archiveStructure(req, req.params.id), "Fee structure archived"));
+
+export const assignmentsAssign = asyncHandler(async (req, res) => ok(res, await assignStudents(req, req.body || {}), "Fees assigned"));
+export const assignmentsList = asyncHandler(async (req, res) => ok(res, await listAssignments(req, req.query)));
+export const installmentsList = asyncHandler(async (req, res) => ok(res, await listInstallments(req, req.query)));
+export const studentSummary = asyncHandler(async (req, res) => ok(res, await getStudentFeeSummary(req, req.params.studentId)));
+
+export const collectionsCreate = asyncHandler(async (req, res) => ok(res, await collectFee(req, req.body || {}), "Fee collected", 201));
+export const transactionsList = asyncHandler(async (req, res) => ok(res, await listTransactions(req, req.query)));
+export const receiptsGet = asyncHandler(async (req, res) => ok(res, await getReceipt(req, req.params.id)));
+export const ledgerList = asyncHandler(async (req, res) => ok(res, await getLedger(req, req.query)));
+
+export const concessionsCreate = asyncHandler(async (req, res) => ok(res, await createConcession(req, req.body || {}), "Concession requested", 201));
+export const concessionsReview = asyncHandler(async (req, res) => ok(res, await reviewConcession(req, req.params.id, req.body || {}), "Concession reviewed"));
+export const concessionsList = asyncHandler(async (req, res) => ok(res, await listConcessions(req, req.query)));
+
+export const refundsCreate = asyncHandler(async (req, res) => ok(res, await createRefund(req, req.body || {}), "Refund requested", 201));
+export const refundsReview = asyncHandler(async (req, res) => ok(res, await reviewRefund(req, req.params.id, req.body || {}), "Refund reviewed"));
+export const refundsList = asyncHandler(async (req, res) => ok(res, await listRefunds(req, req.query)));
+
+export const reportsGet = asyncHandler(async (req, res) => ok(res, await getReport(req, req.query)));
+export const advanceApply = asyncHandler(async (req, res) => ok(res, await applyAdvance(req, req.body || {}), "Advance applied"));

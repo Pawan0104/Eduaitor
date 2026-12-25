@@ -1,0 +1,81 @@
+/**
+ * Independent Fee Management ("Fee Pro") router.
+ * Mounted at /api/fee-pro and kept separate from /api/fees and /api/fee-new.
+ */
+import express from "express";
+import { authMiddleware, requireRoles } from "../auth/auth.js";
+import checkModuleAccess from "../middlewares/checkModuleAccess.js";
+import {
+  advanceApply,
+  assignmentsAssign,
+  assignmentsList,
+  collectionsCreate,
+  concessionsCreate,
+  concessionsList,
+  concessionsReview,
+  dashboard,
+  headsCreate,
+  headsDelete,
+  headsList,
+  headsUpdate,
+  installmentsList,
+  ledgerList,
+  meta,
+  receiptsGet,
+  refundsCreate,
+  refundsList,
+  refundsReview,
+  reportsGet,
+  structuresArchive,
+  structuresCreate,
+  structuresList,
+  structuresPublish,
+  structuresUpdate,
+  studentSummary,
+  transactionsList,
+} from "../controllers/feeProController.js";
+
+const router = express.Router();
+
+router.use(
+  authMiddleware,
+  requireRoles("school_admin", "staff_admin"),
+  checkModuleAccess("fees"),
+);
+
+router.get("/meta", meta);
+router.get("/dashboard", dashboard);
+
+router.get("/heads", headsList);
+router.post("/heads", headsCreate);
+router.put("/heads/:id", headsUpdate);
+router.delete("/heads/:id", headsDelete);
+
+router.get("/structures", structuresList);
+router.post("/structures", structuresCreate);
+router.put("/structures/:id", structuresUpdate);
+router.post("/structures/:id/publish", structuresPublish);
+router.post("/structures/:id/archive", structuresArchive);
+
+router.post("/assignments/assign", assignmentsAssign);
+router.get("/assignments", assignmentsList);
+router.get("/installments", installmentsList);
+router.get("/students/:studentId/summary", studentSummary);
+
+router.post("/collections", collectionsCreate);
+router.get("/transactions", transactionsList);
+router.get("/receipts/:id", receiptsGet);
+router.get("/ledger", ledgerList);
+router.post("/advance/apply", advanceApply);
+
+router.get("/concessions", concessionsList);
+router.post("/concessions", concessionsCreate);
+router.post("/concessions/:id/review", concessionsReview);
+
+router.get("/refunds", refundsList);
+router.post("/refunds", refundsCreate);
+router.post("/refunds/:id/review", refundsReview);
+
+router.get("/reports", reportsGet);
+
+export default router;

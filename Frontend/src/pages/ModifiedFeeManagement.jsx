@@ -1,69 +1,973 @@
-import { useLocation, useNavigate } from "react-router-dom";
-import FeeManagementNew from "./FeeManagementNew";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "react-toastify";
+import api from "../config/axios";
 
 /**
- * "Modified Fee Management" workspace.
- *
- * It is an additive accountant-oriented entry point over the existing Fee
- * Management (New) implementation: no fee model, collection or API is
- * duplicated. The workflow strip deep-links into the same screens.
+ * Independent Fee Management workspace ("Fee Pro").
+ * Uses only /api/fee-pro endpoints backed by the FeePro models; it does not
+ * import or call the existing fee management modules.
  */
-const WORKFLOW = [
-  { label: "1. Fee Configuration", tab: "configuration", screen: "structure" },
-  { label: "2. Assign Student Fees", tab: "student-fees", screen: "assignments" },
-  { label: "3. Collect Fee", tab: "collection", screen: "collect" },
-  { label: "4. Receipts", tab: "collection", screen: "receipts" },
-  { label: "5. Student Ledger", tab: "student-fees", screen: "ledger" },
-  { label: "6. Reports", tab: "reports", screen: null },
+
+const TABS = [
+  { key: "dashboard", label: "Dashboard" },
+  { key: "heads", label: "Fee Heads" },
+  { key: "structures", label: "Fee Structures" },
+  { key: "assign", label: "Assign Fees" },
+  { key: "collect", label: "Collect Fee" },
+  { key: "ledger", label: "Student Ledger" },
+  { key: "reports", label: "Reports" },
 ];
 
-export default function ModifiedFeeManagement() {
-  const navigate = useNavigate();
-  const { pathname } = useLocation();
-  const basePath = pathname.startsWith("/staff")
-    ? "/staff/modified-fee-management"
-    : "/school/modified-fee-management";
+const FREQUENCIES = [
+  ["monthly", "Monthly (12)"],
+  ["quarterly", "Quarterly (4)"],
+  ["half_yearly", "Half-yearly (2)"],
+  ["yearly", "Yearly (1)"],
+  ["one_time", "One time"],
+];
+
+const REPORT_TYPES = [
+  ["daily", "Daily Collection"],
+  ["monthly", "Monthly Collection"],
+  ["datewise", "Date-wise Collection"],
+  ["class", "Class-wise Collection"],
+  ["ledger", "Student-wise Ledger"],
+  ["outstanding", "Outstanding Dues"],
+  ["overdue", "Overdue Fees"],
+  ["head", "Fee Head Collection"],
+  ["mode", "Payment Mode"],
+  ["concession", "Concessions"],
+  ["refund", "Refunds"],
+  ["advance", "Advance Payments"],
+  ["cashier", "Cashier Daily Closing"],
+];
+
+const MODES = ["Cash", "UPI", "Bank Transfer", "Cheque", "Online"];
+
+const idOf = (value) => {
+  if (value === null || value === undefined) return "";
+  if (typeof value !== "object") return String(value);
+  return String(value._id || value.id || "");
+};
+const inr = (paise) =>
+  `₹${(Number(paise || 0) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const toPaise = (value) => Math.round(Number(value || 0) * 100);
+const studentName = (student) =>
+  `${student?.firstName || ""} ${student?.lastName || ""}`.trim() ||
+  student?.studentId ||
+  "Student";
+const shortDate = (value) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+};
+
+async function request(method, path, { data, params } = {}) {
+  try {
+    const res = await api.request({ method, url: `/fee-pro${path}`, data, params });
+    return res.data?.data ?? res.data;
+  } catch (error) {
+    const message =
+      error?.response?.data?.message || error?.message || "Request failed";
+    throw new Error(message);
+  }
+}
+
+/* ── Small UI primitives ─────────────────────────────────────────── */
+function Card({ title, description, actions, children }) {
+  return (
+    <div className="rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
+      {(title || actions) && (
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+          <div>
+            {title && <h2 className="text-sm font-bold text-[rgb(var(--text))]">{title}</h2>}
+            {description && (
+              <p className="mt-0.5 text-[11px] text-[rgb(var(--text-muted))]">{description}</p>
+            )}
+          </div>
+          {actions}
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+const fieldClass =
+  "w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-xs text-[rgb(var(--text))] focus:border-[rgb(var(--primary))] focus:outline-none";
+function Field({ label, children, className = "" }) {
+  return (
+    <label className={`block ${className}`}>
+      <span className="mb-1 block text-[11px] font-semibold text-[rgb(var(--text-muted))]">
+        {label}
+      </span>
+      {children}
+    </label>
+  );
+}
+function Button({ children, variant = "primary", className = "", ...props }) {
+  const styles =
+    variant === "primary"
+      ? "bg-[rgb(var(--primary))] text-[rgb(var(--on-primary,255_255_255))] hover:opacity-90"
+      : variant === "danger"
+        ? "border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+        : "border border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--text))] hover:bg-[rgb(var(--bg))]";
+  return (
+    <button
+      type="button"
+      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${styles} ${className}`}
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
+function Table({ headers, children, empty }) {
+  return (
+    <div className="overflow-x-auto rounded-xl border border-[rgb(var(--border))]">
+      <table className="w-full text-left text-[11px]">
+        <thead className="bg-[rgb(var(--bg))] text-[rgb(var(--text-muted))]">
+          <tr>
+            {headers.map((header) => (
+              <th key={header} className="whitespace-nowrap px-3 py-2 font-semibold">
+                {header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-[rgb(var(--border))] text-[rgb(var(--text))]">
+          {children}
+        </tbody>
+      </table>
+      {empty && (
+        <p className="px-3 py-6 text-center text-[11px] text-[rgb(var(--text-muted))]">
+          {empty}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/* ── Dashboard ─────────────────────────────────────────────────── */
+function DashboardTab() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    request("get", "/dashboard")
+      .then(setData)
+      .catch((error) => toast.error(error.message))
+      .finally(() => setLoading(false));
+  }, []);
+  if (loading) return <p className="text-xs text-[rgb(var(--text-muted))]">Loading dashboard…</p>;
+  if (!data) return <p className="text-xs text-[rgb(var(--text-muted))]">No fee data for this session.</p>;
+  const cards = [
+    ["Total expected", data.totalExpectedPaise],
+    ["Total collected", data.totalCollectedPaise],
+    ["Total outstanding", data.totalOutstandingPaise],
+    ["Today's collection", data.todayCollectionPaise],
+    ["Monthly collection", data.monthlyCollectionPaise],
+  ];
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+        {cards.map(([label, value]) => (
+          <div key={label} className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))] p-3">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[rgb(var(--text-muted))]">
+              {label}
+            </div>
+            <div className="mt-1 text-sm font-bold text-[rgb(var(--text))]">{inr(value)}</div>
+          </div>
+        ))}
+      </div>
+      <div className="grid gap-2 sm:grid-cols-3">
+        {[
+          ["Students with pending fees", data.studentsWithPendingFees],
+          ["Upcoming installments", data.upcomingInstallments],
+          ["Overdue installments", data.overdueInstallments],
+        ].map(([label, value]) => (
+          <div key={label} className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[rgb(var(--text-muted))]">{label}</div>
+            <div className="mt-1 text-lg font-bold text-[rgb(var(--text))]">{value}</div>
+          </div>
+        ))}
+      </div>
+      <Card title="Recent fee transactions">
+        <Table
+          headers={["Receipt", "Date", "Mode", "Amount"]}
+          empty={!data.recentTransactions?.length ? "No collections yet." : ""}
+        >
+          {(data.recentTransactions || []).map((row) => (
+            <tr key={row._id}>
+              <td className="px-3 py-2 font-mono">{row.receiptNo}</td>
+              <td className="px-3 py-2">{shortDate(row.paymentDate)}</td>
+              <td className="px-3 py-2">{row.mode}</td>
+              <td className="px-3 py-2 font-semibold">{inr(row.amountPaise)}</td>
+            </tr>
+          ))}
+        </Table>
+      </Card>
+    </div>
+  );
+}
+
+/* ── Fee heads ─────────────────────────────────────────────────── */
+function HeadsTab() {
+  const [rows, setRows] = useState([]);
+  const [form, setForm] = useState({ name: "", serviceType: "none", collectionType: "Recurring", compulsory: true });
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      setRows(await request("get", "/heads"));
+    } catch (error) {
+      toast.error(error.message);
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await request("post", "/heads", { data: form });
+      toast.success("Fee head created");
+      setForm({ name: "", serviceType: "none", collectionType: "Recurring", compulsory: true });
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const toggle = async (row) => {
+    try {
+      await request("put", `/heads/${idOf(row)}`, { data: { active: !row.active } });
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+  const remove = async (row) => {
+    if (!window.confirm(`Delete fee head "${row.name}"?`)) return;
+    try {
+      await request("delete", `/heads/${idOf(row)}`);
+      toast.success("Fee head deleted");
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-[rgb(var(--bg))]">
-      <div className="px-4 sm:px-6 lg:px-8 pt-4">
-        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h1 className="text-lg font-bold text-slate-900">
-                Modified Fee Management
-              </h1>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Accountant workflow: configure fees, assign to students,
-                generate installments, collect, print receipts, check the
-                ledger and reports.
-              </p>
-            </div>
-            <span className="rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#4834b8]">
-              Uses existing fee records
-            </span>
+    <div className="space-y-3">
+      <Card title="Create fee head" description="Heads belong to this school only.">
+        <form onSubmit={submit} className="grid gap-2 sm:grid-cols-4">
+          <Field label="Name">
+            <input className={fieldClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Tuition Fee" required />
+          </Field>
+          <Field label="Service">
+            <select className={fieldClass} value={form.serviceType} onChange={(e) => setForm({ ...form, serviceType: e.target.value })}>
+              <option value="none">None</option>
+              <option value="transport">Transport</option>
+              <option value="hostel">Hostel</option>
+            </select>
+          </Field>
+          <Field label="Type">
+            <select className={fieldClass} value={form.collectionType} onChange={(e) => setForm({ ...form, collectionType: e.target.value })}>
+              <option value="Recurring">Recurring</option>
+              <option value="One Time">One Time</option>
+            </select>
+          </Field>
+          <div className="flex items-end">
+            <Button type="submit" disabled={busy} className="w-full justify-center">
+              {busy ? "Saving…" : "Add head"}
+            </Button>
           </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {WORKFLOW.map((step) => (
+        </form>
+      </Card>
+      <Card title={`Fee heads (${rows.length})`}>
+        <Table headers={["Name", "Service", "Type", "Status", "Actions"]} empty={!rows.length ? "No fee heads yet." : ""}>
+          {rows.map((row) => (
+            <tr key={row._id}>
+              <td className="px-3 py-2 font-semibold">{row.name}</td>
+              <td className="px-3 py-2 capitalize">{row.serviceType}</td>
+              <td className="px-3 py-2">{row.collectionType}</td>
+              <td className="px-3 py-2">
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${row.active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
+                  {row.active ? "Active" : "Inactive"}
+                </span>
+              </td>
+              <td className="px-3 py-2">
+                <div className="flex gap-1">
+                  <Button variant="ghost" onClick={() => toggle(row)}>{row.active ? "Deactivate" : "Activate"}</Button>
+                  <Button variant="danger" onClick={() => remove(row)}>Delete</Button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </Card>
+    </div>
+  );
+}
+
+/* ── Structures ────────────────────────────────────────────────── */
+const emptyLine = () => ({ headId: "", amountRupees: "", frequency: "yearly" });
+
+function StructuresTab({ meta }) {
+  const [rows, setRows] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({
+    name: "",
+    targetType: "class",
+    classId: "",
+    sectionId: "",
+    studentId: "",
+    lines: [emptyLine()],
+  });
+  const heads = meta.heads || [];
+  const classes = meta.classes || [];
+  const sections = meta.sections || [];
+  const students = meta.students || [];
+
+  const load = useCallback(async () => {
+    try {
+      setRows(await request("get", "/structures"));
+    } catch (error) {
+      toast.error(error.message);
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const totalPaise = form.lines.reduce((sum, line) => sum + toPaise(line.amountRupees), 0);
+  const classSections = sections.filter((section) => idOf(section.classId) === form.classId);
+
+  const updateLine = (index, patch) =>
+    setForm((current) => ({
+      ...current,
+      lines: current.lines.map((line, i) => (i === index ? { ...line, ...patch } : line)),
+    }));
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!form.lines.some((line) => line.headId && toPaise(line.amountRupees) > 0)) {
+      toast.error("Add at least one fee head with an amount");
+      return;
+    }
+    setBusy(true);
+    try {
+      await request("post", "/structures", {
+        data: {
+          name: form.name,
+          targetType: form.targetType,
+          classId: form.classId || undefined,
+          sectionId: form.sectionId || undefined,
+          studentId: form.studentId || undefined,
+          lines: form.lines
+            .filter((line) => line.headId && toPaise(line.amountRupees) > 0)
+            .map((line) => ({
+              headId: line.headId,
+              amountPaise: toPaise(line.amountRupees),
+              frequency: line.frequency,
+            })),
+        },
+      });
+      toast.success("Fee structure created as draft");
+      setForm({ name: "", targetType: "class", classId: "", sectionId: "", studentId: "", lines: [emptyLine()] });
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const action = async (row, kind) => {
+    try {
+      await request("post", `/structures/${idOf(row)}/${kind}`);
+      toast.success(kind === "publish" ? "Structure published" : "Structure archived");
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <Card title="Create fee structure" description={`Academic session ${meta.academicYear || ""} · total ${inr(totalPaise)}`}>
+        <form onSubmit={submit} className="space-y-3">
+          <div className="grid gap-2 sm:grid-cols-4">
+            <Field label="Structure name">
+              <input className={fieldClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Class 5 – 2026-27" required />
+            </Field>
+            <Field label="Target">
+              <select className={fieldClass} value={form.targetType} onChange={(e) => setForm({ ...form, targetType: e.target.value })}>
+                <option value="class">Class</option>
+                <option value="section">Section</option>
+                <option value="student">Student</option>
+              </select>
+            </Field>
+            {form.targetType !== "student" && (
+              <Field label="Class">
+                <select className={fieldClass} value={form.classId} onChange={(e) => setForm({ ...form, classId: e.target.value, sectionId: "" })} required>
+                  <option value="">Select class</option>
+                  {classes.map((item) => (
+                    <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            {form.targetType === "section" && (
+              <Field label="Section">
+                <select className={fieldClass} value={form.sectionId} onChange={(e) => setForm({ ...form, sectionId: e.target.value })} required>
+                  <option value="">Select section</option>
+                  {classSections.map((item) => (
+                    <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            {form.targetType === "student" && (
+              <Field label="Student">
+                <select className={fieldClass} value={form.studentId} onChange={(e) => setForm({ ...form, studentId: e.target.value })} required>
+                  <option value="">Select student</option>
+                  {students.slice(0, 500).map((item) => (
+                    <option key={idOf(item)} value={idOf(item)}>{studentName(item)} ({item.studentId || "—"})</option>
+                  ))}
+                </select>
+              </Field>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            {form.lines.map((line, index) => (
+              <div key={index} className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]">
+                <Field label="Fee head">
+                  <select className={fieldClass} value={line.headId} onChange={(e) => updateLine(index, { headId: e.target.value })}>
+                    <option value="">Select head</option>
+                    {heads.map((head) => (
+                      <option key={idOf(head)} value={idOf(head)}>{head.name}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Amount (₹)">
+                  <input className={fieldClass} inputMode="decimal" value={line.amountRupees} onChange={(e) => updateLine(index, { amountRupees: e.target.value })} placeholder="12000" />
+                </Field>
+                <Field label="Frequency">
+                  <select className={fieldClass} value={line.frequency} onChange={(e) => updateLine(index, { frequency: e.target.value })}>
+                    {FREQUENCIES.map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
+                  </select>
+                </Field>
+                <div className="flex items-end">
+                  <Button
+                    variant="danger"
+                    disabled={form.lines.length === 1}
+                    onClick={() => setForm((current) => ({ ...current, lines: current.lines.filter((_, i) => i !== index) }))}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              </div>
+            ))}
+            <Button variant="ghost" onClick={() => setForm((current) => ({ ...current, lines: [...current.lines, emptyLine()] }))}>
+              + Add fee head line
+            </Button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 border-t border-[rgb(var(--border))] pt-2">
+            <span className="text-xs font-bold text-[rgb(var(--text))]">Total annual fee: {inr(totalPaise)}</span>
+            <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save draft structure"}</Button>
+          </div>
+        </form>
+      </Card>
+
+      <Card title={`Fee structures (${rows.length})`} description="Published structures are frozen; publish archives the previous version for the same target.">
+        <Table headers={["Name", "Target", "Session", "Total", "Version", "Status", "Actions"]} empty={!rows.length ? "No structures yet." : ""}>
+          {rows.map((row) => (
+            <tr key={row._id}>
+              <td className="px-3 py-2 font-semibold">{row.name}</td>
+              <td className="px-3 py-2 capitalize">{row.targetType}</td>
+              <td className="px-3 py-2">{row.academicYear}</td>
+              <td className="px-3 py-2">{inr(row.totalPaise)}</td>
+              <td className="px-3 py-2">{row.version || "—"}</td>
+              <td className="px-3 py-2">
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${row.status === "Published" ? "bg-emerald-50 text-emerald-700" : row.status === "Archived" ? "bg-slate-100 text-slate-500" : "bg-amber-50 text-amber-700"}`}>
+                  {row.status}
+                </span>
+              </td>
+              <td className="px-3 py-2">
+                <div className="flex gap-1">
+                  {row.status === "Draft" && <Button onClick={() => action(row, "publish")}>Publish</Button>}
+                  {row.status === "Published" && <Button variant="danger" onClick={() => action(row, "archive")}>Archive</Button>}
+                </div>
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </Card>
+    </div>
+  );
+}
+
+/* ── Assign ───────────────────────────────────────────────────── */
+function AssignTab() {
+  const [structures, setStructures] = useState([]);
+  const [structureId, setStructureId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    request("get", "/structures", { params: { status: "Published" } })
+      .then((rows) => {
+        setStructures(rows);
+        if (rows[0]) setStructureId(idOf(rows[0]));
+      })
+      .catch((error) => toast.error(error.message));
+  }, []);
+  const selected = structures.find((row) => idOf(row) === structureId);
+  const assign = async () => {
+    if (!structureId) return toast.error("Select a structure");
+    if (!window.confirm(`Assign "${selected?.name}" to all matching students?`)) return;
+    setBusy(true);
+    try {
+      const body = await request("post", "/assignments/assign", { data: { structureId } });
+      setResult(body);
+      toast.success(`${body.assigned} student(s) assigned`);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-3">
+      <Card title="Assign fees to students" description="Assigns the published structure to every matching active student and generates installments.">
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Published structure" className="min-w-[260px] flex-1">
+            <select className={fieldClass} value={structureId} onChange={(e) => setStructureId(e.target.value)}>
+              <option value="">Select structure</option>
+              {structures.map((row) => (
+                <option key={idOf(row)} value={idOf(row)}>
+                  {row.name} · {inr(row.totalPaise)} · {row.targetType}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Button onClick={assign} disabled={busy}>{busy ? "Assigning…" : "Assign fees"}</Button>
+        </div>
+        {selected && (
+          <p className="mt-2 text-[11px] text-[rgb(var(--text-muted))]">
+            Target: {selected.targetType} · {selected.lines?.length || 0} fee head(s) · {inr(selected.totalPaise)}
+          </p>
+        )}
+      </Card>
+      {result && (
+        <Card title="Assignment result" description={`${result.assigned} assigned of ${result.total}`}>
+          <Table headers={["Student", "Status", "Assignment"]}>
+            {(result.results || []).map((row) => (
+              <tr key={String(row.studentId)}>
+                <td className="px-3 py-2 font-mono">{String(row.studentId)}</td>
+                <td className="px-3 py-2">{row.status}</td>
+                <td className="px-3 py-2 font-mono">{row.assignmentId ? String(row.assignmentId) : "—"}</td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/* ── Collect ──────────────────────────────────────────────────── */
+function CollectTab({ meta }) {
+  const [search, setSearch] = useState("");
+  const [studentId, setStudentId] = useState("");
+  const [summary, setSummary] = useState(null);
+  const [selected, setSelected] = useState([]);
+  const [payment, setPayment] = useState({ amountRupees: "", mode: "Cash", referenceNo: "", remarks: "" });
+  const [busy, setBusy] = useState(false);
+  const [receipt, setReceipt] = useState(null);
+
+  const students = meta.students || [];
+  const matches = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    const list = term
+      ? students.filter((student) =>
+          [
+            studentName(student),
+            student.studentId,
+            student.fatherMobile,
+            student.classId?.name,
+          ]
+            .filter(Boolean)
+            .some((value) => String(value).toLowerCase().includes(term)),
+        )
+      : [];
+    return list.slice(0, 20);
+  }, [students, search]);
+
+  useEffect(() => {
+    if (!studentId) {
+      setSummary(null);
+      setSelected([]);
+      return;
+    }
+    request("get", `/students/${studentId}/summary`)
+      .then((data) => {
+        setSummary(data);
+        setSelected(
+          (data.installments || [])
+            .filter((row) => Number(row.outstandingPaise) > 0)
+            .map((row) => String(row._id)),
+        );
+      })
+      .catch((error) => toast.error(error.message));
+  }, [studentId]);
+
+  const selectedOutstanding = useMemo(() => {
+    if (!summary) return 0;
+    return (summary.installments || [])
+      .filter((row) => selected.includes(String(row._id)))
+      .reduce((sum, row) => sum + Number(row.outstandingPaise || 0), 0);
+  }, [summary, selected]);
+
+  const toggle = (id) =>
+    setSelected((current) =>
+      current.includes(id) ? current.filter((x) => x !== id) : [...current, id],
+    );
+
+  const collect = async () => {
+    const amountPaise = toPaise(payment.amountRupees);
+    if (!studentId) return toast.error("Select a student");
+    if (amountPaise <= 0) return toast.error("Enter a payment amount");
+    if (selected.length === 0) return toast.error("Select at least one installment");
+    setBusy(true);
+    try {
+      const body = await request("post", "/collections", {
+        data: {
+          studentId,
+          amountPaise,
+          mode: payment.mode,
+          referenceNo: payment.referenceNo,
+          remarks: payment.remarks,
+          installmentIds: selected,
+          idempotencyKey:
+            globalThis.crypto?.randomUUID?.() || `fp-${Date.now()}-${Math.random()}`,
+        },
+      });
+      setReceipt(body);
+      toast.success(`Receipt ${body.transaction.receiptNo} created`);
+      setPayment({ amountRupees: "", mode: "Cash", referenceNo: "", remarks: "" });
+      const fresh = await request("get", `/students/${studentId}/summary`);
+      setSummary(fresh);
+      setSelected(
+        (fresh.installments || [])
+          .filter((row) => Number(row.outstandingPaise) > 0)
+          .map((row) => String(row._id)),
+      );
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const student = students.find((row) => idOf(row) === studentId);
+
+  return (
+    <div className="space-y-3">
+      <Card title="Find student" description="Search by name, admission number, student ID or parent mobile.">
+        <input className={fieldClass} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Type a name, admission no, ID or mobile…" />
+        {search.trim() && (
+          <div className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+            {matches.length === 0 && <p className="text-[11px] text-[rgb(var(--text-muted))]">No student found.</p>}
+            {matches.map((row) => (
               <button
-                key={step.label}
+                key={idOf(row)}
                 type="button"
-                onClick={() =>
-                  navigate(
-                    `${basePath}?tab=${step.tab}${step.screen ? `&screen=${step.screen}` : ""}`,
-                  )
-                }
-                className="px-3 py-1.5 rounded-full bg-white border border-indigo-200 text-[11px] font-semibold text-[#4834b8] hover:bg-indigo-100 cursor-pointer"
+                onClick={() => { setStudentId(idOf(row)); setSearch(""); }}
+                className="flex w-full items-center justify-between gap-2 rounded-lg border border-[rgb(var(--border))] px-3 py-2 text-left text-[11px] hover:bg-[rgb(var(--bg))]"
               >
-                {step.label}
+                <span className="font-semibold text-[rgb(var(--text))]">{studentName(row)}</span>
+                <span className="text-[rgb(var(--text-muted))]">{row.studentId || "—"} · {row.classId?.name || "—"}</span>
               </button>
             ))}
           </div>
-        </div>
-      </div>
+        )}
+        {student && (
+          <p className="mt-2 text-[11px] text-[rgb(var(--text))]">
+            Selected: <strong>{studentName(student)}</strong> · {student.studentId || "—"} · {student.classId?.name || "—"} {student.sectionId?.name ? `· Sec ${student.sectionId.name}` : ""}
+          </p>
+        )}
+      </Card>
 
-      {/* The full, existing fee workspace (same models and APIs). */}
-      <FeeManagementNew />
+      {summary && (
+        <>
+          <Card title="Fee summary" description={`Academic session ${summary.academicYear}`}>
+            <div className="grid gap-2 sm:grid-cols-4">
+              {[
+                ["Total payable", summary.totalPayablePaise],
+                ["Total paid", summary.totalPaidPaise],
+                ["Outstanding", summary.outstandingPaise],
+                ["Advance", summary.advancePaise],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))] p-2.5">
+                  <div className="text-[10px] font-bold uppercase text-[rgb(var(--text-muted))]">{label}</div>
+                  <div className="text-sm font-bold text-[rgb(var(--text))]">{inr(value)}</div>
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          <Card title="Pending installments" description="Oldest first; select what this payment covers.">
+            <Table headers={["", "Head", "Installment", "Due date", "Amount", "Outstanding", "Status"]} empty={!summary.installments?.length ? "No installments." : ""}>
+              {(summary.installments || []).map((row) => {
+                const id = String(row._id);
+                const disabled = Number(row.outstandingPaise) <= 0;
+                return (
+                  <tr key={id} className={disabled ? "opacity-50" : ""}>
+                    <td className="px-3 py-2">
+                      <input type="checkbox" className="h-4 w-4 accent-indigo-500" checked={selected.includes(id)} disabled={disabled} onChange={() => toggle(id)} />
+                    </td>
+                    <td className="px-3 py-2 font-semibold">{row.headName}</td>
+                    <td className="px-3 py-2">{row.label}</td>
+                    <td className="px-3 py-2">{shortDate(row.dueDate)}</td>
+                    <td className="px-3 py-2">{inr(row.amountPaise)}</td>
+                    <td className="px-3 py-2 font-semibold">{inr(row.outstandingPaise)}</td>
+                    <td className="px-3 py-2 capitalize">{row.status}</td>
+                  </tr>
+                );
+              })}
+            </Table>
+          </Card>
+
+          <Card title="Record payment" description={`Selected outstanding: ${inr(selectedOutstanding)}. Any excess is kept as advance.`}>
+            <div className="grid gap-2 sm:grid-cols-4">
+              <Field label="Amount (₹)">
+                <input className={fieldClass} inputMode="decimal" value={payment.amountRupees} onChange={(e) => setPayment({ ...payment, amountRupees: e.target.value })} placeholder={String(selectedOutstanding / 100 || "")} />
+              </Field>
+              <Field label="Mode">
+                <select className={fieldClass} value={payment.mode} onChange={(e) => setPayment({ ...payment, mode: e.target.value })}>
+                  {MODES.map((mode) => (
+                    <option key={mode} value={mode}>{mode}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Reference / UTR / Cheque">
+                <input className={fieldClass} value={payment.referenceNo} onChange={(e) => setPayment({ ...payment, referenceNo: e.target.value })} placeholder="Required for non-cash" />
+              </Field>
+              <Field label="Remarks">
+                <input className={fieldClass} value={payment.remarks} onChange={(e) => setPayment({ ...payment, remarks: e.target.value })} placeholder="Optional" />
+              </Field>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <Button variant="ghost" onClick={() => setPayment((p) => ({ ...p, amountRupees: String(selectedOutstanding / 100) }))}>
+                Use selected outstanding
+              </Button>
+              <Button onClick={collect} disabled={busy}>{busy ? "Saving…" : "Collect payment"}</Button>
+            </div>
+            {receipt && (
+              <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-[11px] text-emerald-900">
+                <div className="font-bold">Receipt {receipt.transaction?.receiptNo}</div>
+                <div>Amount: {inr(receipt.transaction?.amountPaise)} · Allocated: {inr(receipt.allocatedPaise)} · Advance: {inr(receipt.advancePaise)}</div>
+                <button type="button" className="mt-1 font-semibold underline" onClick={() => window.print()}>Print receipt</button>
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ── Ledger ───────────────────────────────────────────────────── */
+function LedgerTab({ meta }) {
+  const [studentId, setStudentId] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const load = useCallback(async () => {
+    if (!studentId) return;
+    setLoading(true);
+    try {
+      setRows(await request("get", "/ledger", { params: { studentId, from: from || undefined, to: to || undefined } }));
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [studentId, from, to]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  return (
+    <div className="space-y-3">
+      <Card title="Student fee ledger" description="Charges, concessions, payments, refunds and adjustments in date order.">
+        <div className="grid gap-2 sm:grid-cols-4">
+          <Field label="Student">
+            <select className={fieldClass} value={studentId} onChange={(e) => setStudentId(e.target.value)}>
+              <option value="">Select student</option>
+              {(meta.students || []).slice(0, 500).map((row) => (
+                <option key={idOf(row)} value={idOf(row)}>{studentName(row)} ({row.studentId || "—"})</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="From"><input type="date" className={fieldClass} value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+          <Field label="To"><input type="date" className={fieldClass} value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+          <div className="flex items-end"><Button className="w-full justify-center" onClick={load} disabled={loading || !studentId}>{loading ? "Loading…" : "Load ledger"}</Button></div>
+        </div>
+      </Card>
+      <Card title="Ledger entries">
+        <Table headers={["Date", "Type", "Note", "Debit", "Credit", "Balance"]} empty={!rows.length ? "No ledger entries for this selection." : ""}>
+          {rows.map((row, index) => (
+            <tr key={String(row._id) || index}>
+              <td className="px-3 py-2">{shortDate(row.entryDate)}</td>
+              <td className="px-3 py-2 capitalize">{row.kind}</td>
+              <td className="px-3 py-2">{row.note || "—"}</td>
+              <td className="px-3 py-2">{row.debitPaise ? inr(row.debitPaise) : "—"}</td>
+              <td className="px-3 py-2">{row.creditPaise ? inr(row.creditPaise) : "—"}</td>
+              <td className="px-3 py-2 font-semibold">{inr(row.runningBalancePaise)}</td>
+            </tr>
+          ))}
+        </Table>
+      </Card>
+    </div>
+  );
+}
+
+/* ── Reports ──────────────────────────────────────────────────── */
+function ReportsTab({ meta }) {
+  const [type, setType] = useState("daily");
+  const [filters, setFilters] = useState({ from: "", to: "", classId: "", studentId: "", mode: "" });
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const run = async () => {
+    setLoading(true);
+    try {
+      const data = await request("get", "/reports", {
+        params: { type, ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)) },
+      });
+      setReport(data);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [type]);
+  const rows = report?.rows || [];
+  const columns = rows.length ? Object.keys(rows[0]).filter((key) => key !== "_id" && key !== "__v" && key !== "schoolId") : [];
+  return (
+    <div className="space-y-3">
+      <Card title="Fee reports" description="All figures come from fee-pro records for the selected academic session.">
+        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          <Field label="Report">
+            <select className={fieldClass} value={type} onChange={(e) => setType(e.target.value)}>
+              {REPORT_TYPES.map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="From"><input type="date" className={fieldClass} value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} /></Field>
+          <Field label="To"><input type="date" className={fieldClass} value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} /></Field>
+          <Field label="Class">
+            <select className={fieldClass} value={filters.classId} onChange={(e) => setFilters({ ...filters, classId: e.target.value })}>
+              <option value="">All classes</option>
+              {(meta.classes || []).map((row) => (
+                <option key={idOf(row)} value={idOf(row)}>{row.name}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Student">
+            <select className={fieldClass} value={filters.studentId} onChange={(e) => setFilters({ ...filters, studentId: e.target.value })}>
+              <option value="">All students</option>
+              {(meta.students || []).slice(0, 500).map((row) => (
+                <option key={idOf(row)} value={idOf(row)}>{studentName(row)}</option>
+              ))}
+            </select>
+          </Field>
+          <div className="flex items-end"><Button className="w-full justify-center" onClick={run} disabled={loading}>{loading ? "Running…" : "Run report"}</Button></div>
+        </div>
+      </Card>
+      <Card title={REPORT_TYPES.find(([value]) => value === type)?.[1] || "Report"} description={report ? `${rows.length} row(s)${report.totalPaise !== undefined ? ` · total ${inr(report.totalPaise)}` : ""}` : ""}>
+        <Table headers={columns.map((key) => key)} empty={!rows.length ? "No rows for this report." : ""}>
+          {rows.map((row, index) => (
+            <tr key={index}>
+              {columns.map((key) => (
+                <td key={key} className="px-3 py-2">
+                  {/_paise$/i.test(key) || key === "amountPaise" ? inr(row[key]) : String(row[key] ?? "—")}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </Table>
+      </Card>
+    </div>
+  );
+}
+
+/* ── Page ────────────────────────────────────────────────────── */
+export default function ModifiedFeeManagement() {
+  const [tab, setTab] = useState("dashboard");
+  const [meta, setMeta] = useState({});
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    request("get", "/meta")
+      .then(setMeta)
+      .catch((error) => toast.error(error.message))
+      .finally(() => setLoading(false));
+  }, []);
+
+  return (
+    <div className="min-h-screen bg-[rgb(var(--bg))] p-4 sm:p-6">
+      <div className="mx-auto max-w-6xl space-y-4">
+        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4">
+          <h1 className="text-lg font-bold text-slate-900">Modified Fee Management</h1>
+          <p className="mt-0.5 text-xs text-slate-600">
+            Independent fee workspace · session {meta.academicYear || "…"} · records are stored separately from the existing fee system.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-1.5">
+          {TABS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setTab(item.key)}
+              className={`cursor-pointer rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
+                tab === item.key
+                  ? "bg-[rgb(var(--primary))] text-[rgb(var(--on-primary,255_255_255))]"
+                  : "text-[rgb(var(--text))] hover:bg-[rgb(var(--bg))]"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {loading ? (
+          <p className="text-xs text-[rgb(var(--text-muted))]">Loading fee setup…</p>
+        ) : (
+          <>
+            {tab === "dashboard" && <DashboardTab />}
+            {tab === "heads" && <HeadsTab />}
+            {tab === "structures" && <StructuresTab meta={meta} />}
+            {tab === "assign" && <AssignTab />}
+            {tab === "collect" && <CollectTab meta={meta} />}
+            {tab === "ledger" && <LedgerTab meta={meta} />}
+            {tab === "reports" && <ReportsTab meta={meta} />}
+          </>
+        )}
+      </div>
     </div>
   );
 }
