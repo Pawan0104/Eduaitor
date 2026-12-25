@@ -2909,7 +2909,7 @@ const StudentManagement = () => {
                 <span>Document</span>
                 <select
                   name="confirmationStatus"
-                  value={form.confirmationStatus === "Confirmed" ? "Yes" : "No"}
+                  value={form.confirmationStatus || "Non-Confirmed"}
                   onChange={handleChange}
                   className="w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2.5 text-sm outline-none focus:border-[rgb(var(--primary))]"
                 >
