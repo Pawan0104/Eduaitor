@@ -1307,6 +1307,7 @@ function DefaultersTab({ meta }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [printData, setPrintData] = useState(null);
+  const [detailGroup, setDetailGroup] = useState(null);
   useEffect(() => {
     request("get", "/installments")
       .then((all) => setRows(all.filter((row) => Number(row.outstandingPaise) > 0)))
@@ -1330,14 +1331,18 @@ function DefaultersTab({ meta }) {
   }, [rows]);
   return (
     <div className="space-y-3">
-      <Card title={`Defaulters (${grouped.length})`} description="Students with outstanding installment balances.">
+      <Card title={`Defaulters (${grouped.length})`} description="Students with outstanding installment balances. Click a row for full due details.">
         <Table headers={["Student", "Pending dues", "Outstanding", "Invoice"]} empty={loading ? "Loading…" : "No defaulters."}>
           {grouped.map((group) => (
-            <tr key={group.studentId}>
+            <tr
+              key={group.studentId}
+              onClick={() => setDetailGroup(group)}
+              className="cursor-pointer hover:bg-[rgb(var(--bg))]"
+            >
               <td className="px-3 py-2 font-semibold">{studentText(meta, group.studentId)}</td>
               <td className="px-3 py-2">{group.rows.length}</td>
               <td className="px-3 py-2 font-semibold">{inr(group.totalPaise)}</td>
-              <td className="px-3 py-2">
+              <td className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
                 <Button variant="ghost" onClick={() => setPrintData(proInvoiceData(studentById(meta, group.studentId) || group.studentId, group.rows, meta, "Fee Invoice / Due Statement"))}>
                   Print
                 </Button>
@@ -1346,6 +1351,54 @@ function DefaultersTab({ meta }) {
           ))}
         </Table>
       </Card>
+
+      {detailGroup && (
+        <div
+          className="fixed inset-0 z-[9000] flex items-start justify-center overflow-y-auto bg-black/50 p-4"
+          onClick={() => setDetailGroup(null)}
+        >
+          <div
+            className="mt-8 w-full max-w-4xl rounded-2xl bg-[rgb(var(--surface))] p-4 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[rgb(var(--border))] pb-2">
+              <div>
+                <h3 className="text-sm font-bold text-[rgb(var(--text))]">Due payment details</h3>
+                <p className="text-[11px] text-[rgb(var(--text-muted))]">
+                  {studentText(meta, detailGroup.studentId)} · {detailGroup.rows.length} due(s) · Outstanding{" "}
+                  <strong className="text-[rgb(var(--text))]">{inr(detailGroup.totalPaise)}</strong>
+                </p>
+              </div>
+              <button type="button" onClick={() => setDetailGroup(null)} className="cursor-pointer rounded-lg border border-[rgb(var(--border))] px-2 py-1 text-[11px] font-bold text-[rgb(var(--text-muted))] hover:bg-[rgb(var(--bg))]">
+                ✕
+              </button>
+            </div>
+            <div className="mt-3 max-h-[65vh] overflow-y-auto">
+              <Table headers={["Head", "Label", "Due date", "Amount", "Concession", "Paid", "Outstanding", "Status"]}>
+                {detailGroup.rows.map((row) => (
+                  <tr key={idOf(row)}>
+                    <td className="px-3 py-2 font-semibold">{row.headName || "Fee"}</td>
+                    <td className="px-3 py-2">{row.label || "—"}</td>
+                    <td className="px-3 py-2">{shortDate(row.dueDate)}</td>
+                    <td className="px-3 py-2">{inr(row.amountPaise)}</td>
+                    <td className="px-3 py-2">{inr(row.concessionPaise)}</td>
+                    <td className="px-3 py-2">{inr(row.paidPaise)}</td>
+                    <td className="px-3 py-2 font-semibold">{inr(row.outstandingPaise)}</td>
+                    <td className="px-3 py-2 capitalize">{row.status}</td>
+                  </tr>
+                ))}
+              </Table>
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setDetailGroup(null)}>Close</Button>
+              <Button onClick={() => setPrintData(proInvoiceData(studentById(meta, detailGroup.studentId) || detailGroup.studentId, detailGroup.rows, meta, "Fee Invoice / Due Statement"))}>
+                Print invoice
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <FeeNewPrint data={printData} onClose={() => setPrintData(null)} />
     </div>
   );
