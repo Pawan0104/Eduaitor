@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import api from "../config/axios";
 
@@ -122,6 +122,91 @@ function Button({ children, variant = "primary", className = "", ...props }) {
     </button>
   );
 }
+/**
+ * Collapsed multi-select: a button that opens a checkbox list, so long
+ * class/section/student lists do not take over the form.
+ */
+function MultiCheckDropdown({
+  label,
+  options = [],
+  value = [],
+  onChange,
+  emptyText = "No options",
+  maxHeight = "max-h-60",
+}) {
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointerDown = (event) => {
+      if (boxRef.current && !boxRef.current.contains(event.target)) setOpen(false);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const toggle = (id) =>
+    onChange(value.includes(id) ? value.filter((item) => item !== id) : [...value, id]);
+
+  return (
+    <div className="relative" ref={boxRef}>
+      <button
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        className={`${fieldClass} flex items-center justify-between gap-2 text-left`}
+      >
+        <span className="truncate">
+          {label}
+          {value.length ? ` (${value.length} selected)` : ""}
+        </span>
+        <span className="shrink-0 text-[10px] text-[rgb(var(--text-muted))]">▾</span>
+      </button>
+      {open && (
+        <div
+          className={`absolute z-30 mt-1 w-full overflow-y-auto rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-1.5 shadow-xl ${maxHeight}`}
+        >
+          {options.length === 0 ? (
+            <p className="px-2 py-3 text-[11px] text-[rgb(var(--text-muted))]">{emptyText}</p>
+          ) : (
+            options.map((option) => (
+              <label
+                key={option.value}
+                className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[11px] text-[rgb(var(--text))] hover:bg-[rgb(var(--bg))]"
+              >
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 accent-indigo-500"
+                  checked={value.includes(option.value)}
+                  onChange={() => toggle(option.value)}
+                />
+                <span className="truncate">{option.label}</span>
+              </label>
+            ))
+          )}
+          {options.length > 0 && (
+            <div className="mt-1 flex items-center justify-between border-t border-[rgb(var(--border))] px-1 pt-1.5 text-[10px] font-semibold text-[#4834b8]">
+              <button type="button" onClick={() => onChange(options.map((option) => option.value))}>
+                Select all
+              </button>
+              <button type="button" onClick={() => onChange([])}>
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Table({ headers, children, empty }) {
   return (
     <div className="overflow-x-auto rounded-xl border border-[rgb(var(--border))]">
@@ -359,9 +444,6 @@ function StructuresTab({ meta }) {
     });
     return list.slice(0, 300);
   }, [students, studentQuery, form.classIds]);
-  const multiSelectValues = (event) =>
-    [...event.target.selectedOptions].map((option) => option.value);
-
   const updateLine = (index, patch) =>
     setForm((current) => ({
       ...current,
@@ -520,31 +602,25 @@ function StructuresTab({ meta }) {
           </div>
 
           {form.targetType === "class" && (
-            <Field label={`Classes (${form.classIds.length} selected)`}>
-              <select
-                multiple
-                size={6}
-                className={fieldClass}
+            <Field label="Classes">
+              <MultiCheckDropdown
+                label="Select classes"
+                options={classes.map((item) => ({ value: idOf(item), label: item.name }))}
                 value={form.classIds}
-                onChange={(e) => setForm({ ...form, classIds: multiSelectValues(e) })}
-              >
-                {classes.map((item) => (
-                  <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
-                ))}
-              </select>
+                onChange={(classIds) => setForm({ ...form, classIds })}
+                emptyText="No classes"
+              />
             </Field>
           )}
 
           {form.targetType === "section" && (
             <div className="grid gap-2 sm:grid-cols-2">
               <Field label="Filter classes (optional)">
-                <select
-                  multiple
-                  size={6}
-                  className={fieldClass}
+                <MultiCheckDropdown
+                  label="Select classes"
+                  options={classes.map((item) => ({ value: idOf(item), label: item.name }))}
                   value={form.classIds}
-                  onChange={(e) => {
-                    const classIds = multiSelectValues(e);
+                  onChange={(classIds) =>
                     setForm({
                       ...form,
                       classIds,
@@ -558,33 +634,28 @@ function StructuresTab({ meta }) {
                             : [];
                         return ids.some((sid) => classIds.includes(sid));
                       }),
-                    });
-                  }}
-                >
-                  {classes.map((item) => (
-                    <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
-                  ))}
-                </select>
+                    })
+                  }
+                  emptyText="No classes"
+                />
               </Field>
-              <Field label={`Sections (${form.sectionIds.length} selected)`}>
-                <select
-                  multiple
-                  size={6}
-                  className={fieldClass}
-                  value={form.sectionIds}
-                  onChange={(e) => setForm({ ...form, sectionIds: multiSelectValues(e) })}
-                >
-                  {classSections.map((item) => (
-                    <option key={idOf(item)} value={idOf(item)}>
-                      {item.name}
-                      {item.classNames?.length > 1
+              <Field label="Sections">
+                <MultiCheckDropdown
+                  label="Select sections"
+                  options={classSections.map((item) => ({
+                    value: idOf(item),
+                    label: `${item.name}${
+                      item.classNames?.length > 1
                         ? ` · shared by ${item.classNames.length} classes`
                         : item.classNames?.length === 1
                           ? ` · ${item.classNames[0]}`
-                          : ""}
-                    </option>
-                  ))}
-                </select>
+                          : ""
+                    }`,
+                  }))}
+                  value={form.sectionIds}
+                  onChange={(sectionIds) => setForm({ ...form, sectionIds })}
+                  emptyText="No sections for the selected classes"
+                />
               </Field>
             </div>
           )}
@@ -592,36 +663,29 @@ function StructuresTab({ meta }) {
           {form.targetType === "student" && (
             <div className="space-y-2">
               <Field label="Filter classes (optional)">
-                <select
-                  multiple
-                  size={5}
-                  className={fieldClass}
+                <MultiCheckDropdown
+                  label="Select classes"
+                  options={classes.map((item) => ({ value: idOf(item), label: item.name }))}
                   value={form.classIds}
-                  onChange={(e) => setForm({ ...form, classIds: multiSelectValues(e) })}
-                >
-                  {classes.map((item) => (
-                    <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
-                  ))}
-                </select>
+                  onChange={(classIds) => setForm({ ...form, classIds })}
+                  emptyText="No classes"
+                />
               </Field>
               <div className="grid gap-2 sm:grid-cols-2">
                 <Field label="Search students">
                   <input className={fieldClass} value={studentQuery} onChange={(e) => setStudentQuery(e.target.value)} placeholder="Name, admission no, mobile…" />
                 </Field>
-                <Field label={`Students (${form.studentIds.length} selected)`}>
-                  <select
-                    multiple
-                    size={6}
-                    className={fieldClass}
+                <Field label="Students">
+                  <MultiCheckDropdown
+                    label="Select students"
+                    options={filteredStudents.map((item) => ({
+                      value: idOf(item),
+                      label: `${studentName(item)} (${item.studentId || "—"}) · ${item.classId?.name || "—"}`,
+                    }))}
                     value={form.studentIds}
-                    onChange={(e) => setForm({ ...form, studentIds: multiSelectValues(e) })}
-                  >
-                    {filteredStudents.map((item) => (
-                      <option key={idOf(item)} value={idOf(item)}>
-                        {studentName(item)} ({item.studentId || "—"}) · {item.classId?.name || "—"}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(studentIds) => setForm({ ...form, studentIds })}
+                    emptyText="No students match"
+                  />
                 </Field>
               </div>
             </div>
