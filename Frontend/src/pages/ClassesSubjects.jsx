@@ -36,6 +36,14 @@ export default function ClassesSubjects() {
   const [rosterMonitor, setRosterMonitor] = useState(null);
   const [assignPanelOpen, setAssignPanelOpen] = useState(false);
   const [assigningStudentId, setAssigningStudentId] = useState(null);
+  // Shift students between sections
+  const [shiftOpen, setShiftOpen] = useState(false);
+  const [shiftFromId, setShiftFromId] = useState("");
+  const [shiftToId, setShiftToId] = useState("");
+  const [shiftAllStudents, setShiftAllStudents] = useState([]);
+  const [shiftSelected, setShiftSelected] = useState([]);
+  const [shiftLoading, setShiftLoading] = useState(false);
+  const [shifting, setShifting] = useState(false);
   const [rollNoOpen, setRollNoOpen] = useState(false);
   const [rollNoSection, setRollNoSection] = useState(null);
   const [rollNoStudents, setRollNoStudents] = useState([]);
@@ -209,6 +217,138 @@ export default function ClassesSubjects() {
   const openEditClassModal = (cls) => {
     setEditClassData(cls);
     setEditClassOpen(true);
+  };
+
+  /* ---------------- SHIFT STUDENTS BETWEEN SECTIONS ---------------- */
+
+  const shiftSections = selectedClass ? sectionsForClass(selectedClass) : [];
+  const sectionKey = (d) => String(d?.sectionId?._id || d?.sectionId || "");
+  const shiftFromStudents = shiftAllStudents.filter(
+    (st) => String(st.sectionId?._id || st.sectionId) === shiftFromId,
+  );
+  const shiftToSection = shiftSections.find((d) => sectionKey(d) === shiftToId);
+  const shiftFromSection = shiftSections.find((d) => sectionKey(d) === shiftFromId);
+  const shiftFreeSeats = shiftToSection
+    ? Math.max(
+        (Number(shiftToSection.capacity) || 0) -
+          (Number(shiftToSection.studentCount) || 0),
+        0,
+      )
+    : 0;
+
+  const openShiftModal = async () => {
+    if (!selectedClass) {
+      toast.error("Select a class first.");
+      return;
+    }
+    const secs = sectionsForClass(selectedClass);
+    if (secs.length < 2) {
+      toast.error("At least 2 sections are needed to shift students.");
+      return;
+    }
+    setShiftOpen(true);
+    setShiftFromId(sectionKey(secs[0]));
+    setShiftToId(sectionKey(secs[1]));
+    setShiftSelected([]);
+    setShiftAllStudents([]);
+    setShiftLoading(true);
+    try {
+      const res = await axios.get(`${API}/students`, {
+        params: { classId: selectedClass._id, status: "all", limit: "all" },
+        withCredentials: true,
+      });
+      const all = res.data?.data || res.data || [];
+      setShiftAllStudents(Array.isArray(all) ? all : []);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to load students.");
+    } finally {
+      setShiftLoading(false);
+    }
+  };
+
+  const toggleShiftStudent = (id) => {
+    setShiftSelected((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const moveShiftStudents = async () => {
+    if (shifting) return;
+    if (!shiftFromId || !shiftToId) {
+      toast.error("Select both sections.");
+      return;
+    }
+    if (shiftFromId === shiftToId) {
+      toast.error("Choose two different sections.");
+      return;
+    }
+    if (shiftSelected.length === 0) {
+      toast.error("Select at least one student.");
+      return;
+    }
+    if (shiftSelected.length > shiftFreeSeats) {
+      toast.error(
+        `Only ${shiftFreeSeats} seat(s) free in ${shiftToSection?.sectionName || "the target section"}.`,
+      );
+      return;
+    }
+    setShifting(true);
+    let moved = 0;
+    let failed = 0;
+    let lastError = "";
+    for (const id of shiftSelected) {
+      try {
+        await axios.put(
+          `${API}/students/${id}`,
+          { sectionId: shiftToId },
+          { withCredentials: true },
+        );
+        moved += 1;
+      } catch (err) {
+        failed += 1;
+        lastError = err?.response?.data?.message || "Failed";
+      }
+    }
+    if (moved > 0) {
+      setClasses((prev) =>
+        prev.map((c) => {
+          if (c._id !== selectedClass._id) return c;
+          return {
+            ...c,
+            details: (c.details || []).map((d) => {
+              const key = String(d.sectionId?._id || d.sectionId);
+              if (key === shiftFromId)
+                return {
+                  ...d,
+                  studentCount: Math.max(
+                    0,
+                    (Number(d.studentCount) || 0) - moved,
+                  ),
+                };
+              if (key === shiftToId)
+                return {
+                  ...d,
+                  studentCount: (Number(d.studentCount) || 0) + moved,
+                };
+              return d;
+            }),
+          };
+        }),
+      );
+      setShiftAllStudents((prev) =>
+        prev.map((st) =>
+          shiftSelected.includes(st._id) ? { ...st, sectionId: shiftToId } : st,
+        ),
+      );
+      notifyAcademicDataChanged();
+    }
+    setShiftSelected([]);
+    if (moved > 0) toast.success(`${moved} student(s) shifted successfully.`);
+    if (failed > 0)
+      toast.error(
+        `${failed} student(s) could not be shifted${lastError ? `: ${lastError}` : "."}`,
+      );
+    setShifting(false);
   };
 
   const openAssignStreamModal = () => {
@@ -569,23 +709,33 @@ export default function ClassesSubjects() {
                   {sectionsForClass(selectedClass).length} Sec ({sectionsForClass(selectedClass).map((d) => d.sectionName).join(", ") || "—"})
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (!selectedClass) {
-                    toast.error("Select a class first.");
-                    return;
-                  }
-                  setNewSectionNames("");
-                  setNewSectionCapacity(40);
-                  setNewSectionRoom("");
-                  setNewSectionOpen(true);
-                }}
-                className="px-3 py-1.5 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer text-[11px]"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
-                <span>Add Section(s)</span>
-              </button>
+              <div className="flex flex-col items-end gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!selectedClass) {
+                      toast.error("Select a class first.");
+                      return;
+                    }
+                    setNewSectionNames("");
+                    setNewSectionCapacity(40);
+                    setNewSectionRoom("");
+                    setNewSectionOpen(true);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer text-[11px]"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+                  <span>Add Section(s)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openShiftModal}
+                  className="px-3 py-1.5 rounded-lg border border-[#4834b8] bg-white hover:bg-indigo-50 text-[#4834b8] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer text-[11px]"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3 4 7l4 4"></path><path d="M4 7h16"></path><path d="m16 21 4-4-4-4"></path><path d="M20 17H4"></path></svg>
+                  <span>Shift Students</span>
+                </button>
+              </div>
             </div>
           </div>
           {selectedClass && Number(selectedClass.unassignedStudentCount) > 0 && (
@@ -1296,6 +1446,136 @@ export default function ClassesSubjects() {
                 </tbody>
               </table>
             )}
+          </div>
+        </div>
+      </div>
+    )}
+    {shiftOpen && (
+      <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl w-full max-w-2xl shadow-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Shift Students Between Sections
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {selectedClass?.name} · Move students from one section to another
+              </p>
+            </div>
+            <button type="button" onClick={() => setShiftOpen(false)} className="text-slate-400 hover:text-slate-600">✕</button>
+          </div>
+          <div className="p-5 space-y-4 max-h-[60vh] overflow-y-auto">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">From Section</label>
+                <select
+                  value={shiftFromId}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setShiftFromId(next);
+                    setShiftSelected([]);
+                    if (next === shiftToId) {
+                      const other = shiftSections.find(
+                        (d) => sectionKey(d) !== next,
+                      );
+                      setShiftToId(other ? sectionKey(other) : "");
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+                >
+                  {shiftSections.map((d) => (
+                    <option key={sectionKey(d)} value={sectionKey(d)}>
+                      Section {d.sectionName} ({Number(d.studentCount) || 0} students)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">To Section</label>
+                <select
+                  value={shiftToId}
+                  onChange={(e) => setShiftToId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+                >
+                  {shiftSections
+                    .filter((d) => sectionKey(d) !== shiftFromId)
+                    .map((d) => (
+                      <option key={sectionKey(d)} value={sectionKey(d)}>
+                        Section {d.sectionName} ({Number(d.studentCount) || 0}/{d.capacity || 0})
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="text-slate-500">
+                {shiftFromSection?.sectionName || "From"} → {shiftToSection?.sectionName || "To"} · {shiftFreeSeats} seat(s) free in target
+              </span>
+              {shiftFromStudents.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setShiftSelected(
+                      shiftSelected.length === shiftFromStudents.length
+                        ? []
+                        : shiftFromStudents.map((st) => st._id),
+                    )
+                  }
+                  className="font-semibold text-[#4834b8] hover:underline"
+                >
+                  {shiftSelected.length === shiftFromStudents.length ? "Clear all" : "Select all"}
+                </button>
+              )}
+            </div>
+
+            {shiftLoading ? (
+              <p className="text-sm text-slate-400 text-center py-6">Loading students…</p>
+            ) : shiftFromStudents.length === 0 ? (
+              <p className="text-sm text-slate-400 text-center py-6">No students in this section.</p>
+            ) : (
+              <div className="space-y-1.5">
+                {shiftFromStudents.map((st) => {
+                  const checked = shiftSelected.includes(st._id);
+                  return (
+                    <label
+                      key={st._id}
+                      className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${checked ? "border-indigo-300 bg-indigo-50/60" : "border-slate-200 hover:bg-slate-50"}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleShiftStudent(st._id)}
+                        className="w-4 h-4 accent-indigo-500"
+                      />
+                      <span className="text-xs font-medium text-slate-800 truncate">
+                        {`${st.firstName || ""} ${st.lastName || ""}`.trim() || "Unnamed"}
+                      </span>
+                      <span className="text-[11px] text-slate-400 truncate">
+                        {st.studentId || "—"} · Roll {st.rollNo || "—"}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <div className="px-5 py-3 border-t border-slate-200 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShiftOpen(false)}
+              className="px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={moveShiftStudents}
+              disabled={shifting || shiftSelected.length === 0}
+              className="px-3 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold"
+            >
+              {shifting ? "Moving…" : `Move ${shiftSelected.length || ""} Student(s)`}
+            </button>
           </div>
         </div>
       </div>
