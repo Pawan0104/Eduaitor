@@ -306,6 +306,7 @@ const emptyForm = {
   studentType: "Day Scholar",
   feeBatch: "New",
   transport: "",
+  transportStopId: "",
   useTransport: false,
   selectedOptionalFees: [],
   busFeeFrequency: "annually",
@@ -766,9 +767,11 @@ const StudentManagement = () => {
   const [sections, setSections] = useState([]);
 
   const [feeStructure, setFeeStructure] = useState([]);
+  const [feeSource, setFeeSource] = useState("existing");
   const [feeEditMode, setFeeEditMode] = useState(false);
   const [feeEdits, setFeeEdits] = useState({});
   const [transportRoutes, setTransportRoutes] = useState([]);
+  const [feeTransportRoutes, setFeeTransportRoutes] = useState([]);
   const [freqFilter, setFreqFilter] = useState("annually");
 
   // Admin-customisable admission form (Admission Form Builder).
@@ -1131,13 +1134,16 @@ const StudentManagement = () => {
       try {
         // Keep Transport & GPS Fleet in sync with Transport Master first, so
         // routes created there are available to the admission form.
+        let feeRoutes = [];
         try {
-          await axios.get(`${API}/fee-pro/transport/routes`, {
+          const feeRes = await axios.get(`${API}/fee-pro/transport/routes`, {
             withCredentials: true,
           });
+          feeRoutes = feeRes.data?.data || [];
         } catch {
           // Admission still works with the existing transport list.
         }
+        setFeeTransportRoutes(feeRoutes);
         const res = await axios.get(`${API}/transport/routes`, {
           withCredentials: true,
         });
@@ -1197,15 +1203,22 @@ const StudentManagement = () => {
     if (!form.classId) return;
 
     const fetchFeeStructure = async () => {
+      let useModified = false;
       try {
         const settingRes = await axios.get(
           `${API}/fee-pro/admission-setting`,
           { withCredentials: true },
         );
-        const useModified = Boolean(
+        useModified = Boolean(
           settingRes?.data?.data?.useModifiedFeeForAdmission,
         );
+      } catch {
+        // If the setting cannot be read, keep using the existing fee system.
+        useModified = false;
+      }
+      setFeeSource(useModified ? "modified" : "existing");
 
+      try {
         if (useModified) {
           const { data } = await axios.get(
             `${API}/fee-pro/structure-for-class`,
@@ -1651,6 +1664,7 @@ const StudentManagement = () => {
           studentType: student.studentType || "",
           feeBatch: student.feeBatch === "Old" ? "Old" : "New",
           transport: student.transport?._id || student.transport || "",
+          transportStopId: "",
           useTransport: Boolean(student.transport),
           selectedOptionalFees: Array.isArray(student.selectedOptionalFees)
             ? student.selectedOptionalFees.map(String)
@@ -1801,6 +1815,7 @@ const StudentManagement = () => {
         guardianMobile: "",
         guardianRelation: "",
       }),
+      ...(name === "transport" && { transportStopId: "" }),
       ...(name === "classId" && {
         sectionId: "",
         streamId: streamsForClass(nextValue).some(
@@ -1815,6 +1830,7 @@ const StudentManagement = () => {
           : "",
         optionalSubjectIds: [],
         transport: "",
+        transportStopId: "",
         useTransport: false,
         selectedOptionalFees: [],
         busFeeFrequency: "annually",
@@ -2249,6 +2265,15 @@ const StudentManagement = () => {
 
       if (require && form.useTransport && !form.transport) {
         errors.push("Transport route required when bus service is selected");
+      }
+
+      if (require && form.useTransport && form.transport) {
+        const feeRoute = feeTransportRoutes.find(
+          (route) => String(route.legacyRouteId) === String(form.transport),
+        );
+        if (feeRoute && !form.transportStopId) {
+          errors.push("Transport stop required to calculate the transport fee");
+        }
       }
 
       if (
@@ -3431,6 +3456,48 @@ const StudentManagement = () => {
                               Transport not applicable for hostellers.
                             </p>
                           )}
+                          {(() => {
+                            const feeRoute = feeTransportRoutes.find(
+                              (route) =>
+                                String(route.legacyRouteId) ===
+                                String(form.transport),
+                            );
+                            if (!feeRoute) return null;
+                            const stops = (feeRoute.stops || []).filter(
+                              (stop) => stop.active,
+                            );
+                            const selectedStop = stops.find(
+                              (stop) =>
+                                String(stop._id) === String(form.transportStopId),
+                            );
+                            return (
+                              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                                <Select
+                                  label="Pickup / Drop Stop"
+                                  name="transportStopId"
+                                  value={form.transportStopId || ""}
+                                  options={stops.map((stop) => ({
+                                    label: `${stop.name} – ₹${(Number(stop.monthlyFeePaise || 0) / 100).toLocaleString("en-IN")}/month`,
+                                    value: stop._id,
+                                  }))}
+                                  onChange={handleChange}
+                                  error={errors.transportStopId}
+                                />
+                                <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
+                                  Monthly transport fee:{" "}
+                                  <strong>
+                                    ₹
+                                    {(Number(selectedStop?.monthlyFeePaise || 0) / 100).toLocaleString("en-IN")}
+                                  </strong>
+                                  {stops.length === 0 && (
+                                    <div className="mt-0.5 text-[11px]">
+                                      No active stops on this route. Add them in Transport Master.
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
 
@@ -3633,10 +3700,30 @@ const StudentManagement = () => {
                   {sectionKey === "builtin_6" && (
                     <div className="grid gap-4">
                       {feeStructure.length === 0 && form.classId && (
-                        <div className="text-sm text-[rgb(var(--text))]">
-                          No published matching Fee Management (New)
-                          structure found for this class; totals are not a
-                          paid ₹0
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                          <p className="font-semibold">
+                            No published matching{" "}
+                            {feeSource === "modified"
+                              ? "Modified Fee Management"
+                              : "Fee Management (New)"}{" "}
+                            structure found for this class.
+                          </p>
+                          <p className="mt-0.5">
+                            Totals are not a paid ₹0. Create and publish a structure to load fee heads here.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate(
+                                feeSource === "modified"
+                                  ? "/school/modified-fee-management?tab=structures"
+                                  : "/school/fee-management-new?tab=configuration&screen=structure",
+                              )
+                            }
+                            className="mt-2 cursor-pointer rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                          >
+                            Open fee structure configuration
+                          </button>
                         </div>
                       )}
 

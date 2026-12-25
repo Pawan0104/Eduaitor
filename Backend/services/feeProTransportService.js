@@ -916,6 +916,22 @@ export async function assignStudentTransport(req, body = {}) {
   return { transport: result.row, generatedPaise: result.total };
 }
 
+/** Assign transport from the admission form's operational route id. */
+export async function assignStudentTransportByLegacyRoute(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const legacyRouteId = objectId(body.legacyRouteId, "legacyRouteId");
+  const route = await FeeProTransportRoute.findOne({
+    schoolId,
+    legacyRouteId,
+  })
+    .select("_id")
+    .lean();
+  if (!route) {
+    throw badRequest("This transport route is not linked to Transport Master");
+  }
+  return assignStudentTransport(req, { ...body, routeId: String(route._id) });
+}
+
 export async function changeStudentTransport(req, body = {}) {
   const schoolId = schoolIdFromReq(req);
   const year = academicYearFromReq(req);

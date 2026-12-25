@@ -22,6 +22,7 @@ import {
   assignStudents as assignFeeProStudents,
   getStructureForClass,
 } from "../services/feeProService.js";
+import { assignStudentTransportByLegacyRoute } from "../services/feeProTransportService.js";
 import { schoolAllowsEntranceExam } from "../utils/registration.js";
 import {
   parsePagination,
@@ -559,6 +560,8 @@ export const createStudent = async (req, res) => {
       req.body?.feeCustomAdjustments,
     );
     delete safeBody.feeCustomAdjustments;
+    const transportStopId = String(req.body?.transportStopId || "").trim();
+    delete safeBody.transportStopId;
     normalizeStudentFeeFields(safeBody);
 
     const idErrors = sanitizeStudentObjectIds(safeBody);
@@ -1165,6 +1168,7 @@ export const createStudent = async (req, res) => {
             structureId: String(structure.id),
             studentIds: [String(student._id)],
             customAdjustments: feeCustomAdjustments,
+            skipServiceTypes: transportStopId ? ["transport"] : [],
           });
         })
         .catch((feeErr) => {
@@ -1176,6 +1180,18 @@ export const createStudent = async (req, res) => {
         customAdjustments: feeCustomAdjustments,
       }).catch((groupErr) => {
         console.error("student-group auto assignment after create failed:", groupErr);
+      });
+    }
+
+    if (feeSource?.feeSettings?.useModifiedFeeForAdmission && transportStopId && student.transport) {
+      assignStudentTransportByLegacyRoute(req, {
+        studentId: String(student._id),
+        legacyRouteId: String(student.transport),
+        stopId: transportStopId,
+        effectiveFrom: new Date().toISOString().slice(0, 10),
+        reason: "Admission transport",
+      }).catch((transportErr) => {
+        console.error("fee-pro transport assignment after create failed:", transportErr);
       });
     }
 

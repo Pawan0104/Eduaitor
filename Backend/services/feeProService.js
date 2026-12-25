@@ -657,13 +657,20 @@ export async function assignStudents(req, body = {}) {
       reason: String(entry?.reason || "Admission fee breakdown edited").slice(0, 300),
     });
   }
-  const assignedLines = structure.lines.map((line) => ({
-    ...line,
-    amountPaise: Math.max(
-      0,
-      Number(line.amountPaise) + (adjustmentByHead.get(String(line.headId)) || 0),
-    ),
-  }));
+  const assignedLines = structure.lines
+    .filter(
+      (line) =>
+        !new Set(
+          (Array.isArray(body.skipServiceTypes) ? body.skipServiceTypes : []).map(String),
+        ).has(String(line.serviceType || "none")),
+    )
+    .map((line) => ({
+      ...line,
+      amountPaise: Math.max(
+        0,
+        Number(line.amountPaise) + (adjustmentByHead.get(String(line.headId)) || 0),
+      ),
+    }));
   const assignedTotal = assignedLines.reduce(
     (sum, line) => sum + Number(line.amountPaise || 0),
     0,
@@ -711,6 +718,15 @@ export async function assignStudents(req, body = {}) {
         name: studentLabel(student),
         admissionNumber: student.studentId || "",
         status: "already_assigned",
+      });
+      continue;
+    }
+    if (assignedTotal <= 0) {
+      results.push({
+        studentId: student._id,
+        name: studentLabel(student),
+        admissionNumber: student.studentId || "",
+        status: "no_applicable_heads",
       });
       continue;
     }
