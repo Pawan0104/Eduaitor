@@ -19,6 +19,7 @@ const TABS = [
   { key: "payment-history", label: "Payment History" },
   { key: "dues-list", label: "Dues" },
   { key: "defaulters", label: "Defaulters" },
+  { key: "late-fee", label: "Late Fee" },
   { key: "transport-master", label: "Transport Master" },
   { key: "transport-assign", label: "Assign Transport" },
   { key: "ledger", label: "Student Ledger" },
@@ -2906,6 +2907,270 @@ function TransportAssignTab({ meta }) {
   );
 }
 
+/* ── Late fee ────────────────────────────────────────────────── */
+function LateFeeTab({ meta }) {
+  const [form, setForm] = useState({
+    enabled: false,
+    effectiveFrom: "",
+    graceDays: "0",
+    method: "FIXED_ONCE",
+    fixedRupees: "",
+    perDayRupees: "",
+    percentage: "",
+    maxRupees: "",
+    minRupees: "",
+    repeatFrequency: "none",
+    partialEligible: true,
+    transportEligible: false,
+    hostelEligible: false,
+    otherEligible: true,
+    headIds: [],
+  });
+  const [assessments, setAssessments] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [waiveTarget, setWaiveTarget] = useState(null);
+  const [waiveAmount, setWaiveAmount] = useState("");
+  const [waiveReason, setWaiveReason] = useState("");
+
+  const loadAssessments = useCallback(async () => {
+    try {
+      setAssessments(await request("get", "/late-fee/assessments"));
+    } catch (error) {
+      toast.error(error.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    request("get", "/late-fee-policy")
+      .then((policy) =>
+        setForm({
+          enabled: Boolean(policy.enabled),
+          effectiveFrom: policy.effectiveFrom
+            ? String(policy.effectiveFrom).slice(0, 10)
+            : "",
+          graceDays: String(policy.graceDays ?? 0),
+          method: policy.method || "FIXED_ONCE",
+          fixedRupees: policy.fixedPaise ? String(policy.fixedPaise / 100) : "",
+          perDayRupees: policy.perDayPaise ? String(policy.perDayPaise / 100) : "",
+          percentage: policy.percentageBasisPoints
+            ? String(policy.percentageBasisPoints / 100)
+            : "",
+          maxRupees: policy.maxPaise ? String(policy.maxPaise / 100) : "",
+          minRupees: policy.minPaise ? String(policy.minPaise / 100) : "",
+          repeatFrequency: policy.repeatFrequency || "none",
+          partialEligible: policy.partialEligible !== false,
+          transportEligible: Boolean(policy.transportEligible),
+          hostelEligible: Boolean(policy.hostelEligible),
+          otherEligible: policy.otherEligible !== false,
+          headIds: (policy.headIds || []).map(String),
+        }),
+      )
+      .catch((error) => toast.error(error.message));
+    loadAssessments();
+  }, [loadAssessments]);
+
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await request("put", "/late-fee-policy", {
+        data: {
+          enabled: form.enabled,
+          effectiveFrom: form.effectiveFrom || undefined,
+          graceDays: Number(form.graceDays) || 0,
+          method: form.method,
+          fixedPaise: toPaise(form.fixedRupees),
+          perDayPaise: toPaise(form.perDayRupees),
+          percentageBasisPoints: Math.round(Number(form.percentage || 0) * 100),
+          maxPaise: toPaise(form.maxRupees),
+          minPaise: toPaise(form.minRupees),
+          repeatFrequency: form.repeatFrequency,
+          partialEligible: form.partialEligible,
+          transportEligible: form.transportEligible,
+          hostelEligible: form.hostelEligible,
+          otherEligible: form.otherEligible,
+          headIds: form.headIds,
+        },
+      });
+      toast.success("Late fee policy saved");
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const assess = async () => {
+    setBusy(true);
+    try {
+      const result = await request("post", "/late-fee/assess");
+      toast.success(`${result.assessed} installment(s) assessed`);
+      await loadAssessments();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const waive = async () => {
+    if (!waiveTarget) return;
+    try {
+      await request("post", `/late-fee/assessments/${idOf(waiveTarget)}/waive`, {
+        data: { amountPaise: toPaise(waiveAmount), reason: waiveReason },
+      });
+      toast.success("Late fee waived");
+      setWaiveTarget(null);
+      setWaiveAmount("");
+      setWaiveReason("");
+      await loadAssessments();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  const amountField = (label, key, placeholder) => (
+    <Field label={label}>
+      <input
+        className={fieldClass}
+        inputMode="decimal"
+        value={form[key]}
+        placeholder={placeholder}
+        onChange={(event) => set(key, event.target.value)}
+      />
+    </Field>
+  );
+
+  return (
+    <div className="space-y-3">
+      <Card
+        title="Late Fee Policy"
+        description="One policy per school and academic session. Applied after the due date and grace period."
+        actions={<Button onClick={save} disabled={busy}>{busy ? "Saving…" : "Save policy"}</Button>}
+      >
+        <label className="mb-3 flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-[rgb(var(--text))]">
+          <input type="checkbox" className="h-3.5 w-3.5 accent-indigo-500" checked={form.enabled} onChange={(event) => set("enabled", event.target.checked)} />
+          Enable late fee
+        </label>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="Effective from">
+            <input type="date" className={fieldClass} value={form.effectiveFrom} onChange={(event) => set("effectiveFrom", event.target.value)} />
+          </Field>
+          <Field label="Grace period (days)">
+            <input className={fieldClass} inputMode="numeric" value={form.graceDays} onChange={(event) => set("graceDays", event.target.value)} />
+          </Field>
+          <Field label="Calculation method">
+            <select className={fieldClass} value={form.method} onChange={(event) => set("method", event.target.value)}>
+              <option value="FIXED_ONCE">Fixed once</option>
+              <option value="PER_DAY">Per day</option>
+              <option value="PERCENTAGE">Percentage</option>
+            </select>
+          </Field>
+          <Field label="Repeat frequency">
+            <select className={fieldClass} value={form.repeatFrequency} onChange={(event) => set("repeatFrequency", event.target.value)}>
+              <option value="none">None (assess once)</option>
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+            </select>
+          </Field>
+          {form.method === "FIXED_ONCE" && amountField("Fixed late fee (₹)", "fixedRupees", "e.g. 100")}
+          {form.method === "PER_DAY" && amountField("Per-day late fee (₹)", "perDayRupees", "e.g. 10")}
+          {form.method === "PERCENTAGE" && amountField("Percentage rate (%)", "percentage", "e.g. 2")}
+          {amountField("Maximum late fee (₹, 0 = no limit)", "maxRupees", "e.g. 500")}
+          {amountField("Minimum late fee (₹)", "minRupees", "e.g. 0")}
+        </div>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            ["partialEligible", "Partial payments eligible"],
+            ["transportEligible", "Transport fee eligible"],
+            ["hostelEligible", "Hostel fee eligible"],
+            ["otherEligible", "Other fee heads eligible"],
+          ].map(([key, label]) => (
+            <label key={key} className="flex cursor-pointer items-center gap-2 text-[11px] text-[rgb(var(--text))]">
+              <input type="checkbox" className="h-3.5 w-3.5 accent-indigo-500" checked={Boolean(form[key])} onChange={(event) => set(key, event.target.checked)} />
+              {label}
+            </label>
+          ))}
+        </div>
+      </Card>
+
+      <Card title="Applicable fee heads" description="Leave empty to apply to every eligible head.">
+        <MultiCheckDropdown
+          label="Select fee heads"
+          options={(meta.heads || []).map((head) => ({ value: idOf(head), label: head.name }))}
+          value={form.headIds}
+          onChange={(headIds) => set("headIds", headIds)}
+          emptyText="No fee heads"
+        />
+      </Card>
+
+      <Card
+        title={`Late fee assessments (${assessments.length})`}
+        description="Assessed late fees are added to the installment payable amount. Only the school admin can waive them."
+        actions={<Button onClick={assess} disabled={busy}>{busy ? "Working…" : "Assess late fees now"}</Button>}
+      >
+        <Table headers={["Student", "Head / Installment", "Due date", "Assessed", "Waived", "Collected", "Status", "Action"]} empty="No late fee assessments yet.">
+          {assessments.map((row) => {
+            const remaining = Math.max(0, Number(row.amountPaise || 0) - Number(row.waivedPaise || 0) - Number(row.collectedPaise || 0));
+            return (
+              <tr key={idOf(row)}>
+                <td className="px-3 py-2 font-semibold">{studentText(meta, row.studentId)}</td>
+                <td className="px-3 py-2">{row.installment?.headName || "Fee"} · {row.installment?.label || ""}</td>
+                <td className="px-3 py-2">{shortDate(row.installment?.dueDate)}</td>
+                <td className="px-3 py-2">{inr(row.amountPaise)}</td>
+                <td className="px-3 py-2">{inr(row.waivedPaise)}</td>
+                <td className="px-3 py-2">{inr(row.collectedPaise)}</td>
+                <td className="px-3 py-2 capitalize">{String(row.status || "").replace(/_/g, " ")}</td>
+                <td className="px-3 py-2">
+                  <Button
+                    variant="ghost"
+                    disabled={remaining <= 0}
+                    onClick={() => {
+                      setWaiveTarget(row);
+                      setWaiveAmount(String(remaining / 100));
+                      setWaiveReason("");
+                    }}
+                  >
+                    Waive
+                  </Button>
+                </td>
+              </tr>
+            );
+          })}
+        </Table>
+      </Card>
+
+      {waiveTarget && (
+        <div className="fixed inset-0 z-[9000] flex items-start justify-center overflow-y-auto bg-black/50 p-4" onClick={() => setWaiveTarget(null)}>
+          <div className="mt-10 w-full max-w-md rounded-2xl bg-[rgb(var(--surface))] p-4 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-[rgb(var(--border))] pb-2">
+              <h3 className="text-sm font-bold text-[rgb(var(--text))]">Waive late fee</h3>
+              <button type="button" onClick={() => setWaiveTarget(null)} className="cursor-pointer rounded-lg border border-[rgb(var(--border))] px-2 py-1 text-[11px] font-bold text-[rgb(var(--text-muted))]">✕</button>
+            </div>
+            <p className="mt-2 text-[11px] text-[rgb(var(--text-muted))]">
+              {studentText(meta, waiveTarget.studentId)} · assessed {inr(waiveTarget.amountPaise)}
+            </p>
+            <div className="mt-2 space-y-2">
+              <Field label="Waiver amount (₹)">
+                <input className={fieldClass} inputMode="decimal" value={waiveAmount} onChange={(event) => setWaiveAmount(event.target.value)} />
+              </Field>
+              <Field label="Reason">
+                <textarea rows={2} className={fieldClass} value={waiveReason} onChange={(event) => setWaiveReason(event.target.value)} />
+              </Field>
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setWaiveTarget(null)}>Cancel</Button>
+              <Button onClick={waive}>Confirm waiver</Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ── Reports ──────────────────────────────────────────────────── */
 function ReportsTab({ meta }) {
   const [type, setType] = useState("daily");
@@ -3118,6 +3383,7 @@ export default function ModifiedFeeManagement() {
               {tab === "payment-history" && <PaymentHistoryTab meta={meta} />}
               {tab === "dues-list" && <DuesListTab meta={meta} />}
               {tab === "defaulters" && <DefaultersTab meta={meta} />}
+            {tab === "late-fee" && <LateFeeTab meta={meta} />}
               {tab === "transport-master" && <TransportMasterTab />}
               {tab === "transport-assign" && <TransportAssignTab meta={meta} />}
               {tab === "ledger" && <LedgerTab meta={meta} />}

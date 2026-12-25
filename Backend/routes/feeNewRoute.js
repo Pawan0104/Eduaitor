@@ -40,7 +40,6 @@ import {
   getFeeNewDiscountApproval,
   getFeeStudentGroupSettings,
   getLedger,
-  getLateFeePolicy,
   getMeta,
   getReceipt,
   getReports,
@@ -76,7 +75,6 @@ import {
   updateEnrollment,
   updateGroup,
   updateHead,
-  updateLateFeePolicy,
   updatePaymentModes,
   updatePlan,
   updateStructure,
@@ -102,8 +100,6 @@ router.post("/demo/seed", requireFeePermission("configure"), seedFeeNewDemoData)
 /** Meta / dropdowns (school scoped, sanitized). */
 router.get("/meta", getMeta);
 router.put("/settings/payment-modes", requireFeePermission("configure"), updatePaymentModes);
-router.get("/late-fee-policy", getLateFeePolicy);
-router.put("/late-fee-policy", requireFeePermission("configure"), updateLateFeePolicy);
 
 /** Masters: categories. */
 router.get("/categories", listCategories);

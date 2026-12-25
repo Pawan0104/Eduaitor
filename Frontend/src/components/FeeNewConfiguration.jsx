@@ -4,7 +4,6 @@ import { Archive, Eye, Pencil, Plus, RotateCcw, Send, Trash2 } from "lucide-reac
 import { feeNewApi } from "../lib/feeNewApi";
 import { useFeeNewList } from "../lib/feeNewHooks";
 import FeeNewStudentGroups from "./FeeNewStudentGroups";
-import FeeNewLateFeeSettings from "./FeeNewLateFeeSettings";
 import {
   feeNewFieldClass,
   FeeNewButton,
@@ -1711,8 +1710,6 @@ export default function FeeNewConfiguration({ screen, meta, session, refreshMeta
       return <PaymentModesScreen meta={meta} refreshMeta={refreshMeta} />;
     case "heads":
       return <HeadsScreen meta={meta} refreshMeta={refreshMeta} />;
-    case "late-fee":
-      return <FeeNewLateFeeSettings meta={meta} />;
     case "structure":
       return <StructureScreen meta={meta} session={session} refreshMeta={refreshMeta} />;
     case "student-groups":

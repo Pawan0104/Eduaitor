@@ -22,6 +22,11 @@ import {
   headsList,
   headsUpdate,
   installmentsList,
+  lateFeeAssess,
+  lateFeeAssessmentsList,
+  lateFeePolicyGet,
+  lateFeePolicySet,
+  lateFeeWaive,
   ledgerList,
   meta,
   structuresReactivate,
@@ -103,6 +108,13 @@ router.post("/refunds", refundsCreate);
 router.post("/refunds/:id/review", refundsReview);
 
 router.get("/reports", reportsGet);
+
+/* Late fee policy, assessment and waiver */
+router.get("/late-fee-policy", lateFeePolicyGet);
+router.put("/late-fee-policy", lateFeePolicySet);
+router.post("/late-fee/assess", lateFeeAssess);
+router.get("/late-fee/assessments", lateFeeAssessmentsList);
+router.post("/late-fee/assessments/:id/waive", lateFeeWaive);
 
 /* Transport Master + student transport assignment */
 router.get("/transport/routes", transportRoutesList);

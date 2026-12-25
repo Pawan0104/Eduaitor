@@ -15,6 +15,8 @@ import {
   FeeProCounter,
   FeeProHead,
   FeeProInstallment,
+  FeeProLateFeeAssessment,
+  FeeProLateFeePolicy,
   FeeProLedger,
   FeeProRefund,
   FeeProStructure,
@@ -150,6 +152,12 @@ const dueDateFor = (year, index, frequency, dueDay) => {
 
 const lateFeeFor = (installment, asOf = new Date()) => {
   if (!installment || installment.status === "cancelled") return 0;
+  const waived = Number(installment.lateFeeWaivedPaise || 0);
+  const paid = Number(installment.lateFeePaidPaise || 0);
+  // Late Fee policy assessments are stored on the installment and take
+  // precedence over the line-level rules.
+  const assessed = Number(installment.lateFeeAssessedPaise || 0);
+  if (assessed > 0) return Math.max(0, assessed - waived - paid);
   const dueDate = new Date(installment.dueDate);
   if (Number.isNaN(dueDate.getTime())) return 0;
   const graceMs = (Number(installment.graceDays) || 0) * DAY_MS;
@@ -165,7 +173,7 @@ const lateFeeFor = (installment, asOf = new Date()) => {
   if (Number(installment.lateFeeMaxPaise) > 0) {
     fee = Math.min(fee, Number(installment.lateFeeMaxPaise));
   }
-  return Math.max(0, fee - Number(installment.lateFeeWaivedPaise || 0) - Number(installment.lateFeePaidPaise || 0));
+  return Math.max(0, fee - waived - paid);
 };
 
 const installmentOutstanding = (installment, asOf = new Date()) =>
@@ -969,10 +977,19 @@ export async function collectFee(req, body = {}) {
             installmentId: allocation.installmentId,
             studentId,
             amountPaise: allocation.amountPaise,
+            basePaise: allocation.baseAmount,
+            lateFeePaise: allocation.lateAmount,
           },
         ],
         { session },
       );
+      if (allocation.lateAmount > 0) {
+        await FeeProLateFeeAssessment.updateOne(
+          { schoolId, academicYear: year, installmentId: allocation.installmentId },
+          { $inc: { collectedPaise: allocation.lateAmount } },
+          { session },
+        );
+      }
     }
 
     const ledgerRows = [
@@ -1578,4 +1595,274 @@ export async function getStructureForClass(req, query = {}) {
     })),
     totalPaise: structure.totalPaise,
   };
+}
+
+/* ── Late fee policy & assessments ─────────────────────────────── */
+const LATE_FEE_DEFAULTS = {
+  enabled: false,
+  effectiveFrom: null,
+  headIds: [],
+  graceDays: 0,
+  method: "FIXED_ONCE",
+  fixedPaise: 0,
+  perDayPaise: 0,
+  percentageBasisPoints: 0,
+  maxPaise: 0,
+  minPaise: 0,
+  repeatFrequency: "none",
+  partialEligible: true,
+  transportEligible: false,
+  hostelEligible: false,
+  otherEligible: true,
+};
+
+export async function getLateFeePolicy(req) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const doc = await FeeProLateFeePolicy.findOne({
+    schoolId,
+    academicYear: year,
+  }).lean();
+  return doc || { ...LATE_FEE_DEFAULTS, academicYear: year };
+}
+
+export async function setLateFeePolicy(req, body = {}) {
+  if (!["school_admin", "staff_admin"].includes(req?.user?.role)) {
+    throw forbidden("You cannot change the late fee policy");
+  }
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const method = allowed(
+    body.method,
+    ["FIXED_ONCE", "PER_DAY", "PERCENTAGE"],
+    "late fee method",
+    "FIXED_ONCE",
+  );
+  const fixedPaise = money(body.fixedPaise ?? 0, "fixed late fee");
+  const perDayPaise = money(body.perDayPaise ?? 0, "per-day late fee");
+  const maxPaise = money(body.maxPaise ?? 0, "maximum late fee");
+  const minPaise = money(body.minPaise ?? 0, "minimum late fee");
+  const percentageBasisPoints = Math.max(
+    0,
+    Math.min(10000, Math.round(Number(body.percentageBasisPoints) || 0)),
+  );
+  if (maxPaise > 0 && minPaise > maxPaise) {
+    throw badRequest("Minimum late fee cannot exceed the maximum");
+  }
+  if (method === "FIXED_ONCE" && fixedPaise <= 0) {
+    throw badRequest("Enter a fixed late fee amount");
+  }
+  if (method === "PER_DAY" && perDayPaise <= 0) {
+    throw badRequest("Enter a per-day late fee amount");
+  }
+  if (method === "PERCENTAGE" && percentageBasisPoints <= 0) {
+    throw badRequest("Enter a percentage rate for the late fee");
+  }
+  const headIds = [...new Set((Array.isArray(body.headIds) ? body.headIds : [])
+    .filter(Boolean)
+    .map((value) => String(objectId(value, "fee head"))))].map((id) => new mongoose.Types.ObjectId(id));
+  if (headIds.length) {
+    const owned = await FeeProHead.countDocuments({ schoolId, _id: { $in: headIds } });
+    if (owned !== headIds.length) throw badRequest("Invalid fee head in late fee policy");
+  }
+  const effectiveFrom = body.effectiveFrom ? new Date(body.effectiveFrom) : new Date();
+  if (Number.isNaN(effectiveFrom.getTime())) throw badRequest("Invalid effective date");
+
+  const doc = await FeeProLateFeePolicy.findOneAndUpdate(
+    { schoolId, academicYear: year },
+    {
+      $set: {
+        enabled: Boolean(body.enabled),
+        effectiveFrom,
+        headIds,
+        graceDays: Math.max(0, Math.min(365, Number(body.graceDays) || 0)),
+        method,
+        fixedPaise,
+        perDayPaise,
+        percentageBasisPoints,
+        maxPaise,
+        minPaise,
+        repeatFrequency: allowed(
+          body.repeatFrequency,
+          ["none", "daily", "weekly", "monthly"],
+          "repeat frequency",
+          "none",
+        ),
+        partialEligible: body.partialEligible !== false,
+        transportEligible: Boolean(body.transportEligible),
+        hostelEligible: Boolean(body.hostelEligible),
+        otherEligible: body.otherEligible !== false,
+        updatedBy: actorFromReq(req),
+      },
+    },
+    { new: true, upsert: true, setDefaultsOnInsert: true },
+  );
+  await audit(req, "late_fee_policy_updated", "FeeProLateFeePolicy", doc._id, `${doc.enabled ? "Enabled" : "Disabled"} · ${doc.method} · grace ${doc.graceDays}`);
+  return doc;
+}
+
+export async function assessLateFees(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const policy = await FeeProLateFeePolicy.findOne({ schoolId, academicYear: year });
+  if (!policy || !policy.enabled) throw badRequest("Enable the late fee policy first");
+  const now = body.asOf ? new Date(body.asOf) : new Date();
+  if (Number.isNaN(now.getTime())) throw badRequest("Invalid assessment date");
+
+  const filter = { schoolId, academicYear: year, status: { $ne: "cancelled" } };
+  if (body.studentId) filter.studentId = objectId(body.studentId, "studentId");
+  if (body.assignmentId) filter.assignmentId = objectId(body.assignmentId, "assignmentId");
+  const installments = await FeeProInstallment.find(filter);
+  const heads = await FeeProHead.find({
+    schoolId,
+    _id: { $in: installments.map((row) => row.headId) },
+  })
+    .select("serviceType")
+    .lean();
+  const headType = new Map(heads.map((head) => [String(head._id), head.serviceType || "none"]));
+  const policyHeadIds = new Set((policy.headIds || []).map(String));
+
+  let assessed = 0;
+  let increased = 0;
+  let skipped = 0;
+  let totalAssessedPaise = 0;
+
+  for (const installment of installments) {
+    if (installment.status === "paid") continue;
+    const headId = String(installment.headId);
+    if (policyHeadIds.size && !policyHeadIds.has(headId)) { skipped += 1; continue; }
+    const serviceType = headType.get(headId) || "none";
+    if (serviceType === "transport" && !policy.transportEligible) { skipped += 1; continue; }
+    if (serviceType === "hostel" && !policy.hostelEligible) { skipped += 1; continue; }
+    if (!["transport", "hostel"].includes(serviceType) && !policy.otherEligible) { skipped += 1; continue; }
+    const paid = Number(installment.paidPaise || 0);
+    if (paid > 0 && !policy.partialEligible) { skipped += 1; continue; }
+    const principal = Math.max(
+      0,
+      Number(installment.amountPaise || 0) -
+        Number(installment.concessionPaise || 0) -
+        paid +
+        Number(installment.refundedPaise || 0),
+    );
+    if (principal <= 0) continue;
+    const dueDate = new Date(installment.dueDate);
+    if (policy.effectiveFrom && dueDate < new Date(policy.effectiveFrom)) continue;
+    const overdueDays =
+      Math.floor((now.getTime() - dueDate.getTime()) / DAY_MS) -
+      Number(policy.graceDays || 0);
+    if (!Number.isFinite(overdueDays) || overdueDays <= 0) continue;
+
+    const multiplier =
+      policy.repeatFrequency === "daily"
+        ? overdueDays
+        : policy.repeatFrequency === "weekly"
+          ? Math.ceil(overdueDays / 7)
+          : policy.repeatFrequency === "monthly"
+            ? Math.ceil(overdueDays / 30)
+            : 1;
+    let amount = 0;
+    if (policy.method === "PER_DAY") {
+      amount = overdueDays * Number(policy.perDayPaise || 0);
+    } else if (policy.method === "PERCENTAGE") {
+      amount =
+        Math.round((principal * Number(policy.percentageBasisPoints || 0)) / 10000) *
+        multiplier;
+    } else {
+      amount = Number(policy.fixedPaise || 0) * multiplier;
+    }
+    if (Number(policy.maxPaise) > 0) amount = Math.min(amount, Number(policy.maxPaise));
+    if (Number(policy.minPaise) > 0) amount = Math.max(amount, Number(policy.minPaise));
+    if (amount <= 0) continue;
+
+    const existing = await FeeProLateFeeAssessment.findOne({
+      schoolId,
+      academicYear: year,
+      installmentId: installment._id,
+      policyId: policy._id,
+    }).lean();
+    const previous = Number(existing?.amountPaise || 0);
+    if (amount <= previous) { skipped += 1; continue; }
+
+    await FeeProLateFeeAssessment.findOneAndUpdate(
+      { schoolId, academicYear: year, installmentId: installment._id, policyId: policy._id },
+      {
+        $set: { studentId: installment.studentId, amountPaise: amount, lastComputedAt: now },
+        $setOnInsert: { assessedAt: now },
+      },
+      { upsert: true, new: true },
+    );
+    if (amount > Number(installment.lateFeeAssessedPaise || 0)) {
+      await FeeProInstallment.updateOne(
+        { _id: installment._id, schoolId },
+        { $set: { lateFeeAssessedPaise: amount } },
+      );
+    }
+    assessed += 1;
+    increased += amount - previous;
+    totalAssessedPaise += amount - previous;
+  }
+
+  await audit(req, "late_fees_assessed", "FeeProLateFeeAssessment", policy._id, `${assessed} installment(s), ${totalAssessedPaise} paise assessed`);
+  return { assessed, increased, skipped, totalAssessedPaise, policyId: policy._id };
+}
+
+export async function listLateFeeAssessments(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const filter = { schoolId };
+  if (query.studentId) filter.studentId = objectId(query.studentId, "studentId");
+  if (query.status) filter.status = query.status;
+  const rows = await FeeProLateFeeAssessment.find(filter)
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .lean();
+  const installments = await FeeProInstallment.find({
+    schoolId,
+    _id: { $in: rows.map((row) => row.installmentId) },
+  })
+    .select("headName label dueDate amountPaise paidPaise lateFeeAssessedPaise lateFeeWaivedPaise lateFeePaidPaise status")
+    .lean();
+  const byId = new Map(installments.map((row) => [String(row._id), row]));
+  return rows.map((row) => ({
+    ...row,
+    installment: byId.get(String(row.installmentId)) || null,
+  }));
+}
+
+export async function waiveLateFee(req, id, body = {}) {
+  // Only the school admin can waive; accountants keep collection rights only.
+  if (req?.user?.role !== "school_admin") {
+    throw forbidden("Only the school admin can approve a late fee waiver");
+  }
+  const schoolId = schoolIdFromReq(req);
+  const reason = requiredString(body.reason, "waiver reason", 300);
+  const assessment = await FeeProLateFeeAssessment.findOne({
+    _id: objectId(id, "assessmentId"),
+    schoolId,
+  });
+  if (!assessment) throw notFound("Late fee assessment not found");
+  const remaining = Math.max(
+    0,
+    Number(assessment.amountPaise || 0) -
+      Number(assessment.waivedPaise || 0) -
+      Number(assessment.collectedPaise || 0),
+  );
+  if (remaining <= 0) throw badRequest("There is no late fee left to waive");
+  const requested = body.amountPaise !== undefined ? money(body.amountPaise, "waiver amount") : remaining;
+  if (requested <= 0 || requested > remaining) {
+    throw badRequest("Waiver amount must be between 1 and the remaining late fee");
+  }
+  assessment.waivedPaise = Number(assessment.waivedPaise || 0) + requested;
+  assessment.status =
+    Number(assessment.waivedPaise) + Number(assessment.collectedPaise || 0) >= Number(assessment.amountPaise)
+      ? "waived"
+      : "partially_waived";
+  assessment.waivedBy = actorFromReq(req);
+  assessment.waiverReason = reason;
+  await assessment.save();
+  await FeeProInstallment.updateOne(
+    { _id: assessment.installmentId, schoolId },
+    { $inc: { lateFeeWaivedPaise: requested } },
+  );
+  await audit(req, "late_fee_waived", "FeeProLateFeeAssessment", assessment._id, `${requested} paise: ${reason}`);
+  return assessment;
 }

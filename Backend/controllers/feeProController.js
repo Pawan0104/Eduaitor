@@ -6,6 +6,7 @@ import {
   FeeProError,
   applyAdvance,
   archiveStructure,
+  assessLateFees,
   assignStudents,
   collectFee,
   createConcession,
@@ -16,10 +17,12 @@ import {
   deleteStructure,
   getDashboard,
   getLedger,
+  getLateFeePolicy,
   getMeta,
   getAdmissionFeeSetting,
   getStructureForClass,
   setAdmissionFeeSetting,
+  setLateFeePolicy,
   getReceipt,
   getReport,
   getStudentFeeSummary,
@@ -27,6 +30,7 @@ import {
   listConcessions,
   listHeads,
   listInstallments,
+  listLateFeeAssessments,
   listRefunds,
   listStructures,
   listTransactions,
@@ -36,6 +40,7 @@ import {
   reviewRefund,
   updateHead,
   updateStructure,
+  waiveLateFee,
 } from "../services/feeProService.js";
 
 const asyncHandler = (fn) => (req, res, next) =>
@@ -95,3 +100,9 @@ export const refundsList = asyncHandler(async (req, res) => ok(res, await listRe
 
 export const reportsGet = asyncHandler(async (req, res) => ok(res, await getReport(req, req.query)));
 export const advanceApply = asyncHandler(async (req, res) => ok(res, await applyAdvance(req, req.body || {}), "Advance applied"));
+
+export const lateFeePolicyGet = asyncHandler(async (req, res) => ok(res, await getLateFeePolicy(req)));
+export const lateFeePolicySet = asyncHandler(async (req, res) => ok(res, await setLateFeePolicy(req, req.body || {}), "Late fee policy saved"));
+export const lateFeeAssess = asyncHandler(async (req, res) => ok(res, await assessLateFees(req, req.body || {}), "Late fees assessed"));
+export const lateFeeAssessmentsList = asyncHandler(async (req, res) => ok(res, await listLateFeeAssessments(req, req.query)));
+export const lateFeeWaive = asyncHandler(async (req, res) => ok(res, await waiveLateFee(req, req.params.id, req.body || {}), "Late fee waived"));

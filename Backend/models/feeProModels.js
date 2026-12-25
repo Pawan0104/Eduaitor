@@ -205,6 +205,8 @@ const feeProInstallmentSchema = new Schema(
     refundedPaise: { type: Number, default: 0, min: 0 },
     lateFeePaidPaise: { type: Number, default: 0, min: 0 },
     lateFeeWaivedPaise: { type: Number, default: 0, min: 0 },
+    /** Late fee assessed by the Late Fee policy (0 = use the line rules). */
+    lateFeeAssessedPaise: { type: Number, default: 0, min: 0 },
     status: { type: String, enum: STATUS.installment, default: "pending" },
   },
   { timestamps: true },
@@ -278,6 +280,9 @@ const feeProAllocationSchema = new Schema(
     },
     studentId: { type: Schema.Types.ObjectId, ref: "Student", required: true },
     amountPaise: { type: Number, required: true, min: 0 },
+    /** Split of amountPaise so receipts can show the late fee separately. */
+    basePaise: { type: Number, default: 0, min: 0 },
+    lateFeePaise: { type: Number, default: 0, min: 0 },
     status: {
       type: String,
       enum: ["active", "reversed"],
@@ -407,8 +412,85 @@ feeProCounterSchema.statics.nextReceipt = async function (
   return doc.seq;
 };
 
+const feeProLateFeePolicySchema = new Schema(
+  {
+    schoolId,
+    academicYear: { type: String, required: true, trim: true },
+    enabled: { type: Boolean, default: false },
+    effectiveFrom: { type: Date, default: Date.now },
+    headIds: [{ type: Schema.Types.ObjectId, ref: "FeeProHead" }],
+    graceDays: { type: Number, min: 0, max: 365, default: 0 },
+    method: {
+      type: String,
+      enum: ["FIXED_ONCE", "PER_DAY", "PERCENTAGE"],
+      default: "FIXED_ONCE",
+    },
+    fixedPaise: { type: Number, min: 0, default: 0 },
+    perDayPaise: { type: Number, min: 0, default: 0 },
+    percentageBasisPoints: { type: Number, min: 0, max: 10000, default: 0 },
+    maxPaise: { type: Number, min: 0, default: 0 },
+    minPaise: { type: Number, min: 0, default: 0 },
+    repeatFrequency: {
+      type: String,
+      enum: ["none", "daily", "weekly", "monthly"],
+      default: "none",
+    },
+    partialEligible: { type: Boolean, default: true },
+    transportEligible: { type: Boolean, default: false },
+    hostelEligible: { type: Boolean, default: false },
+    otherEligible: { type: Boolean, default: true },
+    updatedBy: { type: Object, default: null },
+  },
+  { timestamps: true },
+);
+feeProLateFeePolicySchema.index(
+  { schoolId: 1, academicYear: 1 },
+  { unique: true },
+);
+
+const feeProLateFeeAssessmentSchema = new Schema(
+  {
+    schoolId,
+    academicYear: { type: String, required: true, trim: true },
+    installmentId: {
+      type: Schema.Types.ObjectId,
+      ref: "FeeProInstallment",
+      required: true,
+    },
+    studentId: { type: Schema.Types.ObjectId, ref: "Student", required: true },
+    policyId: {
+      type: Schema.Types.ObjectId,
+      ref: "FeeProLateFeePolicy",
+      required: true,
+    },
+    amountPaise: { type: Number, default: 0, min: 0 },
+    waivedPaise: { type: Number, default: 0, min: 0 },
+    collectedPaise: { type: Number, default: 0, min: 0 },
+    status: {
+      type: String,
+      enum: ["assessed", "partially_waived", "waived"],
+      default: "assessed",
+    },
+    assessedAt: { type: Date, default: Date.now },
+    lastComputedAt: { type: Date, default: Date.now },
+    waivedBy: { type: Object, default: null },
+    waiverReason: { type: String, trim: true, default: "" },
+  },
+  { timestamps: true },
+);
+feeProLateFeeAssessmentSchema.index(
+  { schoolId: 1, academicYear: 1, installmentId: 1, policyId: 1 },
+  { unique: true },
+);
+
 export const FeeProHead =
   mongoose.models.FeeProHead || mongoose.model("FeeProHead", feeProHeadSchema);
+export const FeeProLateFeePolicy =
+  mongoose.models.FeeProLateFeePolicy ||
+  mongoose.model("FeeProLateFeePolicy", feeProLateFeePolicySchema);
+export const FeeProLateFeeAssessment =
+  mongoose.models.FeeProLateFeeAssessment ||
+  mongoose.model("FeeProLateFeeAssessment", feeProLateFeeAssessmentSchema);
 export const FeeProStructure =
   mongoose.models.FeeProStructure ||
   mongoose.model("FeeProStructure", feeProStructureSchema);
