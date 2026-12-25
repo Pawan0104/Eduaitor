@@ -318,12 +318,13 @@ const emptyLine = () => ({ headId: "", amountRupees: "", frequency: "yearly" });
 function StructuresTab({ meta }) {
   const [rows, setRows] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [studentQuery, setStudentQuery] = useState("");
   const [form, setForm] = useState({
     name: "",
     targetType: "class",
-    classId: "",
-    sectionId: "",
-    studentId: "",
+    classIds: [],
+    sectionIds: [],
+    studentIds: [],
     lines: [emptyLine()],
   });
   const heads = meta.heads || [];
@@ -343,7 +344,23 @@ function StructuresTab({ meta }) {
   }, [load]);
 
   const totalPaise = form.lines.reduce((sum, line) => sum + toPaise(line.amountRupees), 0);
-  const classSections = sections.filter((section) => idOf(section.classId) === form.classId);
+  const selectedClassSet = new Set(form.classIds);
+  const classSections = sections.filter(
+    (section) => !form.classIds.length || selectedClassSet.has(idOf(section.classId)),
+  );
+  const filteredStudents = useMemo(() => {
+    const term = studentQuery.trim().toLowerCase();
+    const list = term
+      ? students.filter((row) =>
+          [studentName(row), row.studentId, row.fatherMobile, row.classId?.name]
+            .filter(Boolean)
+            .some((value) => String(value).toLowerCase().includes(term)),
+        )
+      : students;
+    return list.slice(0, 300);
+  }, [students, studentQuery]);
+  const multiSelectValues = (event) =>
+    [...event.target.selectedOptions].map((option) => option.value);
 
   const updateLine = (index, patch) =>
     setForm((current) => ({
@@ -353,30 +370,71 @@ function StructuresTab({ meta }) {
 
   const submit = async (event) => {
     event.preventDefault();
-    if (!form.lines.some((line) => line.headId && toPaise(line.amountRupees) > 0)) {
+    const lines = form.lines
+      .filter((line) => line.headId && toPaise(line.amountRupees) > 0)
+      .map((line) => ({
+        headId: line.headId,
+        amountPaise: toPaise(line.amountRupees),
+        frequency: line.frequency,
+      }));
+    if (!lines.length) {
       toast.error("Add at least one fee head with an amount");
       return;
     }
+
+    let targets = [];
+    if (form.targetType === "class") {
+      targets = form.classIds.map((id) => ({
+        classId: id,
+        label: classes.find((row) => idOf(row) === id)?.name || "",
+      }));
+    } else if (form.targetType === "section") {
+      targets = form.sectionIds.map((id) => {
+        const section = sections.find((row) => idOf(row) === id);
+        const classId = idOf(section?.classId);
+        const className = classes.find((row) => idOf(row) === classId)?.name || "";
+        return { sectionId: id, classId, label: `${className} – ${section?.name || ""}` };
+      });
+    } else {
+      targets = form.studentIds.map((id) => {
+        const student = students.find((row) => idOf(row) === id);
+        return {
+          studentId: id,
+          label: `${studentName(student)} (${student?.studentId || "—"})`,
+        };
+      });
+    }
+    if (!targets.length) {
+      toast.error(
+        form.targetType === "class"
+          ? "Select at least one class"
+          : form.targetType === "section"
+            ? "Select at least one section"
+            : "Select at least one student",
+      );
+      return;
+    }
+
     setBusy(true);
     try {
-      await request("post", "/structures", {
-        data: {
-          name: form.name,
-          targetType: form.targetType,
-          classId: form.classId || undefined,
-          sectionId: form.sectionId || undefined,
-          studentId: form.studentId || undefined,
-          lines: form.lines
-            .filter((line) => line.headId && toPaise(line.amountRupees) > 0)
-            .map((line) => ({
-              headId: line.headId,
-              amountPaise: toPaise(line.amountRupees),
-              frequency: line.frequency,
-            })),
-        },
-      });
-      toast.success("Fee structure created as draft");
-      setForm({ name: "", targetType: "class", classId: "", sectionId: "", studentId: "", lines: [emptyLine()] });
+      for (const target of targets) {
+        await request("post", "/structures", {
+          data: {
+            name:
+              targets.length > 1
+                ? `${form.name} – ${target.label}`.slice(0, 160)
+                : form.name,
+            targetType: form.targetType,
+            classId: target.classId || undefined,
+            sectionId: target.sectionId || undefined,
+            studentId: target.studentId || undefined,
+            lines,
+          },
+        });
+      }
+      toast.success(`${targets.length} fee structure(s) created as draft`);
+      setForm({ name: "", targetType: "class", classIds: [], sectionIds: [], studentIds: [], lines: [emptyLine()] });
+      setStudentQuery("");
       await load();
     } catch (error) {
       toast.error(error.message);
@@ -399,48 +457,112 @@ function StructuresTab({ meta }) {
     <div className="space-y-3">
       <Card title="Create fee structure" description={`Academic session ${meta.academicYear || ""} · total ${inr(totalPaise)}`}>
         <form onSubmit={submit} className="space-y-3">
-          <div className="grid gap-2 sm:grid-cols-4">
+          <div className="grid gap-2 sm:grid-cols-2">
             <Field label="Structure name">
               <input className={fieldClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Class 5 – 2026-27" required />
             </Field>
             <Field label="Target">
-              <select className={fieldClass} value={form.targetType} onChange={(e) => setForm({ ...form, targetType: e.target.value })}>
+              <select
+                className={fieldClass}
+                value={form.targetType}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    targetType: e.target.value,
+                    classIds: [],
+                    sectionIds: [],
+                    studentIds: [],
+                  })
+                }
+              >
                 <option value="class">Class</option>
                 <option value="section">Section</option>
                 <option value="student">Student</option>
               </select>
             </Field>
-            {form.targetType !== "student" && (
-              <Field label="Class">
-                <select className={fieldClass} value={form.classId} onChange={(e) => setForm({ ...form, classId: e.target.value, sectionId: "" })} required>
-                  <option value="">Select class</option>
+          </div>
+
+          {form.targetType === "class" && (
+            <Field label={`Classes (${form.classIds.length} selected)`}>
+              <select
+                multiple
+                size={6}
+                className={fieldClass}
+                value={form.classIds}
+                onChange={(e) => setForm({ ...form, classIds: multiSelectValues(e) })}
+              >
+                {classes.map((item) => (
+                  <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
+                ))}
+              </select>
+            </Field>
+          )}
+
+          {form.targetType === "section" && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field label="Filter classes (optional)">
+                <select
+                  multiple
+                  size={6}
+                  className={fieldClass}
+                  value={form.classIds}
+                  onChange={(e) => {
+                    const classIds = multiSelectValues(e);
+                    setForm({
+                      ...form,
+                      classIds,
+                      sectionIds: form.sectionIds.filter((id) => {
+                        const section = sections.find((row) => idOf(row) === id);
+                        return !classIds.length || classIds.includes(idOf(section?.classId));
+                      }),
+                    });
+                  }}
+                >
                   {classes.map((item) => (
                     <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
                   ))}
                 </select>
               </Field>
-            )}
-            {form.targetType === "section" && (
-              <Field label="Section">
-                <select className={fieldClass} value={form.sectionId} onChange={(e) => setForm({ ...form, sectionId: e.target.value })} required>
-                  <option value="">Select section</option>
+              <Field label={`Sections (${form.sectionIds.length} selected)`}>
+                <select
+                  multiple
+                  size={6}
+                  className={fieldClass}
+                  value={form.sectionIds}
+                  onChange={(e) => setForm({ ...form, sectionIds: multiSelectValues(e) })}
+                >
                   {classSections.map((item) => (
-                    <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
+                    <option key={idOf(item)} value={idOf(item)}>
+                      {classes.find((row) => idOf(row) === idOf(item.classId))?.name || "Class"} – {item.name}
+                    </option>
                   ))}
                 </select>
               </Field>
-            )}
-            {form.targetType === "student" && (
-              <Field label="Student">
-                <select className={fieldClass} value={form.studentId} onChange={(e) => setForm({ ...form, studentId: e.target.value })} required>
-                  <option value="">Select student</option>
-                  {students.slice(0, 500).map((item) => (
-                    <option key={idOf(item)} value={idOf(item)}>{studentName(item)} ({item.studentId || "—"})</option>
+            </div>
+          )}
+
+          {form.targetType === "student" && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field label="Search students">
+                <input className={fieldClass} value={studentQuery} onChange={(e) => setStudentQuery(e.target.value)} placeholder="Name, admission no, mobile…" />
+              </Field>
+              <Field label={`Students (${form.studentIds.length} selected)`}>
+                <select
+                  multiple
+                  size={6}
+                  className={fieldClass}
+                  value={form.studentIds}
+                  onChange={(e) => setForm({ ...form, studentIds: multiSelectValues(e) })}
+                >
+                  {filteredStudents.map((item) => (
+                    <option key={idOf(item)} value={idOf(item)}>
+                      {studentName(item)} ({item.studentId || "—"}) · {item.classId?.name || "—"}
+                    </option>
                   ))}
                 </select>
               </Field>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="space-y-2">
             {form.lines.map((line, index) => (
