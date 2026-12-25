@@ -1,4 +1,5 @@
 import { Children, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "react-toastify";
 import api from "../config/axios";
 import FeeNewPrint from "../components/FeeNewPrint";
@@ -141,6 +142,11 @@ function Button({ children, variant = "primary", className = "", ...props }) {
  * Collapsed multi-select: a button that opens a checkbox list, so long
  * class/section/student lists do not take over the form.
  */
+/**
+ * Collapsed multi-select: a button that opens a checkbox list, so long
+ * class/section/student lists do not take over the form. The panel renders in
+ * a portal with fixed positioning so no parent can clip or hide it.
+ */
 function MultiCheckDropdown({
   label,
   options = [],
@@ -148,34 +154,117 @@ function MultiCheckDropdown({
   onChange,
   emptyText = "No options",
   maxHeight = "max-h-60",
+  single = false,
 }) {
   const [open, setOpen] = useState(false);
+  const [panelStyle, setPanelStyle] = useState(null);
   const boxRef = useRef(null);
+  const panelRef = useRef(null);
+
+  const toggleOpen = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const rect = boxRef.current?.getBoundingClientRect();
+    if (rect) {
+      setPanelStyle({
+        top: rect.bottom + 4,
+        left: rect.left,
+        width: Math.max(rect.width, 220),
+      });
+    }
+    setOpen(true);
+  };
 
   useEffect(() => {
     if (!open) return undefined;
     const onPointerDown = (event) => {
-      if (boxRef.current && !boxRef.current.contains(event.target)) setOpen(false);
+      if (boxRef.current?.contains(event.target)) return;
+      if (panelRef.current?.contains(event.target)) return;
+      setOpen(false);
     };
     const onKeyDown = (event) => {
       if (event.key === "Escape") setOpen(false);
     };
+    const closeOnMove = () => setOpen(false);
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", closeOnMove, true);
+    window.addEventListener("resize", closeOnMove);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", closeOnMove, true);
+      window.removeEventListener("resize", closeOnMove);
     };
   }, [open]);
 
-  const toggle = (id) =>
+  const toggle = (id) => {
+    if (single) {
+      onChange(value.includes(id) ? [] : [id]);
+      setOpen(false);
+      return;
+    }
     onChange(value.includes(id) ? value.filter((item) => item !== id) : [...value, id]);
+  };
+
+  const panel =
+    open && panelStyle ? (
+      <div
+        ref={panelRef}
+        style={{
+          position: "fixed",
+          top: panelStyle.top,
+          left: panelStyle.left,
+          width: panelStyle.width,
+          zIndex: 9999,
+        }}
+        className={`overflow-y-auto rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-1.5 shadow-2xl ${maxHeight}`}
+      >
+        {options.length === 0 ? (
+          <p className="px-2 py-3 text-[11px] text-[rgb(var(--text-muted))]">{emptyText}</p>
+        ) : (
+          options.map((option) => (
+            <label
+              key={option.value}
+              className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[11px] text-[rgb(var(--text))] hover:bg-[rgb(var(--bg))]"
+            >
+              <input
+                type={single ? "radio" : "checkbox"}
+                className="h-3.5 w-3.5 accent-indigo-500"
+                checked={value.includes(option.value)}
+                onChange={() => toggle(option.value)}
+              />
+              <span className="truncate">{option.label}</span>
+            </label>
+          ))
+        )}
+        {options.length > 0 && !single && (
+          <div className="mt-1 flex items-center justify-between border-t border-[rgb(var(--border))] px-1 pt-1.5 text-[10px] font-semibold text-[#4834b8]">
+            <button type="button" onClick={() => onChange(options.map((option) => option.value))}>
+              Select all
+            </button>
+            <button type="button" onClick={() => onChange([])}>
+              Clear
+            </button>
+          </div>
+        )}
+        {single && value.length > 0 && (
+          <div className="mt-1 border-t border-[rgb(var(--border))] px-1 pt-1.5 text-[10px] font-semibold text-[#4834b8]">
+            <button type="button" onClick={() => { onChange([]); setOpen(false); }}>
+              Clear selection
+            </button>
+          </div>
+        )}
+      </div>
+    ) : null;
 
   return (
     <div className="relative" ref={boxRef}>
       <button
         type="button"
-        onClick={() => setOpen((current) => !current)}
+        onClick={toggleOpen}
         className={`${fieldClass} flex items-center justify-between gap-2 text-left`}
       >
         <span className="truncate">
@@ -184,40 +273,7 @@ function MultiCheckDropdown({
         </span>
         <span className="shrink-0 text-[10px] text-[rgb(var(--text-muted))]">▾</span>
       </button>
-      {open && (
-        <div
-          className={`absolute z-30 mt-1 w-full overflow-y-auto rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-1.5 shadow-xl ${maxHeight}`}
-        >
-          {options.length === 0 ? (
-            <p className="px-2 py-3 text-[11px] text-[rgb(var(--text-muted))]">{emptyText}</p>
-          ) : (
-            options.map((option) => (
-              <label
-                key={option.value}
-                className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[11px] text-[rgb(var(--text))] hover:bg-[rgb(var(--bg))]"
-              >
-                <input
-                  type="checkbox"
-                  className="h-3.5 w-3.5 accent-indigo-500"
-                  checked={value.includes(option.value)}
-                  onChange={() => toggle(option.value)}
-                />
-                <span className="truncate">{option.label}</span>
-              </label>
-            ))
-          )}
-          {options.length > 0 && (
-            <div className="mt-1 flex items-center justify-between border-t border-[rgb(var(--border))] px-1 pt-1.5 text-[10px] font-semibold text-[#4834b8]">
-              <button type="button" onClick={() => onChange(options.map((option) => option.value))}>
-                Select all
-              </button>
-              <button type="button" onClick={() => onChange([])}>
-                Clear
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      {panel ? createPortal(panel, document.body) : null}
     </div>
   );
 }
@@ -1373,14 +1429,17 @@ function AssignTab({ meta }) {
       <Card title="Assign fees to students" description="Assigns the published structure to every matching active student and generates installments.">
         <div className="flex flex-wrap items-end gap-2">
           <Field label="Published structure" className="min-w-[260px] flex-1">
-            <select className={fieldClass} value={structureId} onChange={(e) => setStructureId(e.target.value)}>
-              <option value="">Select structure</option>
-              {structures.map((row) => (
-                <option key={idOf(row)} value={idOf(row)}>
-                  {row.name} · {inr(row.totalPaise)} · {row.targetType}
-                </option>
-              ))}
-            </select>
+            <MultiCheckDropdown
+              single
+              label={selected ? selected.name : "Select structure"}
+              options={structures.map((row) => ({
+                value: idOf(row),
+                label: `${row.name} · ${inr(row.totalPaise)} · ${row.targetType}`,
+              }))}
+              value={structureId ? [structureId] : []}
+              onChange={(ids) => setStructureId(ids[0] || "")}
+              emptyText="No published fee structures"
+            />
           </Field>
           <Button onClick={assign} disabled={busy}>{busy ? "Assigning…" : "Assign fees"}</Button>
         </div>
