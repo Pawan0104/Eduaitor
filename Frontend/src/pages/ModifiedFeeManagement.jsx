@@ -213,19 +213,36 @@ function MultiCheckDropdown({
   );
 }
 
-function Table({ headers, children, empty }) {
+function Table({ headers, children, empty, sort, onSort }) {
   // Conditional rows render as false/null, so count only real elements.
   const rows = Children.toArray(children);
+  const columns = headers.map((header) =>
+    typeof header === "string" ? { label: header } : header,
+  );
   return (
     <div className="overflow-x-auto rounded-xl border border-[rgb(var(--border))]">
       <table className="w-full text-left text-[11px]">
         <thead className="bg-[rgb(var(--bg))] text-[rgb(var(--text-muted))]">
           <tr>
-            {headers.map((header) => (
-              <th key={header} className="whitespace-nowrap px-3 py-2 font-semibold">
-                {header}
-              </th>
-            ))}
+            {columns.map((column) => {
+              const sortable = Boolean(column.key && onSort);
+              return (
+                <th
+                  key={column.label}
+                  onClick={sortable ? () => onSort(column.key) : undefined}
+                  className={`whitespace-nowrap px-3 py-2 font-semibold ${
+                    sortable ? "cursor-pointer select-none hover:text-[rgb(var(--text))]" : ""
+                  }`}
+                >
+                  {column.label}
+                  {sort && column.key && sort.key === column.key
+                    ? sort.dir === "asc"
+                      ? " ↑"
+                      : " ↓"
+                    : ""}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody className="divide-y divide-[rgb(var(--border))] text-[rgb(var(--text))]">
@@ -237,6 +254,15 @@ function Table({ headers, children, empty }) {
           {empty}
         </p>
       )}
+    </div>
+  );
+}
+
+/** One-line, horizontally scrollable filter strip (never wraps the layout). */
+function FilterBar({ children }) {
+  return (
+    <div className="mb-2 flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 [&>*]:shrink-0">
+      {children}
     </div>
   );
 }
@@ -275,21 +301,50 @@ function DashboardTab({ meta }) {
         if (key === "overdue") {
           filtered = filtered.filter((row) => Number(row.outstandingPaise) > 0 && new Date(row.dueDate) < now);
         }
+        const map = new Map();
+        for (const row of filtered) {
+          const key = String(row.studentId);
+          const current = map.get(key) || {
+            studentId: key,
+            student: studentText(meta, row.studentId),
+            className:
+              meta.classes?.find((item) => idOf(item) === idOf(row.classId))?.name || "",
+            dues: 0,
+            amountPaise: 0,
+            paidPaise: 0,
+            outstandingPaise: 0,
+            heads: new Set(),
+            oldestDue: null,
+          };
+          current.dues += 1;
+          current.amountPaise += Number(row.amountPaise || 0);
+          current.paidPaise += Number(row.paidPaise || 0);
+          current.outstandingPaise += Number(row.outstandingPaise || 0);
+          if (row.headName) current.heads.add(row.headName);
+          if (
+            row.dueDate &&
+            (!current.oldestDue ||
+              new Date(row.dueDate) < new Date(current.oldestDue))
+          ) {
+            current.oldestDue = row.dueDate;
+          }
+          map.set(key, current);
+        }
         setDetail({
           title: label,
           columns: [
             ["student", "Student"],
-            ["headName", "Head"],
-            ["label", "Installment"],
-            ["dueDate", "Due date"],
+            ["className", "Class"],
+            ["dues", "Dues"],
             ["amountPaise", "Amount"],
+            ["paidPaise", "Paid"],
             ["outstandingPaise", "Outstanding"],
-            ["status", "Status"],
+            ["heads", "Fee heads"],
+            ["oldestDue", "Oldest due"],
           ],
-          rows: filtered.map((row) => ({
-            ...row,
-            student: studentText(meta, row.studentId),
-          })),
+          rows: [...map.values()]
+            .map((row) => ({ ...row, heads: [...row.heads].join(", ") }))
+            .sort((a, b) => b.outstandingPaise - a.outstandingPaise),
         });
       } else {
         const rows = await request("get", "/transactions");
@@ -410,7 +465,7 @@ function DashboardTab({ meta }) {
                         <td key={key} className="px-3 py-2">
                           {/_paise$/i.test(key) || key === "amountPaise"
                             ? inr(row[key])
-                            : key === "dueDate" || key === "paymentDate"
+                            : key === "dueDate" || key === "paymentDate" || key === "oldestDue"
                               ? shortDate(row[key])
                               : String(row[key] ?? "—")}
                         </td>
@@ -1648,34 +1703,37 @@ function PaymentHistoryTab({ meta }) {
       <Card
         title="Payment history"
         description="Every settled receipt; reprint any receipt."
-        actions={
-          <div className="flex flex-wrap items-center gap-1.5">
-            <select className={`${fieldClass} w-auto`} value={sortKey} onChange={(event) => setSortKey(event.target.value)}>
-              <option value="paymentDate">Sort: Date</option>
-              <option value="receiptNo">Sort: Receipt</option>
-              <option value="student">Sort: Student</option>
-              <option value="mode">Sort: Mode</option>
-              <option value="amountPaise">Sort: Amount</option>
-              <option value="status">Sort: Status</option>
-            </select>
-            <Button variant="ghost" onClick={() => setSortDir((current) => (current === "asc" ? "desc" : "asc"))}>
-              {sortDir === "asc" ? "↑ Asc" : "↓ Desc"}
-            </Button>
-            <select className={`${fieldClass} w-auto`} value={period} onChange={(event) => setPeriod(event.target.value)}>
-              {PERIOD_OPTIONS.map(([value, label]) => (
-                <option key={value} value={value}>{label}</option>
-              ))}
-            </select>
-            {period === "custom" && (
-              <>
-                <input type="date" className={`${fieldClass} w-auto`} value={from} onChange={(event) => setFrom(event.target.value)} />
-                <input type="date" className={`${fieldClass} w-auto`} value={to} onChange={(event) => setTo(event.target.value)} />
-              </>
-            )}
-          </div>
-        }
       >
-        <Table headers={["Receipt", "Date", "Student", "Mode", "Amount", "Status", "Print"]} empty={loading ? "Loading…" : "No payments match these filters."}>
+        <FilterBar>
+          <select className={`${fieldClass} w-auto`} value={period} onChange={(event) => setPeriod(event.target.value)}>
+            {PERIOD_OPTIONS.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+          {period === "custom" && (
+            <>
+              <input type="date" className={`${fieldClass} w-auto`} value={from} onChange={(event) => setFrom(event.target.value)} />
+              <input type="date" className={`${fieldClass} w-auto`} value={to} onChange={(event) => setTo(event.target.value)} />
+            </>
+          )}
+        </FilterBar>
+        <Table
+          headers={[
+            { label: "Receipt", key: "receiptNo" },
+            { label: "Date", key: "paymentDate" },
+            { label: "Student", key: "student" },
+            { label: "Mode", key: "mode" },
+            { label: "Amount", key: "amountPaise" },
+            { label: "Status", key: "status" },
+            "Print",
+          ]}
+          sort={{ key: sortKey, dir: sortDir }}
+          onSort={(key) => {
+            if (sortKey === key) setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+            else { setSortKey(key); setSortDir("asc"); }
+          }}
+          empty={loading ? "Loading…" : "No payments match these filters."}
+        >
           {visible.map((row) => (
             <tr key={idOf(row)}>
               <td className="px-3 py-2 font-mono">{row.receiptNo}</td>
@@ -1775,10 +1833,11 @@ function DuesListTab({ meta }) {
         title="Dues"
         description="Installment dues with outstanding balances."
       >
-        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+        <FilterBar>
           <select className={`${fieldClass} w-auto`} value={status} onChange={(event) => { setLoading(true); setStatus(event.target.value); }}>
             <option value="">All statuses</option>
             <option value="pending">Pending</option>
+            <option value="upcoming">Upcoming</option>
             <option value="partial">Partial</option>
             <option value="overdue">Overdue</option>
             <option value="paid">Paid</option>
@@ -1801,25 +1860,32 @@ function DuesListTab({ meta }) {
               <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
             ))}
           </select>
-          <select className={`${fieldClass} w-auto`} value={sortKey} onChange={(event) => setSortKey(event.target.value)}>
-            <option value="dueDate">Sort: Due date</option>
-            <option value="student">Sort: Student</option>
-            <option value="amountPaise">Sort: Amount</option>
-            <option value="outstandingPaise">Sort: Outstanding</option>
-            <option value="status">Sort: Status</option>
-          </select>
-          <Button variant="ghost" onClick={() => setSortDir((current) => (current === "asc" ? "desc" : "asc"))}>
-            {sortDir === "asc" ? "↑ Asc" : "↓ Desc"}
-          </Button>
           <Button variant="ghost" onClick={() => { setStatus(""); setPeriod("all"); setFrom(""); setTo(""); setClassId(""); setSortKey("dueDate"); setSortDir("asc"); }}>
             Clear
           </Button>
-        </div>
+        </FilterBar>
         <p className="mb-2 text-[11px] text-[rgb(var(--text-muted))]">
           {filtered.length} due(s) · Outstanding{" "}
           <strong className="text-[rgb(var(--text))]">{inr(totalOutstanding)}</strong>
         </p>
-        <Table headers={["Student", "Head / Label", "Due date", "Amount", "Paid", "Outstanding", "Status", "Invoice"]} empty={loading ? "Loading…" : "No dues match these filters."}>
+        <Table
+          headers={[
+            { label: "Student", key: "student" },
+            { label: "Head / Label", key: "headName" },
+            { label: "Due date", key: "dueDate" },
+            { label: "Amount", key: "amountPaise" },
+            { label: "Paid", key: "paidPaise" },
+            { label: "Outstanding", key: "outstandingPaise" },
+            { label: "Status", key: "status" },
+            "Invoice",
+          ]}
+          sort={{ key: sortKey, dir: sortDir }}
+          onSort={(key) => {
+            if (sortKey === key) setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+            else { setSortKey(key); setSortDir("asc"); }
+          }}
+          empty={loading ? "Loading…" : "No dues match these filters."}
+        >
           {filtered.map((row) => (
             <tr key={idOf(row)}>
               <td className="px-3 py-2 font-semibold">{studentText(meta, row.studentId)}</td>
@@ -1848,7 +1914,8 @@ function DefaultersTab({ meta }) {
   const [loading, setLoading] = useState(true);
   const [printData, setPrintData] = useState(null);
   const [detailGroup, setDetailGroup] = useState(null);
-  const [sortBy, setSortBy] = useState("outstanding_desc");
+  const [sortKey, setSortKey] = useState("outstanding");
+  const [sortDir, setSortDir] = useState("desc");
   useEffect(() => {
     request("get", "/installments")
       .then((all) => setRows(all.filter((row) => Number(row.outstandingPaise) > 0)))
@@ -1869,32 +1936,36 @@ function DefaultersTab({ meta }) {
       map.set(key, current);
     }
     const list = [...map.values()];
-    const name = (group) => studentText(meta, group.studentId);
-    if (sortBy === "name_asc") list.sort((a, b) => name(a).localeCompare(name(b)));
-    else if (sortBy === "name_desc") list.sort((a, b) => name(b).localeCompare(name(a)));
-    else if (sortBy === "outstanding_asc") list.sort((a, b) => a.totalPaise - b.totalPaise);
-    else if (sortBy === "dues_desc") list.sort((a, b) => b.rows.length - a.rows.length);
-    else if (sortBy === "dues_asc") list.sort((a, b) => a.rows.length - b.rows.length);
-    else list.sort((a, b) => b.totalPaise - a.totalPaise);
+    const direction = sortDir === "asc" ? 1 : -1;
+    if (sortKey === "name") {
+      list.sort((a, b) => studentText(meta, a.studentId).localeCompare(studentText(meta, b.studentId)) * direction);
+    } else if (sortKey === "dues") {
+      list.sort((a, b) => (a.rows.length - b.rows.length) * direction);
+    } else {
+      list.sort((a, b) => (a.totalPaise - b.totalPaise) * direction);
+    }
     return list;
-  }, [rows, sortBy, meta]);
+  }, [rows, sortKey, sortDir, meta]);
   return (
     <div className="space-y-3">
       <Card
         title={`Defaulters (${grouped.length})`}
         description="Students with outstanding installment balances. Click a row for full due details."
-        actions={
-          <select className={`${fieldClass} w-auto`} value={sortBy} onChange={(event) => setSortBy(event.target.value)}>
-            <option value="outstanding_desc">Outstanding: high to low</option>
-            <option value="outstanding_asc">Outstanding: low to high</option>
-            <option value="dues_desc">Pending dues: high to low</option>
-            <option value="dues_asc">Pending dues: low to high</option>
-            <option value="name_asc">Name: A to Z</option>
-            <option value="name_desc">Name: Z to A</option>
-          </select>
-        }
       >
-        <Table headers={["Student", "Pending dues", "Outstanding", "Invoice"]} empty={loading ? "Loading…" : "No defaulters."}>
+        <Table
+          headers={[
+            { label: "Student", key: "name" },
+            { label: "Pending dues", key: "dues" },
+            { label: "Outstanding", key: "outstanding" },
+            "Invoice",
+          ]}
+          sort={{ key: sortKey, dir: sortDir }}
+          onSort={(key) => {
+            if (sortKey === key) setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+            else { setSortKey(key); setSortDir(key === "name" ? "asc" : "desc"); }
+          }}
+          empty={loading ? "Loading…" : "No defaulters."}
+        >
           {grouped.map((group) => (
             <tr
               key={group.studentId}

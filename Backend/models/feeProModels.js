@@ -18,7 +18,7 @@ const schoolId = {
 const FREQUENCIES = ["one_time", "monthly", "quarterly", "half_yearly", "yearly"];
 const STATUS = {
   structure: ["Draft", "Published", "Archived"],
-  installment: ["pending", "partial", "paid", "overdue", "cancelled"],
+  installment: ["pending", "upcoming", "partial", "paid", "overdue", "cancelled"],
   transaction: ["settled", "cancelled"],
   approval: ["pending", "approved", "rejected", "cancelled"],
 };

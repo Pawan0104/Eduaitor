@@ -183,8 +183,9 @@ const statusFor = (installment, asOf = new Date()) => {
   if (installment.status === "cancelled") return "cancelled";
   const outstanding = installmentOutstanding(installment, asOf);
   if (outstanding <= 0) return "paid";
-  if (new Date(installment.dueDate).getTime() < asOf.getTime()) return "overdue";
   if (Number(installment.paidPaise || 0) > 0) return "partial";
+  if (new Date(installment.dueDate).getTime() < asOf.getTime()) return "overdue";
+  if (new Date(installment.dueDate).getTime() > asOf.getTime()) return "upcoming";
   return "pending";
 };
 
