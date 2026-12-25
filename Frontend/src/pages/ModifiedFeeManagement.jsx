@@ -1177,35 +1177,110 @@ function PaymentHistoryTab({ meta }) {
   );
 }
 
+const DUE_PERIODS = [
+  ["all", "All due dates"],
+  ["today", "Due today"],
+  ["week", "Due this week"],
+  ["month", "Due this month"],
+  ["next30", "Due in next 30 days"],
+  ["overdue", "Overdue"],
+  ["custom", "Custom range"],
+];
+
 function DuesListTab({ meta }) {
   const [rows, setRows] = useState([]);
   const [status, setStatus] = useState("");
+  const [period, setPeriod] = useState("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [classId, setClassId] = useState("");
   const [loading, setLoading] = useState(true);
   const [printData, setPrintData] = useState(null);
+
   useEffect(() => {
     request("get", "/installments", { params: status ? { status } : {} })
       .then(setRows)
       .catch((error) => toast.error(error.message))
       .finally(() => setLoading(false));
   }, [status]);
+
+  const filtered = useMemo(() => {
+    const now = new Date();
+    const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000 - 1);
+    const weekStart = new Date(dayStart);
+    weekStart.setDate(dayStart.getDate() - ((dayStart.getDay() + 6) % 7));
+    const weekEnd = new Date(weekStart.getTime() + 7 * 24 * 60 * 60 * 1000 - 1);
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+    const next30 = new Date(dayStart.getTime() + 30 * 24 * 60 * 60 * 1000);
+    return rows.filter((row) => {
+      if (classId && idOf(row.classId) !== classId) return false;
+      if (!row.dueDate) return period === "all";
+      const time = new Date(row.dueDate).getTime();
+      if (period === "today") return time >= dayStart.getTime() && time <= dayEnd.getTime();
+      if (period === "week") return time >= weekStart.getTime() && time <= weekEnd.getTime();
+      if (period === "month") return time >= monthStart.getTime() && time <= monthEnd.getTime();
+      if (period === "next30") return time >= dayStart.getTime() && time <= next30.getTime();
+      if (period === "overdue") return time < dayStart.getTime();
+      if (period === "custom") {
+        if (from && time < new Date(from).getTime()) return false;
+        if (to && time > new Date(to).setHours(23, 59, 59, 999)) return false;
+        return true;
+      }
+      return true;
+    });
+  }, [rows, period, from, to, classId]);
+
+  const totalOutstanding = filtered.reduce(
+    (sum, row) => sum + Number(row.outstandingPaise || 0),
+    0,
+  );
+
   return (
     <div className="space-y-3">
       <Card
         title="Dues"
         description="Installment dues with outstanding balances."
         actions={
-          <select className={`${fieldClass} w-auto`} value={status} onChange={(event) => { setLoading(true); setStatus(event.target.value); }}>
-            <option value="">All statuses</option>
-            <option value="pending">Pending</option>
-            <option value="partial">Partial</option>
-            <option value="overdue">Overdue</option>
-            <option value="paid">Paid</option>
-            <option value="cancelled">Cancelled</option>
-          </select>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select className={`${fieldClass} w-auto`} value={status} onChange={(event) => { setLoading(true); setStatus(event.target.value); }}>
+              <option value="">All statuses</option>
+              <option value="pending">Pending</option>
+              <option value="partial">Partial</option>
+              <option value="overdue">Overdue</option>
+              <option value="paid">Paid</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+            <select className={`${fieldClass} w-auto`} value={period} onChange={(event) => setPeriod(event.target.value)}>
+              {DUE_PERIODS.map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+            {period === "custom" && (
+              <>
+                <input type="date" className={`${fieldClass} w-auto`} value={from} onChange={(event) => setFrom(event.target.value)} />
+                <input type="date" className={`${fieldClass} w-auto`} value={to} onChange={(event) => setTo(event.target.value)} />
+              </>
+            )}
+            <select className={`${fieldClass} w-auto`} value={classId} onChange={(event) => setClassId(event.target.value)}>
+              <option value="">All classes</option>
+              {(meta.classes || []).map((item) => (
+                <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
+              ))}
+            </select>
+            <Button variant="ghost" onClick={() => { setStatus(""); setPeriod("all"); setFrom(""); setTo(""); setClassId(""); }}>
+              Clear
+            </Button>
+          </div>
         }
       >
-        <Table headers={["Student", "Head / Label", "Due date", "Amount", "Paid", "Outstanding", "Status", "Invoice"]} empty={loading ? "Loading…" : "No dues match this filter."}>
-          {rows.map((row) => (
+        <p className="mb-2 text-[11px] text-[rgb(var(--text-muted))]">
+          {filtered.length} due(s) · Outstanding{" "}
+          <strong className="text-[rgb(var(--text))]">{inr(totalOutstanding)}</strong>
+        </p>
+        <Table headers={["Student", "Head / Label", "Due date", "Amount", "Paid", "Outstanding", "Status", "Invoice"]} empty={loading ? "Loading…" : "No dues match these filters."}>
+          {filtered.map((row) => (
             <tr key={idOf(row)}>
               <td className="px-3 py-2 font-semibold">{studentText(meta, row.studentId)}</td>
               <td className="px-3 py-2">{row.headName} · {row.label}</td>
