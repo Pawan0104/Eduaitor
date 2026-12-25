@@ -213,7 +213,7 @@ function DashboardTab() {
 /* ── Fee heads ─────────────────────────────────────────────────── */
 function HeadsTab() {
   const [rows, setRows] = useState([]);
-  const [form, setForm] = useState({ name: "", serviceType: "none", collectionType: "Recurring", compulsory: true });
+  const [form, setForm] = useState({ name: "", collectionType: "Recurring", compulsory: true });
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     try {
@@ -232,7 +232,7 @@ function HeadsTab() {
     try {
       await request("post", "/heads", { data: form });
       toast.success("Fee head created");
-      setForm({ name: "", serviceType: "none", collectionType: "Recurring", compulsory: true });
+      setForm({ name: "", collectionType: "Recurring", compulsory: true });
       await load();
     } catch (error) {
       toast.error(error.message);
@@ -262,16 +262,9 @@ function HeadsTab() {
   return (
     <div className="space-y-3">
       <Card title="Create fee head" description="Heads belong to this school only.">
-        <form onSubmit={submit} className="grid gap-2 sm:grid-cols-4">
+        <form onSubmit={submit} className="grid gap-2 sm:grid-cols-3">
           <Field label="Name">
             <input className={fieldClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Tuition Fee" required />
-          </Field>
-          <Field label="Service">
-            <select className={fieldClass} value={form.serviceType} onChange={(e) => setForm({ ...form, serviceType: e.target.value })}>
-              <option value="none">None</option>
-              <option value="transport">Transport</option>
-              <option value="hostel">Hostel</option>
-            </select>
           </Field>
           <Field label="Type">
             <select className={fieldClass} value={form.collectionType} onChange={(e) => setForm({ ...form, collectionType: e.target.value })}>
@@ -382,13 +375,35 @@ function StructuresTab({ meta }) {
       return;
     }
 
-    let targets = [];
+    // One structure covers every selected class; no per-class duplicates.
     if (form.targetType === "class") {
-      targets = form.classIds.map((id) => ({
-        classId: id,
-        label: classes.find((row) => idOf(row) === id)?.name || "",
-      }));
-    } else if (form.targetType === "section") {
+      if (!form.classIds.length) {
+        toast.error("Select at least one class");
+        return;
+      }
+      setBusy(true);
+      try {
+        await request("post", "/structures", {
+          data: {
+            name: form.name,
+            targetType: "class",
+            classIds: form.classIds,
+            lines,
+          },
+        });
+        toast.success("Fee structure created as draft");
+        setForm({ name: "", targetType: "class", classIds: [], sectionIds: [], studentIds: [], lines: [emptyLine()] });
+        await load();
+      } catch (error) {
+        toast.error(error.message);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    let targets = [];
+    if (form.targetType === "section") {
       targets = form.sectionIds.map((id) => {
         const section = sections.find((row) => idOf(row) === id);
         const classId = idOf(section?.classId);
@@ -406,11 +421,9 @@ function StructuresTab({ meta }) {
     }
     if (!targets.length) {
       toast.error(
-        form.targetType === "class"
-          ? "Select at least one class"
-          : form.targetType === "section"
-            ? "Select at least one section"
-            : "Select at least one student",
+        form.targetType === "section"
+          ? "Select at least one section"
+          : "Select at least one student",
       );
       return;
     }

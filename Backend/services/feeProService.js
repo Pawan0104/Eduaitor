@@ -393,10 +393,26 @@ export async function createStructure(req, body = {}) {
   const year = academicYearFromReq(req);
   const { lines, totalPaise } = await normalizeLines(schoolId, body.lines);
   const targetType = allowed(body.targetType, ["class", "section", "student"], "target type", "class");
-  const classId = optionalObjectId(body.classId, "classId");
+  const rawClassIds = Array.isArray(body.classIds)
+    ? body.classIds
+    : body.classId
+      ? [body.classId]
+      : [];
+  const classIds = [
+    ...new Set(
+      rawClassIds
+        .filter((value) => value !== null && value !== undefined && value !== "")
+        .map((value) => String(objectId(value, "classId"))),
+    ),
+  ].map((value) => new mongoose.Types.ObjectId(value));
+  const classId = classIds[0] || null;
+  if (classIds.length) {
+    const count = await Class.countDocuments({ schoolId, _id: { $in: classIds } });
+    if (count !== classIds.length) throw badRequest("One or more classes are invalid");
+  }
   const sectionId = optionalObjectId(body.sectionId, "sectionId");
   const studentId = optionalObjectId(body.studentId, "studentId");
-  if (targetType === "class" && !classId) throw badRequest("Select a class");
+  if (targetType === "class" && !classIds.length) throw badRequest("Select at least one class");
   if (targetType === "section" && (!classId || !sectionId)) throw badRequest("Select a class and section");
   if (targetType === "student" && !studentId) throw badRequest("Select a student");
 
@@ -406,6 +422,7 @@ export async function createStructure(req, body = {}) {
     name: requiredString(body.name, "Structure name", 160),
     targetType,
     classId,
+    classIds,
     sectionId,
     studentId,
     lines,
@@ -488,11 +505,20 @@ export async function publishStructure(req, id) {
     schoolId,
     academicYear: doc.academicYear,
     targetType: doc.targetType,
-    classId: doc.classId,
-    sectionId: doc.sectionId,
-    studentId: doc.studentId,
     status: "Published",
   };
+  if (doc.targetType === "class") {
+    const ids = doc.classIds?.length ? doc.classIds : doc.classId ? [doc.classId] : [];
+    targetFilter.$or = [
+      { classId: { $in: ids } },
+      { classIds: { $in: ids } },
+    ];
+  } else if (doc.targetType === "section") {
+    targetFilter.classId = doc.classId;
+    targetFilter.sectionId = doc.sectionId;
+  } else {
+    targetFilter.studentId = doc.studentId;
+  }
   const previous = await FeeProStructure.find(targetFilter).sort({ version: -1 }).lean();
   if (previous.length) {
     await FeeProStructure.updateMany(
@@ -543,7 +569,12 @@ export async function assignStudents(req, body = {}) {
   const studentFilter = { schoolId, isActive: { $ne: false } };
   if (structure.targetType === "student") studentFilter._id = structure.studentId;
   else {
-    if (structure.classId) studentFilter.classId = structure.classId;
+    const classIds = structure.classIds?.length
+      ? structure.classIds
+      : structure.classId
+        ? [structure.classId]
+        : [];
+    if (classIds.length) studentFilter.classId = { $in: classIds };
     if (structure.targetType === "section" && structure.sectionId) {
       studentFilter.sectionId = structure.sectionId;
     }

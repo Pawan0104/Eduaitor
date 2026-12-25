@@ -90,6 +90,8 @@ const feeProStructureSchema = new Schema(
       default: "class",
     },
     classId: { type: Schema.Types.ObjectId, ref: "Class", default: null },
+    /** Multi-class targets: one structure can cover several classes. */
+    classIds: [{ type: Schema.Types.ObjectId, ref: "Class" }],
     sectionId: { type: Schema.Types.ObjectId, ref: "Section", default: null },
     studentId: { type: Schema.Types.ObjectId, ref: "Student", default: null },
     lines: { type: [feeProLineSchema], default: [] },
