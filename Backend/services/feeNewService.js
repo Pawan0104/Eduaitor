@@ -150,6 +150,9 @@ export function lateFeePayablePaise(due, asOf = new Date()) {
 
 /** Base balance only. Assignment discounts are frozen into `netPaise`. */
 export function baseOutstandingPaise(due) {
+  // A cancelled due (e.g. its structure was unpublished) must never add to a
+  // student's payable fee, even if its original netPaise is still stored.
+  if (String(due?.status || "").toLowerCase() === "cancelled") return 0;
   return Math.max(
     0,
     Number(due?.netPaise || 0) -
@@ -161,6 +164,8 @@ export function baseOutstandingPaise(due) {
 
 /** Status is derived from the payable balance + dueDate (never client input). */
 export function deriveDueStatus(due) {
+  // Preserve an explicit cancellation instead of re-deriving overdue/pending.
+  if (String(due?.status || "").toLowerCase() === "cancelled") return "cancelled";
   const outstanding = Number(due.outstandingPaise || 0);
   const paid =
     Number(due.paidPaise || 0) + Number(due.lateFeePaidPaise || 0);
@@ -175,6 +180,7 @@ export function deriveDueStatus(due) {
 
 /** Authoritative payable balance: base dues + unpaid assessed late fee. */
 export function dueOutstandingPaise(due, asOf = new Date()) {
+  if (String(due?.status || "").toLowerCase() === "cancelled") return 0;
   return baseOutstandingPaise(due) + lateFeePayablePaise(due, asOf);
 }
 
@@ -183,7 +189,8 @@ export function serializeDue(due, asOf = new Date()) {
   const plain = typeof due.toObject === "function" ? due.toObject() : { ...due };
   const lateFeeDays = lateFeeOverdueDays(plain, asOf);
   const lateFeeAssessedPaise = lateFeeAssessmentPaise(plain, asOf);
-  const lateFeePaise = lateFeePayablePaise(plain, asOf);
+  const isCancelled = String(plain.status || "").toLowerCase() === "cancelled";
+  const lateFeePaise = isCancelled ? 0 : lateFeePayablePaise(plain, asOf);
   const dueBaseOutstandingPaise = baseOutstandingPaise(plain);
   const outstandingPaise = dueBaseOutstandingPaise + lateFeePaise;
   return {
@@ -204,8 +211,11 @@ async function syncDueAmounts(due, session = null, asOf = new Date()) {
     typeof due.toObject === "function" ? due.toObject() : { ...due };
   const assessed = lateFeeAssessmentPaise(plain, asOf);
   const days = lateFeeOverdueDays(plain, asOf);
+  const isCancelled = String(plain.status || "").toLowerCase() === "cancelled";
   const dueBaseOutstandingPaise = baseOutstandingPaise(plain);
-  const outstandingPaise = dueBaseOutstandingPaise + lateFeePayablePaise(plain, asOf);
+  const outstandingPaise = isCancelled
+    ? 0
+    : dueBaseOutstandingPaise + lateFeePayablePaise(plain, asOf);
   const status = deriveDueStatus({ ...plain, outstandingPaise });
   await FeeNewDue.updateOne(
     { _id: due._id, schoolId: due.schoolId },
