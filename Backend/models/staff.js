@@ -96,6 +96,19 @@ const staffSchema = new mongoose.Schema(
 
     employmentType: employmentTypeSchema,
 
+    /** PAN and Aadhaar are the required government IDs for every staff member. */
+    panNumber: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    aadhaarNumber: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
     salary: {
       type: Number,
     },

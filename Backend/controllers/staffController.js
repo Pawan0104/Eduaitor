@@ -32,6 +32,7 @@ import {
 } from "../utils/emailUnique.js";
 import { assertEmailAvailable, isValidEmail } from "../utils/emailValidation.js";
 import { validateStaffDob } from "../utils/dobValidation.js";
+import { parsePan, parseAadhaar } from "../utils/governmentId.js";
 
 /** Accept both "Full Time" and "Full-Time" from older clients. */
 const normalizeEmploymentType = (value, fallback = "Full-Time") => {
@@ -186,7 +187,14 @@ export const createStaff = async (req, res, next) => {
       password,
       status,
       isHostelWarden,
+      panNumber,
+      aadhaarNumber,
     } = req.body;
+
+    const parsedPan = parsePan(panNumber);
+    if (!parsedPan.ok) return res.status(400).json({ success: false, message: parsedPan.error, field: "panNumber" });
+    const parsedAadhaar = parseAadhaar(aadhaarNumber);
+    if (!parsedAadhaar.ok) return res.status(400).json({ success: false, message: parsedAadhaar.error, field: "aadhaarNumber" });
 
     // FormData sends booleans as strings; normalize to a real boolean.
     const isHostelWardenFlag =
@@ -295,6 +303,8 @@ export const createStaff = async (req, res, next) => {
       status:         status     || "Active",
       photo,
       isHostelWarden: isHostelWardenFlag,
+      panNumber: parsedPan.normalized,
+      aadhaarNumber: parsedAadhaar.normalized,
       schoolId,
       idCardIssuedAt: new Date(),
     });
@@ -514,12 +524,23 @@ export const updateStaff = async (req, res, next) => {
       password,
       status,
       isHostelWarden,
+      panNumber,
+      aadhaarNumber,
     } = req.body;
 
     // ── 1. FIND STAFF ─────────────────────────────
     const staff = await Staff.findOne({ _id: req.params.id, schoolId });
     if (!staff) {
       return res.status(404).json({ success: false, message: "Staff member not found" });
+    }
+
+    if (panNumber !== undefined && String(panNumber).trim()) {
+      const parsedPan = parsePan(panNumber);
+      if (!parsedPan.ok) return res.status(400).json({ success: false, message: parsedPan.error, field: "panNumber" });
+    }
+    if (aadhaarNumber !== undefined && String(aadhaarNumber).trim()) {
+      const parsedAadhaar = parseAadhaar(aadhaarNumber);
+      if (!parsedAadhaar.ok) return res.status(400).json({ success: false, message: parsedAadhaar.error, field: "aadhaarNumber" });
     }
 
     if (dob !== undefined && dob !== null && String(dob).trim()) {
@@ -552,6 +573,13 @@ export const updateStaff = async (req, res, next) => {
     if (isHostelWarden !== undefined)
       updateData.isHostelWarden =
         isHostelWarden === true || isHostelWarden === "true";
+
+    if (panNumber !== undefined && String(panNumber).trim()) {
+      updateData.panNumber = parsePan(panNumber).normalized;
+    }
+    if (aadhaarNumber !== undefined && String(aadhaarNumber).trim()) {
+      updateData.aadhaarNumber = parseAadhaar(aadhaarNumber).normalized;
+    }
 
     if (staffRole === "other" && staffRoleCustom?.trim()) {
       updateData.staffRoleCustom = staffRoleCustom;

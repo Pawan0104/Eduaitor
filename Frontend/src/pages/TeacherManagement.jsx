@@ -25,18 +25,21 @@ const steps = [
   "Review",
 ];
 
-/** Government ID accepted by the API: Aadhaar (12 digits) or PAN. */
-const getGovernmentIdError = (value) => {
-  const raw = String(value || "").trim();
-  if (!raw) return "Government ID required (Aadhaar or PAN)";
-  const compact = raw.replace(/[\s-]/g, "").toUpperCase();
-  if (/^\d+$/.test(compact)) {
-    return compact.length === 12
-      ? ""
-      : "Aadhaar number must be exactly 12 digits";
-  }
-  if (/^[A-Z]{5}\d{4}[A-Z]$/.test(compact)) return "";
-  return "Enter a valid Aadhaar (12 digits) or PAN (e.g. ABCDE1234F)";
+/** PAN (AAAAA9999A) and Aadhaar (12 digits) are the required government IDs. */
+const getPanError = (value) => {
+  const compact = String(value || "").replace(/[\s-]/g, "").toUpperCase();
+  if (!compact) return "PAN number required";
+  if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(compact))
+    return "PAN must be 10 characters (e.g. ABCDE1234F)";
+  return "";
+};
+
+const getAadhaarError = (value) => {
+  const digits = String(value || "").replace(/[\s-]/g, "");
+  if (!digits) return "Aadhaar number required";
+  if (!/^\d+$/.test(digits)) return "Aadhaar number must contain only digits";
+  if (digits.length !== 12) return "Aadhaar number must be exactly 12 digits";
+  return "";
 };
 
 const emptyForm = {
@@ -46,7 +49,8 @@ const emptyForm = {
   phone: "",
   email: "",
   address: "",
-  governmentId: "",
+  panNumber: "",
+  aadhaarNumber: "",
   photo: null,
 
   qualification: "",
@@ -274,7 +278,8 @@ const [classes, setClasses] = useState([]);
       phone: "9876500001",
       email: "teacher.test@example.com",
       address: "12 Test Park Lane, Test City, Test State 500001",
-      governmentId: "ABCDE1234F",
+      panNumber: "ABCDE1234F",
+      aadhaarNumber: "123456789012",
       photo: createDummyImageFile("teacher-photo.png"),
       qualification: "M.Sc. Mathematics, B.Ed.",
       experience: "5",
@@ -514,12 +519,10 @@ const [classes, setClasses] = useState([]);
       if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email))
         errors.push("Invalid email format");
 
-      if (!(form.governmentId || "").trim())
-        errors.push("Government ID required");
-      else {
-        const govIdError = getGovernmentIdError(form.governmentId);
-        if (govIdError) errors.push(govIdError);
-      }
+      const panError = getPanError(form.panNumber);
+      if (panError) errors.push(panError);
+      const aadhaarError = getAadhaarError(form.aadhaarNumber);
+      if (aadhaarError) errors.push(aadhaarError);
 
       if (!hasTeacherPhoto()) errors.push("Teacher Photo required");
     }
@@ -607,7 +610,8 @@ const [classes, setClasses] = useState([]);
           errorMap.phone = err;
         if (lowerErr.includes("email") || lowerErr.includes("invalid email"))
           errorMap.email = err;
-        if (lowerErr.includes("government id")) errorMap.governmentId = err;
+        if (lowerErr.includes("pan")) errorMap.panNumber = err;
+        if (lowerErr.includes("aadhaar")) errorMap.aadhaarNumber = err;
         if (lowerErr.includes("teacher photo")) errorMap.photo = err;
         if (lowerErr.includes("qualification")) errorMap.qualification = err;
         if (lowerErr.includes("subject")) errorMap.subjects = err;
@@ -968,12 +972,20 @@ if (
                   error={errors.email}
                 />
                 <Input
-                  label="Government ID * (Aadhaar / PAN)"
-                  name="governmentId"
-                  value={form.governmentId}
+                  label="PAN Number *"
+                  name="panNumber"
+                  value={form.panNumber}
                   onChange={handleChange}
-                  placeholder="Aadhaar 12 digits or PAN e.g. ABCDE1234F"
-                  error={errors.governmentId}
+                  placeholder="e.g. ABCDE1234F"
+                  error={errors.panNumber}
+                />
+                <Input
+                  label="Aadhaar Number *"
+                  name="aadhaarNumber"
+                  value={form.aadhaarNumber}
+                  onChange={handleChange}
+                  placeholder="12-digit Aadhaar number"
+                  error={errors.aadhaarNumber}
                 />
                 <Input
                   label="Address"

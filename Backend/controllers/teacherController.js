@@ -28,7 +28,7 @@ import {
   mobileFlexibleRegex,
   mobileLookupVariants,
 } from "../utils/identityNormalization.js";
-import { parseGovernmentId } from "../utils/governmentId.js";
+import { parseGovernmentId, parsePan, parseAadhaar } from "../utils/governmentId.js";
 
 /** Same-school teacher lookup that tolerates stored phone formats (+91, spaces). */
 const findTeacherByPhone = async (schoolId, phone, excludeId = null) => {
@@ -156,11 +156,28 @@ export const createTeacher = async (req, res) => {
       }
     }
 
-    const govId = parseGovernmentId(req.body.governmentId);
-    if (!govId.ok) {
-      return res.status(400).json({ success: false, message: govId.error });
+    // PAN + Aadhaar are the required government IDs. The legacy single
+    // `governmentId` field stays optional for older clients/data.
+    if (String(req.body.governmentId || "").trim()) {
+      const govId = parseGovernmentId(req.body.governmentId);
+      if (!govId.ok) {
+        return res.status(400).json({ success: false, message: govId.error });
+      }
+      req.body.governmentId = govId.normalized;
+    } else {
+      delete req.body.governmentId;
     }
-    req.body.governmentId = govId.normalized;
+
+    const panResult = parsePan(req.body.panNumber);
+    if (!panResult.ok) {
+      return res.status(400).json({ success: false, message: panResult.error, field: "panNumber" });
+    }
+    const aadhaarResult = parseAadhaar(req.body.aadhaarNumber);
+    if (!aadhaarResult.ok) {
+      return res.status(400).json({ success: false, message: aadhaarResult.error, field: "aadhaarNumber" });
+    }
+    req.body.panNumber = panResult.normalized;
+    req.body.aadhaarNumber = aadhaarResult.normalized;
 
     const {
       customRoleId: _omitRole,
@@ -495,6 +512,21 @@ export const updateTeacher = async (req, res) => {
       } else if (!incoming) {
         updateData.governmentId = "";
       }
+    }
+
+    if (updateData.panNumber !== undefined && String(updateData.panNumber).trim()) {
+      const panResult = parsePan(updateData.panNumber);
+      if (!panResult.ok) {
+        return res.status(400).json({ success: false, message: panResult.error, field: "panNumber" });
+      }
+      updateData.panNumber = panResult.normalized;
+    }
+    if (updateData.aadhaarNumber !== undefined && String(updateData.aadhaarNumber).trim()) {
+      const aadhaarResult = parseAadhaar(updateData.aadhaarNumber);
+      if (!aadhaarResult.ok) {
+        return res.status(400).json({ success: false, message: aadhaarResult.error, field: "aadhaarNumber" });
+      }
+      updateData.aadhaarNumber = aadhaarResult.normalized;
     }
 
     // Module access is assigned directly per person. When the client submits a

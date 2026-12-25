@@ -11,6 +11,9 @@ const teacherSchema = new mongoose.Schema(
     email: String,
     address: String,
     governmentId: String,
+    /** PAN and Aadhaar are the required government IDs for every teacher. */
+    panNumber: { type: String, default: "", trim: true },
+    aadhaarNumber: { type: String, default: "", trim: true },
 
     photo: {
       type: new mongoose.Schema(

@@ -92,18 +92,21 @@ const isTeacherRecord = (member) =>
         (!member.model && member.staffRole === "teacher")),
   );
 
-/** Government ID accepted by the teacher API: Aadhaar (12 digits) or PAN. */
-const getGovernmentIdError = (value) => {
-  const raw = String(value || "").trim();
-  if (!raw) return "Please enter Government ID (Aadhaar or PAN).";
-  const compact = raw.replace(/[\s-]/g, "").toUpperCase();
-  if (/^\d+$/.test(compact)) {
-    return compact.length === 12
-      ? ""
-      : "Aadhaar number must be exactly 12 digits.";
-  }
-  if (/^[A-Z]{5}\d{4}[A-Z]$/.test(compact)) return "";
-  return "Enter a valid Aadhaar (12 digits) or PAN (e.g. ABCDE1234F).";
+/** PAN (AAAAA9999A) and Aadhaar (12 digits) are the required government IDs. */
+const getPanError = (value) => {
+  const compact = String(value || "").replace(/[\s-]/g, "").toUpperCase();
+  if (!compact) return "Please enter PAN number.";
+  if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(compact))
+    return "PAN must be 10 characters (e.g. ABCDE1234F).";
+  return "";
+};
+
+const getAadhaarError = (value) => {
+  const digits = String(value || "").replace(/[\s-]/g, "");
+  if (!digits) return "Please enter Aadhaar number.";
+  if (!/^\d+$/.test(digits)) return "Aadhaar number must contain only digits.";
+  if (digits.length !== 12) return "Aadhaar number must be exactly 12 digits.";
+  return "";
 };
 
 const STAFF_EXPORT_COLUMNS = [
@@ -118,7 +121,8 @@ const STAFF_EXPORT_COLUMNS = [
   ["DOB", (m) => m.dob],
   ["Qualification", (m) => m.qualification],
   ["Experience (yrs)", (m) => m.experienceYears],
-  ["Government ID", (m) => m.governmentId],
+  ["PAN", (m) => m.panNumber],
+  ["Aadhaar", (m) => m.aadhaarNumber],
   ["Employment Type", (m) => m.employmentType],
   ["Monthly Salary", (m) => m.monthlySalary],
   ["Joining Date", (m) => m.joined],
@@ -210,6 +214,8 @@ const normalizeMember = (raw) => {
       "—",
     department: raw?.department || "",
     governmentId: raw?.governmentId || "",
+    panNumber: raw?.panNumber || "",
+    aadhaarNumber: raw?.aadhaarNumber || "",
     address: raw?.address || "",
     dutyArea: raw?.dutyArea || "",
     shiftTiming: raw?.shiftTiming || "",
@@ -241,6 +247,8 @@ const createFormState = (category, staffCode) => {
     mobile: "",
     email: "",
     governmentId: "",
+    panNumber: "",
+    aadhaarNumber: "",
     address: "",
     photo: null,
     photoDataUrl: "",
@@ -277,6 +285,8 @@ const formStateFromMember = (member) => {
     mobile: member.mobile || "",
     email: member.email || "",
     governmentId: member.governmentId || "",
+    panNumber: member.panNumber || "",
+    aadhaarNumber: member.aadhaarNumber || "",
     address: member.address || "",
     photo: null,
     photoDataUrl: member.photoUrl || "",
@@ -638,6 +648,10 @@ const StaffAndTeachers = () => {
     rolePresets,
   );
 
+  const editingDriver = Boolean(
+    modal?.member && modal.member.model === "Driver",
+  );
+
   const setFormValue = (key, value) =>
     setFormState((previous) => ({ ...previous, [key]: value }));
 
@@ -794,10 +808,19 @@ const StaffAndTeachers = () => {
         return "Please enter a valid email address.";
       }
       if (formState.category === "Teaching") {
-        const govIdError = getGovernmentIdError(formState.governmentId);
-        if (govIdError) return govIdError;
-      } else if (!formState.governmentId.trim()) {
-        return "Please enter Government ID.";
+        const panError = getPanError(formState.panNumber);
+        if (panError) return panError;
+        const aadhaarError = getAadhaarError(formState.aadhaarNumber);
+        if (aadhaarError) return aadhaarError;
+      } else if (editingDriver) {
+        if (!formState.governmentId.trim()) {
+          return "Please enter the driving license number.";
+        }
+      } else {
+        const panError = getPanError(formState.panNumber);
+        if (panError) return panError;
+        const aadhaarError = getAadhaarError(formState.aadhaarNumber);
+        if (aadhaarError) return aadhaarError;
       }
     }
     if (targetStep === 2) {
@@ -926,7 +949,8 @@ const StaffAndTeachers = () => {
 
     if (teacherFlow) {
       Object.assign(payload, {
-        governmentId: formState.governmentId.trim(),
+        panNumber: formState.panNumber.trim(),
+        aadhaarNumber: formState.aadhaarNumber.trim(),
         qualification: formState.qualification.trim(),
         experience: Number.parseInt(formState.experienceYears || "0", 10) || 0,
         designation: formState.designation.trim(),
@@ -949,6 +973,9 @@ const StaffAndTeachers = () => {
         bus: normalizeIds([member?.bus])[0] || undefined,
         route: normalizeIds([member?.route])[0] || undefined,
       });
+    } else if (!teacherFlow) {
+      payload.panNumber = formState.panNumber.trim();
+      payload.aadhaarNumber = formState.aadhaarNumber.trim();
     }
 
     const cleanPayload = Object.fromEntries(
@@ -1577,25 +1604,57 @@ const StaffAndTeachers = () => {
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#4834b8]"
                   />
                 </div>
-                <div>
-                  <label htmlFor="staffGovId" className="block font-bold text-slate-700 mb-1">
-                    {formState.category === "Teaching"
-                      ? "Government ID * (Aadhaar / PAN)"
-                      : "Government ID *"}
-                  </label>
-                  <input
-                    id="staffGovId"
-                    type="text"
-                    value={formState.governmentId}
-                    onChange={(event) => setFormValue("governmentId", event.target.value)}
-                    placeholder={
-                      formState.category === "Teaching"
-                        ? "Aadhaar 12 digits or PAN e.g. ABCDE1234F"
-                        : "e.g. STAFF-2026-001 or Aadhaar/PAN"
-                    }
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-[#4834b8]"
-                  />
-                </div>
+                {editingDriver ? (
+                  <div>
+                    <label htmlFor="staffGovId" className="block font-bold text-slate-700 mb-1">
+                      Driving License *
+                    </label>
+                    <input
+                      id="staffGovId"
+                      type="text"
+                      value={formState.governmentId}
+                      onChange={(event) => setFormValue("governmentId", event.target.value)}
+                      placeholder="Driving license number"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-[#4834b8]"
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <label htmlFor="staffPan" className="block font-bold text-slate-700 mb-1">PAN Number *</label>
+                      <input
+                        id="staffPan"
+                        type="text"
+                        maxLength={10}
+                        value={formState.panNumber}
+                        onChange={(event) => setFormValue("panNumber", event.target.value.toUpperCase())}
+                        placeholder="e.g. ABCDE1234F"
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono uppercase focus:outline-none focus:border-[#4834b8]"
+                      />
+                      {getPanError(formState.panNumber) && formState.panNumber.trim() && (
+                        <p className="text-xs text-rose-600 mt-1">{getPanError(formState.panNumber)}</p>
+                      )}
+                    </div>
+                    <div>
+                      <label htmlFor="staffAadhaar" className="block font-bold text-slate-700 mb-1">Aadhaar Number *</label>
+                      <input
+                        id="staffAadhaar"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={12}
+                        value={formState.aadhaarNumber}
+                        onChange={(event) =>
+                          setFormValue("aadhaarNumber", event.target.value.replace(/\D/g, "").slice(0, 12))
+                        }
+                        placeholder="12-digit Aadhaar number"
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-[#4834b8]"
+                      />
+                      {getAadhaarError(formState.aadhaarNumber) && formState.aadhaarNumber.trim() && (
+                        <p className="text-xs text-rose-600 mt-1">{getAadhaarError(formState.aadhaarNumber)}</p>
+                      )}
+                    </div>
+                  </>
+                )}
                 <div className="sm:col-span-2">
                   <label htmlFor="staffAddress" className="block font-bold text-slate-700 mb-1">Address</label>
                   <input
@@ -1989,7 +2048,9 @@ const StaffAndTeachers = () => {
                     ["Phone", formState.mobile],
                     ["Gender & DOB", `${formState.gender} · ${formState.dob || "—"}`],
                     ["Qualification", formState.qualification],
-                    ["Experience & Gov ID", `${formState.experienceYears} yr(s) · ${formState.governmentId}`],
+                    editingDriver
+                      ? ["Experience & License", `${formState.experienceYears} yr(s) · ${formState.governmentId || "—"}`]
+                      : ["Experience & PAN/Aadhaar", `${formState.experienceYears} yr(s) · ${formState.panNumber || "—"} / ${formState.aadhaarNumber || "—"}`],
                     ["Subject / Designation", formState.designation],
                     ["Employment Type & Salary", `${formState.employmentType} · ₹${Number(formState.monthlySalary || 0).toLocaleString("en-IN")}/mo`],
                     ["Staff Role", activeRolePreset?.title || "—"],
