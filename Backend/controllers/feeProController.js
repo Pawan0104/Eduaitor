@@ -17,6 +17,9 @@ import {
   getDashboard,
   getLedger,
   getMeta,
+  getAdmissionFeeSetting,
+  getStructureForClass,
+  setAdmissionFeeSetting,
   getReceipt,
   getReport,
   getStudentFeeSummary,
@@ -55,6 +58,9 @@ const ok = (res, data, message = "Success", status = 200) =>
 
 export const meta = asyncHandler(async (req, res) => ok(res, await getMeta(req)));
 export const dashboard = asyncHandler(async (req, res) => ok(res, await getDashboard(req)));
+export const admissionSettingGet = asyncHandler(async (req, res) => ok(res, await getAdmissionFeeSetting(req)));
+export const admissionSettingSet = asyncHandler(async (req, res) => ok(res, await setAdmissionFeeSetting(req, req.body || {}), "Admission fee source updated"));
+export const structureForClass = asyncHandler(async (req, res) => ok(res, await getStructureForClass(req, req.query)));
 
 export const headsList = asyncHandler(async (req, res) => ok(res, await listHeads(req, req.query)));
 export const headsCreate = asyncHandler(async (req, res) => ok(res, await createHead(req, req.body || {}), "Fee head created", 201));

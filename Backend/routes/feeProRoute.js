@@ -7,6 +7,8 @@ import { authMiddleware, requireRoles } from "../auth/auth.js";
 import checkModuleAccess from "../middlewares/checkModuleAccess.js";
 import {
   advanceApply,
+  admissionSettingGet,
+  admissionSettingSet,
   assignmentsAssign,
   assignmentsList,
   collectionsCreate,
@@ -33,6 +35,7 @@ import {
   structuresList,
   structuresPublish,
   structuresUpdate,
+  structureForClass,
   studentSummary,
   transactionsList,
 } from "../controllers/feeProController.js";
@@ -63,6 +66,9 @@ router.use(
 
 router.get("/meta", meta);
 router.get("/dashboard", dashboard);
+router.get("/admission-setting", admissionSettingGet);
+router.put("/admission-setting", admissionSettingSet);
+router.get("/structure-for-class", structureForClass);
 
 router.get("/heads", headsList);
 router.post("/heads", headsCreate);

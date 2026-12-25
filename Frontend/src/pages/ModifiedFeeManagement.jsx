@@ -2955,8 +2955,33 @@ export default function ModifiedFeeManagement() {
   const [tab, setTab] = useState("dashboard");
   const [meta, setMeta] = useState({});
   const [loading, setLoading] = useState(true);
+  const [useModifiedAdmission, setUseModifiedAdmission] = useState(null);
   const activeIndex = Math.max(0, TABS.findIndex((item) => item.key === tab));
   const accent = TAB_COLORS[activeIndex % TAB_COLORS.length];
+
+  useEffect(() => {
+    request("get", "/admission-setting")
+      .then((data) =>
+        setUseModifiedAdmission(Boolean(data.useModifiedFeeForAdmission)),
+      )
+      .catch(() => setUseModifiedAdmission(null));
+  }, []);
+
+  const toggleAdmissionSource = async (checked) => {
+    try {
+      const data = await request("put", "/admission-setting", {
+        data: { useModifiedFeeForAdmission: checked },
+      });
+      setUseModifiedAdmission(Boolean(data.useModifiedFeeForAdmission));
+      toast.success(
+        checked
+          ? "New admissions will use Modified Fee Management"
+          : "New admissions will use Fee Management (New)",
+      );
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
 
   useEffect(() => {
     request("get", "/meta")
@@ -2978,6 +3003,17 @@ export default function ModifiedFeeManagement() {
           <p className="mt-0.5 text-xs text-white/85">
             Independent fee workspace · session {meta.academicYear || "…"} · records are stored separately from the existing fee system.
           </p>
+          {useModifiedAdmission !== null && (
+            <label className="mt-2 inline-flex cursor-pointer items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold text-white">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5"
+                checked={useModifiedAdmission}
+                onChange={(event) => toggleAdmissionSource(event.target.checked)}
+              />
+              Use Modified Fee for new admissions
+            </label>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-1.5 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-1.5">

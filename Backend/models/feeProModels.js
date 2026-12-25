@@ -139,6 +139,16 @@ const feeProAssignmentSchema = new Schema(
       enum: ["regular", "transport"],
       default: "regular",
     },
+    /** Per-student deltas applied on top of the structure lines. */
+    adjustments: [
+      {
+        headId: { type: Schema.Types.ObjectId, ref: "FeeProHead", default: null },
+        label: { type: String, trim: true, default: "" },
+        amountPaise: { type: Number, default: 0 },
+        reason: { type: String, trim: true, default: "" },
+        _id: false,
+      },
+    ],
     structureVersion: { type: Number, default: 0 },
     lines: { type: [feeProLineSchema], default: [] },
     totalPaise: { type: Number, required: true, min: 0 },

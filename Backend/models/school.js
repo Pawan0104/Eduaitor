@@ -143,6 +143,8 @@ const schoolSchema = new mongoose.Schema(
           message: "Select at least one valid payment mode.",
         },
       },
+      /** When on, new admissions bind to Fee Pro instead of fee-new. */
+      useModifiedFeeForAdmission: { type: Boolean, default: false },
     },
 
     /**

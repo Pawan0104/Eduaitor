@@ -18,6 +18,10 @@ import {
 } from "../utils/groupSync.js";
 import { ensureDefaultHouses } from "../utils/ensureDefaultHouses.js";
 import { autoAssignStudentAfterChange } from "../services/studentGroupService.js";
+import {
+  assignStudents as assignFeeProStudents,
+  getStructureForClass,
+} from "../services/feeProService.js";
 import { schoolAllowsEntranceExam } from "../utils/registration.js";
 import {
   parsePagination,
@@ -1144,13 +1148,36 @@ export const createStudent = async (req, res) => {
       console.error("syncStudentGroups after create failed:", syncErr);
     }
 
-    // Assign the fee student group + published fee mapping (non-blocking).
-    autoAssignStudentAfterChange(req, student, {
-      source: "Admission",
-      customAdjustments: feeCustomAdjustments,
-    }).catch((groupErr) => {
-      console.error("student-group auto assignment after create failed:", groupErr);
-    });
+    // Bind the fee source selected by the school: Modified Fee Management or
+    // the existing Fee Management (New). Only one system writes the assignment.
+    const feeSource = await School.findById(schoolId)
+      .select("feeSettings.useModifiedFeeForAdmission")
+      .lean();
+    if (feeSource?.feeSettings?.useModifiedFeeForAdmission) {
+      getStructureForClass(req, {
+        classId: student.classId,
+        sectionId: student.sectionId,
+        studentId: student._id,
+      })
+        .then(async ({ structure }) => {
+          if (!structure) return;
+          await assignFeeProStudents(req, {
+            structureId: String(structure.id),
+            studentIds: [String(student._id)],
+            customAdjustments: feeCustomAdjustments,
+          });
+        })
+        .catch((feeErr) => {
+          console.error("fee-pro assignment after create failed:", feeErr);
+        });
+    } else {
+      autoAssignStudentAfterChange(req, student, {
+        source: "Admission",
+        customAdjustments: feeCustomAdjustments,
+      }).catch((groupErr) => {
+        console.error("student-group auto assignment after create failed:", groupErr);
+      });
+    }
 
     const schoolDoc = await School.findById(schoolId)
       .select("school_name")
@@ -2067,13 +2094,35 @@ export const updateStudent = async (req, res) => {
       await syncStudentGroups(updatedStudent);
     }
 
-    // Re-evaluate the fee student group after class / preference changes.
-    autoAssignStudentAfterChange(req, updatedStudent, {
-      source: "Student Profile",
-      customAdjustments: feeCustomAdjustments,
-    }).catch((groupErr) => {
-      console.error("student-group auto assignment after update failed:", groupErr);
-    });
+    // Re-evaluate the fee source after class / preference changes.
+    const updateFeeSource = await School.findById(schoolId)
+      .select("feeSettings.useModifiedFeeForAdmission")
+      .lean();
+    if (updateFeeSource?.feeSettings?.useModifiedFeeForAdmission) {
+      getStructureForClass(req, {
+        classId: updatedStudent.classId,
+        sectionId: updatedStudent.sectionId,
+        studentId: updatedStudent._id,
+      })
+        .then(async ({ structure }) => {
+          if (!structure) return;
+          await assignFeeProStudents(req, {
+            structureId: String(structure.id),
+            studentIds: [String(updatedStudent._id)],
+            customAdjustments: feeCustomAdjustments,
+          });
+        })
+        .catch((feeErr) => {
+          console.error("fee-pro assignment after update failed:", feeErr);
+        });
+    } else {
+      autoAssignStudentAfterChange(req, updatedStudent, {
+        source: "Student Profile",
+        customAdjustments: feeCustomAdjustments,
+      }).catch((groupErr) => {
+        console.error("student-group auto assignment after update failed:", groupErr);
+      });
+    }
 
     // Keep sibling parent logins in sync (same father mobile)
     const sharedParentUser =

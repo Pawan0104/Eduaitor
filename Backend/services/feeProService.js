@@ -639,6 +639,36 @@ export async function assignStudents(req, body = {}) {
   }).lean();
   if (!structure) throw notFound("Published fee structure not found");
 
+  // Optional per-student deltas from the admission fee breakdown.
+  const adjustmentByHead = new Map();
+  const adjustments = [];
+  for (const entry of Array.isArray(body.customAdjustments) ? body.customAdjustments : []) {
+    const headId = String(entry?.headId || "");
+    const amountPaise = Number(entry?.amountPaise);
+    if (!headId || !Number.isSafeInteger(amountPaise) || amountPaise === 0) continue;
+    if (!structure.lines.some((line) => String(line.headId) === headId)) {
+      throw badRequest("Adjustment head is not part of this structure");
+    }
+    adjustmentByHead.set(headId, (adjustmentByHead.get(headId) || 0) + amountPaise);
+    adjustments.push({
+      headId,
+      label: String(entry?.label || "Admission fee edit").slice(0, 120),
+      amountPaise,
+      reason: String(entry?.reason || "Admission fee breakdown edited").slice(0, 300),
+    });
+  }
+  const assignedLines = structure.lines.map((line) => ({
+    ...line,
+    amountPaise: Math.max(
+      0,
+      Number(line.amountPaise) + (adjustmentByHead.get(String(line.headId)) || 0),
+    ),
+  }));
+  const assignedTotal = assignedLines.reduce(
+    (sum, line) => sum + Number(line.amountPaise || 0),
+    0,
+  );
+
   const studentFilter = { schoolId, isActive: { $ne: false } };
   if (structure.targetType === "student") studentFilter._id = structure.studentId;
   else {
@@ -693,17 +723,19 @@ export async function assignStudents(req, body = {}) {
         sectionId: student.sectionId || null,
         structureId: structure._id,
         structureVersion: structure.version,
-        lines: structure.lines,
-        totalPaise: structure.totalPaise,
+        lines: assignedLines,
+        adjustments,
+        totalPaise: assignedTotal,
         concessionPaise: 0,
-        payablePaise: structure.totalPaise,
+        payablePaise: assignedTotal,
         status: "active",
         assignedBy: actor,
       });
       await row.save({ session });
 
       const installments = [];
-      for (const line of structure.lines) {
+      for (const line of assignedLines) {
+        if (Number(line.amountPaise) <= 0) continue;
         const count = FREQUENCY_COUNT[line.frequency] || 1;
         const amounts = splitPaise(Number(line.amountPaise), count);
         amounts.forEach((amount, index) => {
@@ -738,7 +770,7 @@ export async function assignStudents(req, body = {}) {
             kind: "charge",
             refType: "assignment",
             refId: row._id,
-            debitPaise: structure.totalPaise,
+            debitPaise: assignedTotal,
             note: `Fee assigned from ${structure.name}`,
           },
         ],
@@ -1436,4 +1468,107 @@ export async function applyAdvance(req, body = {}) {
   ]);
   await audit(req, "advance_applied", "FeeProTransaction", null, `${applied} paise advance applied`);
   return { appliedPaise: applied, remainingAdvancePaise: available - applied };
+}
+
+/* ── Admission fee source ─────────────────────────────────────────── */
+export async function getAdmissionFeeSetting(req) {
+  const schoolId = schoolIdFromReq(req);
+  const school = await School.findById(schoolId)
+    .select("feeSettings.useModifiedFeeForAdmission")
+    .lean();
+  return {
+    useModifiedFeeForAdmission: Boolean(
+      school?.feeSettings?.useModifiedFeeForAdmission,
+    ),
+  };
+}
+
+export async function setAdmissionFeeSetting(req, body = {}) {
+  if (req?.user?.role !== "school_admin") {
+    throw forbidden("Only the school admin can change the admission fee source");
+  }
+  const schoolId = schoolIdFromReq(req);
+  const value = Boolean(body.useModifiedFeeForAdmission);
+  await School.updateOne(
+    { _id: schoolId },
+    { $set: { "feeSettings.useModifiedFeeForAdmission": value } },
+  );
+  await audit(
+    req,
+    "fee_admission_source_updated",
+    "School",
+    schoolId,
+    value ? "Modified Fee Management" : "Fee Management (New)",
+  );
+  return { useModifiedFeeForAdmission: value };
+}
+
+/** Applicable published structure for a class/section/student context. */
+export async function getStructureForClass(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const classId = objectId(query.classId, "classId");
+  const sectionId = optionalObjectId(query.sectionId, "sectionId");
+  const studentId = optionalObjectId(query.studentId, "studentId");
+  const base = { schoolId, academicYear: year, status: "Published" };
+
+  let structure = null;
+  if (studentId) {
+    structure = await FeeProStructure.findOne({
+      ...base,
+      targetType: "student",
+      studentId,
+    })
+      .sort({ version: -1 })
+      .lean();
+  }
+  if (!structure && sectionId) {
+    structure = await FeeProStructure.findOne({
+      ...base,
+      targetType: "section",
+      classId,
+      sectionId,
+    })
+      .sort({ version: -1 })
+      .lean();
+  }
+  if (!structure) {
+    structure = await FeeProStructure.findOne({
+      ...base,
+      targetType: "class",
+      classIds: classId,
+    })
+      .sort({ version: -1 })
+      .lean();
+  }
+  if (!structure) {
+    structure = await FeeProStructure.findOne({
+      ...base,
+      targetType: "class",
+      classId,
+    })
+      .sort({ version: -1 })
+      .lean();
+  }
+  if (!structure) {
+    return { structure: null, fees: [], totalPaise: 0 };
+  }
+  return {
+    structure: {
+      id: structure._id,
+      name: structure.name,
+      academicYear: structure.academicYear,
+      targetType: structure.targetType,
+    },
+    fees: structure.lines.map((line) => ({
+      headId: line.headId,
+      name: line.headName,
+      amount: Number(line.amountPaise || 0) / 100,
+      amountPaise: Number(line.amountPaise || 0),
+      frequency: line.frequency,
+      serviceType: line.serviceType,
+      isOptional: false,
+    })),
+    totalPaise: structure.totalPaise,
+  };
 }

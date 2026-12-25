@@ -1189,6 +1189,36 @@ const StudentManagement = () => {
 
     const fetchFeeStructure = async () => {
       try {
+        const settingRes = await axios.get(
+          `${API}/fee-pro/admission-setting`,
+          { withCredentials: true },
+        );
+        const useModified = Boolean(
+          settingRes?.data?.data?.useModifiedFeeForAdmission,
+        );
+
+        if (useModified) {
+          const { data } = await axios.get(
+            `${API}/fee-pro/structure-for-class`,
+            {
+              params: {
+                classId: form.classId,
+                sectionId: form.sectionId || undefined,
+              },
+              withCredentials: true,
+            },
+          );
+          const payload = data?.data || {};
+          setFeeStructure(
+            (payload.fees || []).map((fee) => ({
+              ...fee,
+              _id: fee.headId,
+              isOptional: false,
+            })),
+          );
+          return;
+        }
+
         const { data } = await axios.get(
           `${API}/fee-structure/${form.classId}`,
           { withCredentials: true },
@@ -1210,7 +1240,7 @@ const StudentManagement = () => {
     };
 
     fetchFeeStructure();
-  }, [form.classId]);
+  }, [form.classId, form.sectionId]);
 
   // Per-student fee edits belong to one class selection only.
   useEffect(() => {
