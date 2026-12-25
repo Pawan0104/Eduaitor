@@ -157,9 +157,9 @@ function SectionCard({ title, subtitle, actions, children }) {
 }
 
 const btnPrimary =
-  "inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[rgb(var(--primary))] text-[rgb(var(--text))] hover:opacity-90 transition disabled:opacity-50 cursor-pointer";
+  "inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[rgb(var(--primary))] text-[rgb(var(--on-primary))] hover:opacity-90 transition disabled:opacity-50 cursor-pointer";
 const btnGhost =
-  "inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border border-gray-200 bg-[rgb(var(--surface))] text-[rgb(var(--text))] hover:opacity-80 transition disabled:opacity-50 cursor-pointer";
+  "inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--text))] hover:opacity-80 transition disabled:opacity-50 cursor-pointer";
 const btnDanger =
   "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 transition cursor-pointer";
 const fieldClass =
@@ -242,8 +242,8 @@ export default function TimeTable() {
       }
       className={`px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
         activeTab === id || openMenu === menuKey
-          ? "bg-[rgb(var(--primary))] text-[rgb(var(--text))]"
-          : "border border-gray-200 bg-[rgb(var(--surface))] text-[rgb(var(--text))] hover:opacity-80"
+          ? "bg-[rgb(var(--primary))] text-[rgb(var(--on-primary))]"
+          : "border border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--text))] hover:opacity-80"
       }`}
     >
       {label}
@@ -268,7 +268,7 @@ export default function TimeTable() {
         <button
           type="button"
           onClick={() => navigate(-1)}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[rgb(var(--primary))] text-[rgb(var(--text))] text-sm font-bold"
+          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[rgb(var(--primary))] text-[rgb(var(--on-primary))] text-sm font-bold"
         >
           <FaArrowLeft size={15} /> Back
         </button>
@@ -289,7 +289,7 @@ export default function TimeTable() {
           {navButton("allotment", "Today Allotment")}
         </div>
         {openMenu === "masters" && (
-          <div className="absolute z-50 mt-2 w-60 rounded-xl border border-gray-200 bg-white text-slate-800 shadow-2xl ring-1 ring-black/5 p-2 space-y-1">
+          <div className="absolute z-50 mt-2 w-60 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--text))] shadow-2xl ring-1 ring-black/5 p-2 space-y-1">
             {[
               ["shifts", "Create Shifts"],
               ["school-periods", "Create School Periods"],
@@ -299,7 +299,7 @@ export default function TimeTable() {
                 key={id}
                 type="button"
                 onClick={() => chooseTab(id)}
-                className="block w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:bg-[rgb(var(--primary))] hover:text-white cursor-pointer"
+                className="block w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-[rgb(var(--text))] hover:bg-[rgb(var(--primary))] hover:text-[rgb(var(--on-primary))] cursor-pointer"
               >
                 {label}
               </button>
@@ -307,7 +307,7 @@ export default function TimeTable() {
           </div>
         )}
         {openMenu === "reports" && (
-          <div className="absolute z-50 mt-2 w-64 rounded-xl border border-gray-200 bg-white text-slate-800 shadow-2xl ring-1 ring-black/5 p-2 space-y-1">
+          <div className="absolute z-50 mt-2 w-64 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--text))] shadow-2xl ring-1 ring-black/5 p-2 space-y-1">
             {[
               ["class-report", "View Class Time Table"],
               ["teacher-report", "View Teacher Time Table"],
@@ -318,7 +318,7 @@ export default function TimeTable() {
                 key={id}
                 type="button"
                 onClick={() => chooseTab(id)}
-                className="block w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:bg-[rgb(var(--primary))] hover:text-white cursor-pointer"
+                className="block w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-[rgb(var(--text))] hover:bg-[rgb(var(--primary))] hover:text-[rgb(var(--on-primary))] cursor-pointer"
               >
                 {label}
               </button>

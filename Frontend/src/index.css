@@ -170,10 +170,12 @@ textarea {
 }
 
 /* Primary-filled buttons with theme text looked washed out in several old
-   modals; the student form always uses the theme's on-primary colour. */
+   modals; the student form always uses the theme's on-primary colour.
+   Match the exact bg token (not "hover:bg-...") so dropdown/menu items that
+   only turn primary on hover keep their own readable text colour. */
 .erp-design button:where(
-    [class*="bg-[rgb(var(--primary))]"],
-    [class*="bg-[#4834b8]"]
+    [class~="bg-[rgb(var(--primary))]"],
+    [class~="bg-[#4834b8]"]
   ) {
   color: rgb(var(--on-primary)) !important;
 }
