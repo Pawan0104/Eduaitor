@@ -555,17 +555,17 @@ export default function ClassesSubjects() {
 
         {/* Sections & Strength */}
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-            <div>
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 break-words">
                 Sections &amp; Strength Capacity
                 {selectedClass ? ` — ${selectedClass.name}` : ""}
               </h3>
 
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center justify-end gap-2 min-w-0 max-w-full">
               {selectedClass && (
-                <span className="px-2.5 py-1 rounded-md bg-indigo-50 border border-indigo-200 text-[#4834b8] font-mono font-bold text-[11px] tabular-nums">
+                <span className="px-2.5 py-1 rounded-md bg-indigo-50 border border-indigo-200 text-[#4834b8] font-mono font-bold text-[11px] tabular-nums min-w-0 max-w-full truncate">
                   {sectionsForClass(selectedClass).length} Sec ({sectionsForClass(selectedClass).map((d) => d.sectionName).join(", ") || "—"})
                 </span>
               )}
@@ -581,7 +581,7 @@ export default function ClassesSubjects() {
                   setNewSectionRoom("");
                   setNewSectionOpen(true);
                 }}
-                className="px-3 py-1.5 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer text-[11px]"
+                className="px-3 py-1.5 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer text-[11px]"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
                 <span>Add Section(s)</span>
