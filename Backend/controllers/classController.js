@@ -791,6 +791,60 @@ export const deleteClass = async (req, res) => {
   }
 };
 
+/* ── DELETE A SECTION FROM A CLASS ── */
+export const deleteClassSection = async (req, res) => {
+  try {
+    const schoolId = req.user?.school_id;
+    if (!schoolId)
+      return res
+        .status(400)
+        .json({ success: false, message: "School ID is required" });
+
+    const cls = await Class.findOne({ _id: req.params.id, schoolId });
+    if (!cls)
+      return res
+        .status(404)
+        .json({ success: false, message: "Class not found" });
+
+    const details = cls.details || [];
+    const sectionId = String(req.params.sectionId || "");
+    const index = details.findIndex(
+      (d) => String(d.sectionId?._id || d.sectionId) === sectionId,
+    );
+    if (index === -1)
+      return res.status(404).json({
+        success: false,
+        message: "Section not found in this class",
+      });
+
+    if (details.length <= 1)
+      return res.status(400).json({
+        success: false,
+        message: "A class must keep at least one section",
+      });
+
+    // A section with students cannot be deleted; they must be shifted first.
+    const assignedCount = await Student.countDocuments({
+      schoolId,
+      classId: cls._id,
+      sectionId: details[index].sectionId,
+    }).setOptions({ skipSession: true });
+    if (assignedCount > 0)
+      return res.status(400).json({
+        success: false,
+        message: `Cannot delete this section: ${assignedCount} student(s) are assigned. Shift them to another section first.`,
+      });
+
+    details.splice(index, 1);
+    cls.details = details;
+    await cls.save();
+
+    res.json({ success: true, message: "Section deleted successfully" });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 /* ── GET ALL CLASSES (ADMIN) ── */
 export const getAllClasses = async (req, res) => {
   try {

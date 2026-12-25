@@ -214,6 +214,48 @@ export default function ClassesSubjects() {
     }
   };
 
+  const deleteSectionFromClass = async (d) => {
+    const secId = sectionKey(d);
+    if (!secId) {
+      toast.error("This section is not saved yet.");
+      return;
+    }
+    if (sectionsForClass(selectedClass).length <= 1) {
+      toast.error("A class must keep at least one section.");
+      return;
+    }
+    const enrolled = Number(d.studentCount) || 0;
+    if (enrolled > 0) {
+      toast.error(
+        `Cannot delete Section ${d.sectionName}: ${enrolled} student(s) are assigned. Shift them to another section first.`,
+      );
+      return;
+    }
+    if (!window.confirm(`Delete section ${d.sectionName}? This cannot be undone.`)) return;
+    try {
+      await axios.delete(
+        `${API}/classes/${selectedClass._id}/sections/${secId}`,
+        { withCredentials: true },
+      );
+      toast.success(`Section ${d.sectionName} deleted.`);
+      setClasses((prev) =>
+        prev.map((c) =>
+          c._id === selectedClass._id
+            ? {
+                ...c,
+                details: (c.details || []).filter(
+                  (x) => sectionKey(x) !== secId,
+                ),
+              }
+            : c,
+        ),
+      );
+      notifyAcademicDataChanged();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to delete section.");
+    }
+  };
+
   const openEditClassModal = (cls) => {
     setEditClassData(cls);
     setEditClassOpen(true);
@@ -789,7 +831,7 @@ export default function ClassesSubjects() {
                                   <button type="button" onClick={() => { setSectionMenuIndex(null); loadRoster(d, { openAssign: true }); }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">Add / Assign Students</button>
                                   <button type="button" onClick={async () => { setSectionMenuIndex(null); setRollNoSection(d); setRollNoOpen(true); setRollNoLoading(true); setRollNoStudents([]); try { const res = await axios.get(`${API}/students`, { params: { classId: selectedClass._id, status: "all", limit: "all" }, withCredentials: true }); const all = res.data?.data || res.data || []; const secId = d.sectionId?._id || d.sectionId; const filtered = (Array.isArray(all) ? all : []).filter((st) => String(st.sectionId?._id || st.sectionId) === String(secId)); setRollNoStudents(filtered); } catch (err) { toast.error(err?.response?.data?.message || "Failed to load students."); } finally { setRollNoLoading(false); } }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">Auto-Assign Roll No.</button>
                                   <button type="button" onClick={() => { setSectionMenuIndex(null); setEditSectionClass(selectedClass); setEditSectionDetail(d); setEditSectionName(d.sectionName || ""); setEditSectionCapacity(d.capacity || 40); setEditSectionRoom(d.roomNumber || ""); setEditSectionOpen(true); }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">Edit Section Details</button>
-                                  <button type="button" onClick={() => { setSectionMenuIndex(null); if (window.confirm(`Delete section ${d.sectionName}?`)) toast.info("Delete section coming soon."); }} className="w-full text-left px-3 py-2 text-xs text-rose-600 hover:bg-rose-50">Delete Section</button>
+                                  <button type="button" onClick={() => { setSectionMenuIndex(null); deleteSectionFromClass(d); }} className="w-full text-left px-3 py-2 text-xs text-rose-600 hover:bg-rose-50">Delete Section</button>
                                 </div>
                               )}
                             </div>

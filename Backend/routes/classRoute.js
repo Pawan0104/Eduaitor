@@ -6,6 +6,7 @@ import {
   getClassesFlat,
   updateClass,
   deleteClass,
+  deleteClassSection,
   getAllClasses,
   getTeacherClasses,
 } from "../controllers/classController.js";
@@ -23,6 +24,7 @@ router.post("/create", authMiddleware, createClass);
 router.get("/teacher/my-classes", authMiddleware, getTeacherClasses);
 router.put("/update/:id", authMiddleware, updateClass);
 router.delete("/delete/:id", authMiddleware, deleteClass);
+router.delete("/:id/sections/:sectionId", authMiddleware, deleteClassSection);
 router.get("/:id", authMiddleware, getClassById);
 
 export default router;
