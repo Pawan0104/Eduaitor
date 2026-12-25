@@ -111,6 +111,7 @@ import {
   feeNewMessage,
   feeNewPaginated,
   feeNewSuccess,
+  forbidden,
   notFound,
   optionalDate,
   optionalObjectId,
@@ -776,6 +777,33 @@ export const updateHead = feeNewAsyncHandler(async (req, res) => {
 export const deleteHead = feeNewAsyncHandler(async (req, res) => {
   const schoolId = schoolIdFromReq(req);
   const doc = await ownedOr404(FeeNewHead, req.params.id, schoolId, "Fee head");
+  // A head referenced by any fee record must not be deleted; deactivate it.
+  const [structures, assignments, dues, concessions, discountRules] =
+    await Promise.all([
+      FeeNewStructureVersion.countDocuments({
+        schoolId,
+        "lines.headId": doc._id,
+      }).setOptions({ skipSession: true }),
+      FeeNewAssignment.countDocuments({
+        schoolId,
+        "snapshot.lines.headId": doc._id,
+      }).setOptions({ skipSession: true }),
+      FeeNewDue.countDocuments({ schoolId, headId: doc._id }).setOptions({
+        skipSession: true,
+      }),
+      FeeNewConcession.countDocuments({ schoolId, headId: doc._id }).setOptions({
+        skipSession: true,
+      }),
+      FeeNewDiscountRule.countDocuments({
+        schoolId,
+        appliesToHeadIds: doc._id,
+      }).setOptions({ skipSession: true }),
+    ]);
+  if (structures + assignments + dues + concessions + discountRules > 0) {
+    throw conflict(
+      "This fee head is used in fee records. Deactivate it instead of deleting.",
+    );
+  }
   await doc.deleteOne();
   await audit(req, "head_deleted", "FeeNewHead", doc._id, doc.name);
   feeNewMessage(res, "Fee head deleted");
@@ -1856,6 +1884,99 @@ export const getReceipt = feeNewAsyncHandler(async (req, res) => {
     ...(doc.toObject ? doc.toObject() : doc),
     allocations: detailAllocations,
     refunds,
+  });
+});
+
+/** Read-only fee summary for the logged-in parent's selected child. */
+export const getParentFeeSummary = feeNewAsyncHandler(async (req, res) => {
+  if (req.user?.loginAs !== "parent") {
+    throw forbidden("Parent access only");
+  }
+  const schoolId = schoolIdFromReq(req);
+  const studentId = req.user?.student_id;
+  if (!studentId) throw badRequest("Parent student context is missing");
+
+  const student = await Student.findOne({ _id: studentId, schoolId })
+    .select("firstName lastName studentId classId sectionId")
+    .populate("classId", "name")
+    .populate("sectionId", "name")
+    .lean();
+  if (!student) throw notFound("Student not found");
+
+  const [dues, payments] = await Promise.all([
+    FeeNewDue.find({ schoolId, studentId }).sort({ dueDate: 1 }).lean(),
+    FeeNewPayment.find({ schoolId, studentId, status: "settled" })
+      .sort({ paymentDate: -1 })
+      .limit(50)
+      .lean(),
+  ]);
+
+  const today = new Date();
+  const rows = dues
+    .map((due) => serializeDue(due))
+    .filter((due) => due.status !== "cancelled");
+  const outstandingRows = rows.filter((due) => Number(due.outstandingPaise) > 0);
+  const overdue = outstandingRows.filter(
+    (due) => due.dueDate && new Date(due.dueDate) < today,
+  );
+  const upcoming = outstandingRows.filter(
+    (due) => !due.dueDate || new Date(due.dueDate) >= today,
+  );
+
+  const chargedPaise = rows.reduce(
+    (sum, due) =>
+      sum + Number(due.netPaise || 0) - Number(due.concessionPaise || 0),
+    0,
+  );
+  const paidPaise = rows.reduce(
+    (sum, due) =>
+      sum +
+      Number(due.paidPaise || 0) +
+      Number(due.lateFeePaidPaise || 0) -
+      Number(due.refundedPaise || 0) -
+      Number(due.lateFeeRefundedPaise || 0),
+    0,
+  );
+  const outstandingPaise = outstandingRows.reduce(
+    (sum, due) => sum + Number(due.outstandingPaise || 0),
+    0,
+  );
+
+  const shapeDue = (due) => ({
+    id: due._id,
+    headName: due.headName,
+    label: due.label,
+    dueDate: due.dueDate,
+    outstandingPaise: Number(due.outstandingPaise || 0),
+    status: due.status,
+  });
+
+  feeNewSuccess(res, {
+    student: {
+      id: student._id,
+      name: `${student.firstName || ""} ${student.lastName || ""}`.trim(),
+      admissionNumber: student.studentId || "",
+      className: student.classId?.name || "",
+      sectionName: student.sectionId?.name || "",
+    },
+    summary: {
+      chargedPaise,
+      paidPaise,
+      outstandingPaise,
+      overdueCount: overdue.length,
+      upcomingCount: upcoming.length,
+    },
+    upcoming: upcoming.slice(0, 10).map(shapeDue),
+    overdue: overdue.slice(0, 10).map(shapeDue),
+    receipts: payments.map((payment) => ({
+      id: payment._id,
+      receiptNo: payment.receiptNo,
+      paymentDate: payment.paymentDate,
+      amountPaise: Number(payment.amountPaise || 0),
+      paymentMode: payment.paymentMode,
+      referenceNo: payment.referenceNo || payment.utr || "",
+      refundedPaise: Number(payment.refundedPaise || 0),
+    })),
   });
 });
 

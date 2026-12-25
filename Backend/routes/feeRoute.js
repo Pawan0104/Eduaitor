@@ -22,6 +22,7 @@ import {
 } from "../controllers/feeController.js";
 import { authMiddleware, requireRoles } from "../auth/auth.js";
 import checkModuleAccess from "../middlewares/checkModuleAccess.js";
+import { getParentFeeSummary } from "../controllers/feeNewController.js";
 
 const router = express.Router();
 
@@ -50,6 +51,8 @@ router.get("/", ...schoolOrStaffFees, AllStudentHistory);
 
 // fee details for student / parent
 router.get("/parent/student/me", authMiddleware, getMyFeeDetails);
+// Read-only summary from Fee Management (New); legacy response above is unchanged.
+router.get("/parent/student/new-fee", authMiddleware, getParentFeeSummary);
 
 // Receipt + financial reports (must be before /:classId)
 router.get("/receipt/:paymentId", authMiddleware, getFeeReceipt);

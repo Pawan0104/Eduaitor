@@ -4,6 +4,7 @@ import { FaArrowLeft } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { useAuth } from "../context/AuthContext";
 import api from "../config/axios";
+import ParentNewFeeSummary from "../components/ParentNewFeeSummary";
 
 // ─── Mock data for development (replace with real API call) ───────────────────
 const MOCK_DATA = {
@@ -987,6 +988,9 @@ export default function ParentFee({ studentId, token }) {
             sub={remainingDue === 0 ? "Cleared" : "Pending"}
           />
         </div>
+
+        {/* ── Fee Management (New) read-only summary ──────────────────────── */}
+        <ParentNewFeeSummary />
 
         {/* ── Online payment ──────────────────────────────────────────────── */}
         <div className="mt-4 bg-[rgb(var(--surface))] rounded-2xl border border-[rgb(var(--border))] shadow-sm p-4">
