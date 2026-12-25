@@ -397,6 +397,16 @@ function DashboardTab({ meta }) {
     ["upcoming", "Upcoming installments", data.upcomingInstallments],
     ["overdue", "Overdue installments", data.overdueInstallments],
   ];
+  const cardTone = {
+    expected: "border-indigo-200 bg-indigo-50 text-indigo-700 hover:border-indigo-400",
+    collected: "border-emerald-200 bg-emerald-50 text-emerald-700 hover:border-emerald-400",
+    outstanding: "border-rose-200 bg-rose-50 text-rose-700 hover:border-rose-400",
+    today: "border-sky-200 bg-sky-50 text-sky-700 hover:border-sky-400",
+    monthly: "border-violet-200 bg-violet-50 text-violet-700 hover:border-violet-400",
+    pending: "border-amber-200 bg-amber-50 text-amber-700 hover:border-amber-400",
+    upcoming: "border-sky-200 bg-sky-50 text-sky-700 hover:border-sky-400",
+    overdue: "border-rose-200 bg-rose-50 text-rose-700 hover:border-rose-400",
+  };
   return (
     <div className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
@@ -405,12 +415,12 @@ function DashboardTab({ meta }) {
             key={key}
             type="button"
             onClick={() => openDetail(key, label)}
-            className="cursor-pointer rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))] p-3 text-left transition hover:border-indigo-300 hover:shadow-sm"
+            className={`cursor-pointer rounded-xl border p-3 text-left transition hover:shadow-sm ${cardTone[key] || "border-[rgb(var(--border))] bg-[rgb(var(--bg))]"}`}
           >
-            <div className="text-[10px] font-bold uppercase tracking-wider text-[rgb(var(--text-muted))]">
+            <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
               {label}
             </div>
-            <div className="mt-1 text-sm font-bold text-[rgb(var(--text))]">{inr(value)}</div>
+            <div className="mt-1 text-sm font-bold">{inr(value)}</div>
           </button>
         ))}
       </div>
@@ -420,10 +430,10 @@ function DashboardTab({ meta }) {
             key={key}
             type="button"
             onClick={() => openDetail(key, label)}
-            className="cursor-pointer rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-left transition hover:border-indigo-300 hover:shadow-sm"
+            className={`cursor-pointer rounded-xl border p-3 text-left transition hover:shadow-sm ${cardTone[key] || "border-[rgb(var(--border))] bg-[rgb(var(--surface))]"}`}
           >
-            <div className="text-[10px] font-bold uppercase tracking-wider text-[rgb(var(--text-muted))]">{label}</div>
-            <div className="mt-1 text-lg font-bold text-[rgb(var(--text))]">{value}</div>
+            <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">{label}</div>
+            <div className="mt-1 text-lg font-bold">{value}</div>
           </button>
         ))}
       </div>
