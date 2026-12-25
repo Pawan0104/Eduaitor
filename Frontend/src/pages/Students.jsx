@@ -115,7 +115,7 @@ const money = (value) => {
 
 const isConfirmed = (s = {}) => s.confirmationStatus !== "Non-Confirmed";
 
-const convStatusLabel = (s = {}) => (isConfirmed(s) ? "Confirmed" : "Not Confirmed");
+const convStatusLabel = (s = {}) => (isConfirmed(s) ? "Yes" : "No");
 
 const enrollOf = (s = {}) => (s.feeBatch === "Old" ? "P" : "N");
 
@@ -143,7 +143,7 @@ const STATIC_REPORT_FIELDS = [
   // Student
   { key: "fullName", label: "Student Name", group: "Student", get: (s) => fullName(s) },
   { key: "studentId", label: "Adm No", group: "Student", get: (s) => s.studentId || "" },
-  { key: "confirmationStatus", label: "Adm. Status", group: "Student", get: (s) => convStatusLabel(s) },
+  { key: "confirmationStatus", label: "Document", group: "Student", get: (s) => convStatusLabel(s) },
   { key: "admissionDate", label: "Adm. Date", group: "Student", get: (s) => fmtDate(s.admissionDate) },
   { key: "srNo", label: "SR No", group: "Student", get: (s) => s.srNo || "" },
   { key: "rollNo", label: "Roll No", group: "Student", get: (s) => s.rollNo || "" },
@@ -1000,7 +1000,7 @@ const Students = () => {
       items.push({ key: "status", label: `Status: ${status}`, clear: () => { setStatus("Active"); setPage(1); } });
     }
     if (admStatus !== "All") {
-      items.push({ key: "adm", label: `Adm: ${admStatus}`, clear: () => { setAdmStatus("All"); setPage(1); } });
+      items.push({ key: "adm", label: `Document: ${admStatus === "Confirmed" ? "Yes" : admStatus === "Not Confirmed" ? "No" : admStatus}`, clear: () => { setAdmStatus("All"); setPage(1); } });
     }
     if (selectedClassName) {
       items.push({ key: "class", label: `Class: ${selectedClassName}`, clear: () => { setClassId(""); setPage(1); } });
@@ -1924,8 +1924,8 @@ const Students = () => {
                 className="w-full h-8 px-2.5 rounded bg-white border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none"
               >
                 <option value="All">Adm. Status: All</option>
-                <option value="Confirmed">Confirmed</option>
-                <option value="Not Confirmed">Not Confirmed</option>
+                <option value="Confirmed">Yes</option>
+                <option value="Not Confirmed">No</option>
               </select>
             </div>
 
@@ -2126,11 +2126,11 @@ const Students = () => {
                       <td className="py-2.5 px-2.5">
                         {isConfirmed(student) ? (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            Confirmed
+                            Yes
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                            Not Confirmed
+                            No
                           </span>
                         )}
                       </td>

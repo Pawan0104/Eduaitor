@@ -47,6 +47,17 @@ export default function ChangePassword() {
     });
   };
 
+  const handleBlur = (e) => {
+    const { name, value } = e.target;
+    setFieldErrors((prev) => ({
+      ...prev,
+      [name]: validateField(name, value, form),
+      ...(name === "newPassword" && form.confirmPassword
+        ? { confirmPassword: validateField("confirmPassword", form.confirmPassword, { ...form, newPassword: value }) }
+        : {}),
+    }));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     const e2 = {
@@ -102,7 +113,7 @@ export default function ChangePassword() {
                 name="newPassword"
                 placeholder="New Password"
                 value={form.newPassword}
-                onChange={handleChange}
+                onChange={handleChange} onBlur={handleBlur}
                 required
                 className={`w-full pl-11 pr-10 py-3 rounded-xl border focus:ring-2 focus:ring-indigo-400 outline-none ${fieldErrors.newPassword ? "border-red-400" : "border-gray-200"}`}
               />
@@ -125,7 +136,7 @@ export default function ChangePassword() {
                 name="confirmPassword"
                 placeholder="Confirm New Password"
                 value={form.confirmPassword}
-                onChange={handleChange}
+                onChange={handleChange} onBlur={handleBlur}
                 required
                 className={`w-full pl-11 pr-10 py-3 rounded-xl border focus:ring-2 focus:ring-indigo-400 outline-none ${fieldErrors.confirmPassword ? "border-red-400" : "border-gray-200"}`}
               />

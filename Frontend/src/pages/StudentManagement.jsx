@@ -21,7 +21,7 @@ const API = import.meta.env.VITE_API_URL;
 /**
  * Field-level overrides from the school's Admission Form Builder.
  * `Input`, `Select` and `File` read this to hide fields or swap the label.
- * `enforceRequired` is false when Confirmation Status is Non-Confirmed.
+ * `enforceRequired` is false when Document is No (Non-Confirmed).
  */
 const AdmissionFieldsContext = createContext({
   fields: new Map(),
@@ -2906,18 +2906,18 @@ const StudentManagement = () => {
                 </span>
               </label>
               <label className="flex flex-col gap-1 text-sm font-medium">
-                <span>Confirmation Status</span>
+                <span>Document</span>
                 <select
                   name="confirmationStatus"
-                  value={form.confirmationStatus || "Non-Confirmed"}
+                  value={form.confirmationStatus === "Confirmed" ? "Yes" : "No"}
                   onChange={handleChange}
                   className="w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2.5 text-sm outline-none focus:border-[rgb(var(--primary))]"
                 >
-                  <option value="Non-Confirmed">Non-Confirmed</option>
-                  <option value="Confirmed">Confirmed</option>
+                  <option value="Non-Confirmed">No</option>
+                  <option value="Confirmed">Yes</option>
                 </select>
                 <span className="text-[11px] font-normal text-[rgb(var(--text-muted))]">
-                  Non-Confirmed: no fields are mandatory. Confirmed: required
+                  No: no fields are mandatory. Yes: required
                   fields must be filled.
                 </span>
               </label>
@@ -4434,8 +4434,8 @@ const ReviewStep = ({
       <Section title="Student identity" headerClass="">
         <Field name="studentId" label="Admission number" value={form.studentId || "—"} />
         <Field
-          label="Confirmation status"
-          value={form.confirmationStatus || "Non-Confirmed"}
+          label="Document"
+          value={form.confirmationStatus === "Confirmed" ? "Yes" : "No"}
         />
         <Field name="firstName" label="First name" value={form.firstName} />
         <Field name="lastName" label="Last name" value={form.lastName} />

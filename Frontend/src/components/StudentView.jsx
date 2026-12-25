@@ -438,10 +438,10 @@ const StudentView = () => {
             </div>
             <div>
               <p className="text-xs text-[rgb(var(--text))] uppercase tracking-wide">
-                Confirmation
+                Document
               </p>
               <p className="text-sm font-medium text-[rgb(var(--text))]">
-                {student.confirmationStatus || "Non-Confirmed"}
+                {student.confirmationStatus === "Confirmed" ? "Yes" : "No"}
               </p>
             </div>
           </div>
