@@ -36,6 +36,19 @@ import {
   studentSummary,
   transactionsList,
 } from "../controllers/feeProController.js";
+import {
+  transportAssign,
+  transportAssignmentsList,
+  transportChange,
+  transportDiscontinue,
+  transportRatesList,
+  transportRoutesCreate,
+  transportRoutesList,
+  transportRoutesUpdate,
+  transportStopsCreate,
+  transportStopsUpdate,
+  transportStudentGet,
+} from "../controllers/feeProTransportController.js";
 
 const router = express.Router();
 
@@ -81,5 +94,18 @@ router.post("/refunds", refundsCreate);
 router.post("/refunds/:id/review", refundsReview);
 
 router.get("/reports", reportsGet);
+
+/* Transport Master + student transport assignment */
+router.get("/transport/routes", transportRoutesList);
+router.post("/transport/routes", transportRoutesCreate);
+router.put("/transport/routes/:id", transportRoutesUpdate);
+router.post("/transport/stops", transportStopsCreate);
+router.put("/transport/stops/:id", transportStopsUpdate);
+router.get("/transport/stops/:id/rates", transportRatesList);
+router.get("/transport/assignments", transportAssignmentsList);
+router.get("/transport/students/:studentId", transportStudentGet);
+router.post("/transport/assign", transportAssign);
+router.post("/transport/change", transportChange);
+router.post("/transport/discontinue", transportDiscontinue);
 
 export default router;

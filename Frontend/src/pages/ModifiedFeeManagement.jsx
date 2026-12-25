@@ -14,6 +14,8 @@ const TABS = [
   { key: "structures", label: "Fee Structures" },
   { key: "assign", label: "Assign Fees" },
   { key: "collect", label: "Collect Fee" },
+  { key: "transport-master", label: "Transport Master" },
+  { key: "transport-assign", label: "Assign Transport" },
   { key: "ledger", label: "Student Ledger" },
   { key: "reports", label: "Reports" },
 ];
@@ -1091,6 +1093,444 @@ function LedgerTab({ meta }) {
   );
 }
 
+/* ── Transport Master ─────────────────────────────────────────── */
+function TransportMasterTab() {
+  const [routes, setRoutes] = useState([]);
+  const [routeForm, setRouteForm] = useState({ name: "", code: "", description: "" });
+  const [stopForms, setStopForms] = useState({});
+  const [feeEdits, setFeeEdits] = useState({});
+  const [history, setHistory] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setRoutes(await request("get", "/transport/routes"));
+    } catch (error) {
+      toast.error(error.message);
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const createRoute = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await request("post", "/transport/routes", { data: routeForm });
+      toast.success("Transport route created");
+      setRouteForm({ name: "", code: "", description: "" });
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const updateRoute = async (route, patch) => {
+    try {
+      await request("put", `/transport/routes/${idOf(route)}`, { data: patch });
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+  const stopForm = (routeId) =>
+    stopForms[routeId] || { name: "", feeRupees: "", pickupTime: "", dropTime: "" };
+  const setStopField = (routeId, patch) =>
+    setStopForms((current) => ({
+      ...current,
+      [routeId]: { ...stopForm(routeId), ...patch },
+    }));
+  const createStop = async (route) => {
+    const routeId = idOf(route);
+    const form = stopForm(routeId);
+    if (!form.name.trim() || !form.feeRupees) {
+      toast.error("Enter a stop name and monthly fee");
+      return;
+    }
+    try {
+      await request("post", "/transport/stops", {
+        data: {
+          routeId,
+          name: form.name,
+          monthlyFeePaise: toPaise(form.feeRupees),
+          pickupTime: form.pickupTime,
+          dropTime: form.dropTime,
+        },
+      });
+      toast.success("Stop added");
+      setStopForms((current) => ({
+        ...current,
+        [routeId]: { name: "", feeRupees: "", pickupTime: "", dropTime: "" },
+      }));
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+  const updateStop = async (stop, patch) => {
+    try {
+      await request("put", `/transport/stops/${idOf(stop)}`, { data: patch });
+      toast.success("Stop updated");
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+  const showHistory = async (stop) => {
+    try {
+      setHistory({ stop, rows: await request("get", `/transport/stops/${idOf(stop)}/rates`) });
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <Card title="Add transport route" description="Routes and stops are the single source of transport rates.">
+        <form onSubmit={createRoute} className="grid gap-2 sm:grid-cols-4">
+          <Field label="Route name">
+            <input className={fieldClass} value={routeForm.name} onChange={(e) => setRouteForm({ ...routeForm, name: e.target.value })} placeholder="City Route" required />
+          </Field>
+          <Field label="Route code">
+            <input className={fieldClass} value={routeForm.code} onChange={(e) => setRouteForm({ ...routeForm, code: e.target.value })} placeholder="CITY" required />
+          </Field>
+          <Field label="Description">
+            <input className={fieldClass} value={routeForm.description} onChange={(e) => setRouteForm({ ...routeForm, description: e.target.value })} placeholder="Optional" />
+          </Field>
+          <div className="flex items-end">
+            <Button type="submit" className="w-full justify-center" disabled={busy}>{busy ? "Saving…" : "Add route"}</Button>
+          </div>
+        </form>
+      </Card>
+
+      <Card title={`Routes & stops (${routes.length})`} description="Changing a stop fee appends rate history; existing assignments keep their frozen rate.">
+        <div className="space-y-3">
+          {routes.length === 0 && (
+            <p className="text-[11px] text-[rgb(var(--text-muted))]">No transport routes yet.</p>
+          )}
+          {routes.map((route) => {
+            const routeId = idOf(route);
+            const form = stopForm(routeId);
+            return (
+              <div key={routeId} className="rounded-xl border border-[rgb(var(--border))] p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold text-[rgb(var(--text))]">{route.name}</span>
+                    <span className="ml-2 font-mono text-[10px] text-[rgb(var(--text-muted))]">{route.code}</span>
+                    {route.description && (
+                      <span className="ml-2 text-[10px] text-[rgb(var(--text-muted))]">{route.description}</span>
+                    )}
+                  </div>
+                  <Button variant="ghost" onClick={() => updateRoute(route, { active: !route.active })}>
+                    {route.active ? "Deactivate route" : "Activate route"}
+                  </Button>
+                </div>
+
+                <Table headers={["Stop", "Monthly fee", "Pickup", "Drop", "Status", "Actions"]} empty={!route.stops?.length ? "No stops on this route." : ""}>
+                  {(route.stops || []).map((stop) => {
+                    const stopId = idOf(stop);
+                    const editValue = feeEdits[stopId] ?? String(Number(stop.monthlyFeePaise || 0) / 100);
+                    return (
+                      <tr key={stopId}>
+                        <td className="px-3 py-2 font-semibold">{stop.name}</td>
+                        <td className="px-3 py-2">
+                          <div className="flex items-center gap-1">
+                            <span>₹</span>
+                            <input
+                              className="w-20 rounded border border-[rgb(var(--border))] px-1.5 py-1 text-[11px]"
+                              inputMode="decimal"
+                              value={editValue}
+                              onChange={(e) => setFeeEdits((current) => ({ ...current, [stopId]: e.target.value }))}
+                            />
+                            <Button
+                              variant="ghost"
+                              onClick={() => {
+                                updateStop(stop, { monthlyFeePaise: toPaise(editValue) });
+                                setFeeEdits((current) => ({ ...current, [stopId]: undefined }));
+                              }}
+                            >
+                              Save
+                            </Button>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2">{stop.pickupTime || "—"}</td>
+                        <td className="px-3 py-2">{stop.dropTime || "—"}</td>
+                        <td className="px-3 py-2">{stop.active ? "Active" : "Inactive"}</td>
+                        <td className="px-3 py-2">
+                          <div className="flex gap-1">
+                            <Button variant="ghost" onClick={() => showHistory(stop)}>History</Button>
+                            <Button variant="ghost" onClick={() => updateStop(stop, { active: !stop.active })}>
+                              {stop.active ? "Deactivate" : "Activate"}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </Table>
+
+                <div className="grid gap-2 sm:grid-cols-5">
+                  <input className={fieldClass} placeholder="New stop name" value={form.name} onChange={(e) => setStopField(routeId, { name: e.target.value })} />
+                  <input className={fieldClass} placeholder="Monthly fee ₹" inputMode="decimal" value={form.feeRupees} onChange={(e) => setStopField(routeId, { feeRupees: e.target.value })} />
+                  <input className={fieldClass} placeholder="Pickup time" value={form.pickupTime} onChange={(e) => setStopField(routeId, { pickupTime: e.target.value })} />
+                  <input className={fieldClass} placeholder="Drop time" value={form.dropTime} onChange={(e) => setStopField(routeId, { dropTime: e.target.value })} />
+                  <Button onClick={() => createStop(route)}>Add stop</Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      {history && (
+        <Card
+          title={`Rate history · ${history.stop.name}`}
+          actions={<Button variant="ghost" onClick={() => setHistory(null)}>Close</Button>}
+        >
+          <Table headers={["Effective from", "Monthly fee", "Reason", "Changed by"]} empty="No rate history.">
+            {history.rows.map((row, index) => (
+              <tr key={String(row._id) || index}>
+                <td className="px-3 py-2">{shortDate(row.effectiveFrom)}</td>
+                <td className="px-3 py-2 font-semibold">{inr(row.monthlyFeePaise)}</td>
+                <td className="px-3 py-2">{row.reason || "—"}</td>
+                <td className="px-3 py-2">{row.changedBy?.name || "—"}</td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/* ── Assign Transport ─────────────────────────────────────────── */
+function TransportAssignTab({ meta }) {
+  const [search, setSearch] = useState("");
+  const [studentId, setStudentId] = useState("");
+  const [studentData, setStudentData] = useState(null);
+  const [routes, setRoutes] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({
+    routeId: "",
+    stopId: "",
+    effectiveFrom: new Date().toISOString().slice(0, 10),
+    endDate: new Date().toISOString().slice(0, 10),
+    transportType: "both",
+    reason: "",
+  });
+
+  const students = meta.students || [];
+  const matches = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return [];
+    return students
+      .filter((row) =>
+        [studentName(row), row.studentId, row.fatherMobile, row.classId?.name]
+          .filter(Boolean)
+          .some((value) => String(value).toLowerCase().includes(term)),
+      )
+      .slice(0, 20);
+  }, [students, search]);
+
+  const loadStudent = useCallback(async () => {
+    if (!studentId) {
+      setStudentData(null);
+      return;
+    }
+    try {
+      setStudentData(await request("get", `/transport/students/${studentId}`));
+    } catch (error) {
+      toast.error(error.message);
+    }
+  }, [studentId]);
+
+  useEffect(() => {
+    loadStudent();
+  }, [loadStudent]);
+
+  useEffect(() => {
+    request("get", "/transport/routes", { params: { active: true } })
+      .then((rows) => {
+        setRoutes(rows);
+        if (rows[0]) setForm((current) => ({ ...current, routeId: idOf(rows[0]) }));
+      })
+      .catch((error) => toast.error(error.message));
+  }, []);
+
+  const route = routes.find((row) => idOf(row) === form.routeId);
+  const activeStops = (route?.stops || []).filter((stop) => stop.active);
+  const stop = activeStops.find((row) => idOf(row) === form.stopId);
+  const student = students.find((row) => idOf(row) === studentId);
+  const active = studentData?.active;
+
+  const submit = async (kind) => {
+    if (!studentId) return toast.error("Select a student");
+    if (!form.routeId || !form.stopId) return toast.error("Select a route and stop");
+    setBusy(true);
+    try {
+      await request("post", kind === "change" ? "/transport/change" : "/transport/assign", {
+        data: {
+          studentId,
+          routeId: form.routeId,
+          stopId: form.stopId,
+          effectiveFrom: form.effectiveFrom,
+          transportType: form.transportType,
+          reason: form.reason,
+        },
+      });
+      toast.success(kind === "change" ? "Transport changed" : "Transport assigned");
+      await loadStudent();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const discontinue = async () => {
+    if (!active) return;
+    setBusy(true);
+    try {
+      await request("post", "/transport/discontinue", {
+        data: { studentId, effectiveTo: form.endDate, reason: form.reason },
+      });
+      toast.success("Transport discontinued");
+      await loadStudent();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <Card title="Find student" description="Search by name, admission number, student ID or parent mobile.">
+        <input className={fieldClass} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Type a name, admission no, ID or mobile…" />
+        {search.trim() && (
+          <div className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+            {matches.length === 0 && (
+              <p className="text-[11px] text-[rgb(var(--text-muted))]">No student found.</p>
+            )}
+            {matches.map((row) => (
+              <button
+                key={idOf(row)}
+                type="button"
+                onClick={() => {
+                  setStudentId(idOf(row));
+                  setSearch("");
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-lg border border-[rgb(var(--border))] px-3 py-2 text-left text-[11px] hover:bg-[rgb(var(--bg))]"
+              >
+                <span className="font-semibold text-[rgb(var(--text))]">{studentName(row)}</span>
+                <span className="text-[rgb(var(--text-muted))]">{row.studentId || "—"} · {row.classId?.name || "—"}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {student && (
+          <p className="mt-2 text-[11px] text-[rgb(var(--text))]">
+            Selected: <strong>{studentName(student)}</strong> · {student.studentId || "—"}
+          </p>
+        )}
+      </Card>
+
+      {studentData && (
+        <Card
+          title="Current transport"
+          description={
+            active
+              ? `${active.routeName} · ${active.stopName} · ${inr(active.monthlyFeePaise)}/month from ${shortDate(active.effectiveFrom)}`
+              : "No active transport assignment."
+          }
+        >
+          <Table headers={["Route", "Stop", "Monthly fee", "From", "To", "Status", "Generated"]} empty="No transport history.">
+            {(studentData.history || []).map((row) => (
+              <tr key={String(row._id)}>
+                <td className="px-3 py-2">{row.routeName}</td>
+                <td className="px-3 py-2">{row.stopName}</td>
+                <td className="px-3 py-2">{inr(row.monthlyFeePaise)}</td>
+                <td className="px-3 py-2">{shortDate(row.effectiveFrom)}</td>
+                <td className="px-3 py-2">{row.effectiveTo ? shortDate(row.effectiveTo) : "—"}</td>
+                <td className="px-3 py-2 capitalize">{row.status}</td>
+                <td className="px-3 py-2">{inr(row.generatedPaise)}</td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
+      )}
+
+      {studentId && (
+        <Card
+          title={active ? "Change transport" : "Assign transport"}
+          description="The stop's monthly fee is charged through the normal Fee Pro installments and collection."
+        >
+          <div className="grid gap-2 sm:grid-cols-3">
+            <Field label="Route">
+              <select
+                className={fieldClass}
+                value={form.routeId}
+                onChange={(e) => setForm({ ...form, routeId: e.target.value, stopId: "" })}
+              >
+                <option value="">Select route</option>
+                {routes.map((row) => (
+                  <option key={idOf(row)} value={idOf(row)}>{row.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Stop">
+              <select
+                className={fieldClass}
+                value={form.stopId}
+                onChange={(e) => setForm({ ...form, stopId: e.target.value })}
+              >
+                <option value="">Select stop</option>
+                {activeStops.map((row) => (
+                  <option key={idOf(row)} value={idOf(row)}>
+                    {row.name} · {inr(row.monthlyFeePaise)}/month
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Monthly fee">
+              <input className={fieldClass} readOnly value={stop ? inr(stop.monthlyFeePaise) : "Select a stop"} />
+            </Field>
+            <Field label="Effective from">
+              <input type="date" className={fieldClass} value={form.effectiveFrom} onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })} />
+            </Field>
+            <Field label="Transport type">
+              <select className={fieldClass} value={form.transportType} onChange={(e) => setForm({ ...form, transportType: e.target.value })}>
+                <option value="both">Both pickup and drop</option>
+                <option value="pickup">Pickup only</option>
+                <option value="drop">Drop only</option>
+              </select>
+            </Field>
+            <Field label="Reason / remark">
+              <input className={fieldClass} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Optional" />
+            </Field>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {active ? (
+              <>
+                <Button onClick={() => submit("change")} disabled={busy}>{busy ? "Saving…" : "Change transport"}</Button>
+                <input type="date" className={`${fieldClass} w-auto`} value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} />
+                <Button variant="danger" onClick={discontinue} disabled={busy}>Discontinue transport</Button>
+              </>
+            ) : (
+              <Button onClick={() => submit("assign")} disabled={busy}>{busy ? "Saving…" : "Assign transport"}</Button>
+            )}
+          </div>
+          <p className="mt-2 text-[10px] text-[rgb(var(--text-muted))]">
+            Paid installments are never changed. Unpaid future transport installments are cancelled on change or discontinuation.
+          </p>
+        </Card>
+      )}
+    </div>
+  );
+}
+
 /* ── Reports ──────────────────────────────────────────────────── */
 function ReportsTab({ meta }) {
   const [type, setType] = useState("daily");
@@ -1214,6 +1654,8 @@ export default function ModifiedFeeManagement() {
             {tab === "structures" && <StructuresTab meta={meta} />}
             {tab === "assign" && <AssignTab />}
             {tab === "collect" && <CollectTab meta={meta} />}
+            {tab === "transport-master" && <TransportMasterTab />}
+            {tab === "transport-assign" && <TransportAssignTab meta={meta} />}
             {tab === "ledger" && <LedgerTab meta={meta} />}
             {tab === "reports" && <ReportsTab meta={meta} />}
           </>

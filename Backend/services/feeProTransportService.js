@@ -1,0 +1,666 @@
+/**
+ * Transport Master + student transport assignment for Fee Pro.
+ * Rates are snapshotted on assignment; fee records stay in the Fee Pro
+ * assignment/installment/ledger collections so collection and receipts are the
+ * same as every other fee head.
+ */
+import mongoose from "mongoose";
+import Student from "../models/student.js";
+import {
+  FeeProAssignment,
+  FeeProHead,
+  FeeProInstallment,
+  FeeProLedger,
+} from "../models/feeProModels.js";
+import {
+  FeeProStudentTransport,
+  FeeProTransportRate,
+  FeeProTransportRoute,
+  FeeProTransportStop,
+} from "../models/feeProTransportModels.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export class TransportError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+const badRequest = (m) => new TransportError(400, m);
+const notFound = (m) => new TransportError(404, m);
+const conflict = (m) => new TransportError(409, m);
+
+const schoolIdFromReq = (req) => {
+  const schoolId = req?.user?.school_id;
+  if (!schoolId) throw badRequest("School context is missing");
+  return new mongoose.Types.ObjectId(String(schoolId));
+};
+const academicYearFromReq = (req) => {
+  const year = String(
+    req?.academicYear || req?.headers?.["x-academic-year"] || "",
+  ).trim();
+  if (!year || year.toLowerCase() === "all") {
+    throw badRequest("Select a single academic session first");
+  }
+  return year;
+};
+const actorFromReq = (req) => ({
+  id: req?.user?.staff_id || req?.user?._id || null,
+  role: req?.user?.role || "",
+  name: req?.user?.name || req?.user?.fullName || req?.user?.email || "",
+  email: req?.user?.email || "",
+});
+const objectId = (value, label) => {
+  const id = String(value || "").trim();
+  if (!mongoose.Types.ObjectId.isValid(id)) throw badRequest(`${label} is invalid`);
+  return new mongoose.Types.ObjectId(id);
+};
+const optionalString = (value, max = 200) =>
+  String(value ?? "").trim().slice(0, max);
+const requiredString = (value, label, max = 200) => {
+  const text = optionalString(value, max);
+  if (!text) throw badRequest(`${label} is required`);
+  return text;
+};
+const money = (value, label) => {
+  const amount = Number(value);
+  if (!Number.isSafeInteger(amount) || amount < 0) {
+    throw badRequest(`${label} must be a non-negative integer amount in paise`);
+  }
+  return amount;
+};
+const asDate = (value, label) => {
+  const date = value ? new Date(value) : new Date();
+  if (Number.isNaN(date.getTime())) throw badRequest(`Invalid ${label}`);
+  return date;
+};
+const toBool = (value) =>
+  value === true || value === "true" || value === 1 || value === "1";
+
+const withTransaction = async (fn) => {
+  const session = await mongoose.startSession();
+  try {
+    let result;
+    await session.withTransaction(async () => {
+      result = await fn(session);
+    });
+    return result;
+  } finally {
+    await session.endSession();
+  }
+};
+
+const audit = async (req, action, entityType, entityId, summary) => {
+  const { FeeProAudit } = await import("../models/feeProModels.js");
+  await FeeProAudit.create({
+    schoolId: schoolIdFromReq(req),
+    action,
+    entityType,
+    entityId: entityId || null,
+    summary,
+    actor: actorFromReq(req),
+  });
+};
+
+/** Academic year "2026-27" → last day (31 March 2027). */
+const sessionEnd = (year) => {
+  const startYear = Number(String(year).slice(0, 4));
+  const safeStart = Number.isFinite(startYear) ? startYear : new Date().getFullYear();
+  return new Date(safeStart + 1, 2, 31, 23, 59, 59, 999);
+};
+const sessionStart = (year) => {
+  const startYear = Number(String(year).slice(0, 4));
+  const safeStart = Number.isFinite(startYear) ? startYear : new Date().getFullYear();
+  return new Date(safeStart, 3, 1);
+};
+
+/* ── Transport master ──────────────────────────────────────────────── */
+export async function listTransportRoutes(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const routeFilter = { schoolId };
+  if (query.active !== undefined) routeFilter.active = toBool(query.active);
+  const routes = await FeeProTransportRoute.find(routeFilter)
+    .sort({ name: 1 })
+    .lean();
+  const stops = await FeeProTransportStop.find({
+    schoolId,
+    routeId: { $in: routes.map((route) => route._id) },
+  })
+    .sort({ name: 1 })
+    .lean();
+  return routes.map((route) => ({
+    ...route,
+    stops: stops.filter((stop) => String(stop.routeId) === String(route._id)),
+  }));
+}
+
+export async function createTransportRoute(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const code = requiredString(body.code, "Route code", 30).toUpperCase();
+  if (await FeeProTransportRoute.findOne({ schoolId, code })) {
+    throw conflict("A route with this code already exists");
+  }
+  const doc = await FeeProTransportRoute.create({
+    schoolId,
+    name: requiredString(body.name, "Route name", 120),
+    code,
+    description: optionalString(body.description, 300),
+    active: body.active !== false,
+    createdBy: actorFromReq(req),
+  });
+  await audit(req, "transport_route_created", "FeeProTransportRoute", doc._id, doc.name);
+  return doc;
+}
+
+export async function updateTransportRoute(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeProTransportRoute.findOne({
+    _id: objectId(id, "routeId"),
+    schoolId,
+  });
+  if (!doc) throw notFound("Transport route not found");
+  if (body.name !== undefined) doc.name = requiredString(body.name, "Route name", 120);
+  if (body.code !== undefined) {
+    const code = requiredString(body.code, "Route code", 30).toUpperCase();
+    const clash = await FeeProTransportRoute.findOne({
+      schoolId,
+      code,
+      _id: { $ne: doc._id },
+    }).lean();
+    if (clash) throw conflict("A route with this code already exists");
+    doc.code = code;
+  }
+  if (body.description !== undefined) doc.description = optionalString(body.description, 300);
+  if (body.active !== undefined) doc.active = Boolean(body.active);
+  doc.updatedBy = actorFromReq(req);
+  await doc.save();
+  await audit(req, "transport_route_updated", "FeeProTransportRoute", doc._id, doc.name);
+  return doc;
+}
+
+export async function createTransportStop(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const routeId = objectId(body.routeId, "routeId");
+  const route = await FeeProTransportRoute.findOne({ _id: routeId, schoolId });
+  if (!route) throw notFound("Transport route not found");
+  const name = requiredString(body.name, "Stop name", 120);
+  if (await FeeProTransportStop.findOne({ schoolId, routeId, name })) {
+    throw conflict("This stop already exists on the route");
+  }
+  const monthlyFeePaise = money(body.monthlyFeePaise, "monthly fee");
+  const doc = await FeeProTransportStop.create({
+    schoolId,
+    routeId,
+    name,
+    monthlyFeePaise,
+    pickupTime: optionalString(body.pickupTime, 20),
+    dropTime: optionalString(body.dropTime, 20),
+    active: body.active !== false,
+    createdBy: actorFromReq(req),
+  });
+  await FeeProTransportRate.create({
+    schoolId,
+    stopId: doc._id,
+    routeId,
+    monthlyFeePaise,
+    effectiveFrom: new Date(),
+    changedBy: actorFromReq(req),
+    reason: "Initial rate",
+  });
+  await audit(req, "transport_stop_created", "FeeProTransportStop", doc._id, `${route.name} · ${name}`);
+  return doc;
+}
+
+export async function updateTransportStop(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeProTransportStop.findOne({
+    _id: objectId(id, "stopId"),
+    schoolId,
+  });
+  if (!doc) throw notFound("Transport stop not found");
+  if (body.name !== undefined) doc.name = requiredString(body.name, "Stop name", 120);
+  if (body.pickupTime !== undefined) doc.pickupTime = optionalString(body.pickupTime, 20);
+  if (body.dropTime !== undefined) doc.dropTime = optionalString(body.dropTime, 20);
+  if (body.active !== undefined) doc.active = Boolean(body.active);
+
+  if (body.monthlyFeePaise !== undefined) {
+    const monthlyFeePaise = money(body.monthlyFeePaise, "monthly fee");
+    if (monthlyFeePaise !== Number(doc.monthlyFeePaise)) {
+      // Append history; existing assignments keep their frozen snapshot.
+      await FeeProTransportRate.create({
+        schoolId,
+        stopId: doc._id,
+        routeId: doc.routeId,
+        monthlyFeePaise,
+        effectiveFrom: new Date(),
+        changedBy: actorFromReq(req),
+        reason: optionalString(body.rateReason, 200),
+      });
+      doc.monthlyFeePaise = monthlyFeePaise;
+    }
+  }
+  doc.updatedBy = actorFromReq(req);
+  await doc.save();
+  await audit(req, "transport_stop_updated", "FeeProTransportStop", doc._id, doc.name);
+  return doc;
+}
+
+export async function listTransportRateHistory(req, stopId) {
+  const schoolId = schoolIdFromReq(req);
+  return FeeProTransportRate.find({
+    schoolId,
+    stopId: objectId(stopId, "stopId"),
+  })
+    .sort({ effectiveFrom: -1 })
+    .lean();
+}
+
+/* ── Fee integration ───────────────────────────────────────────────── */
+async function ensureTransportHead(schoolId) {
+  let head = await FeeProHead.findOne({
+    schoolId,
+    name: { $regex: "^transport fee$", $options: "i" },
+  });
+  if (!head) {
+    head = await FeeProHead.create({
+      schoolId,
+      name: "Transport Fee",
+      category: "Transport",
+      serviceType: "transport",
+      collectionType: "Recurring",
+      compulsory: false,
+      active: true,
+    });
+  } else if (!head.active) {
+    head.active = true;
+    await head.save();
+  }
+  return head;
+}
+
+const monthlySlots = (from, end) => {
+  const slots = [];
+  const cursor = new Date(from.getFullYear(), from.getMonth(), 1);
+  const last = new Date(end.getFullYear(), end.getMonth(), 1);
+  while (cursor <= last) {
+    slots.push(new Date(cursor));
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+  return slots;
+};
+
+const dueDateForMonth = (month, dueDay, from) => {
+  const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+  const day = Math.min(dueDay || 10, daysInMonth);
+  const date = new Date(month.getFullYear(), month.getMonth(), day);
+  return date < from ? new Date(from) : date;
+};
+
+async function createTransportFeeRecords(req, { student, assignmentRow, session }) {
+  const schoolId = schoolIdFromReq(req);
+  const year = assignmentRow.academicYear;
+  const head = await ensureTransportHead(schoolId);
+  const from = assignmentRow.effectiveFrom;
+  const end = sessionEnd(year);
+  const dueDay = new Date(from).getDate();
+  const slots = monthlySlots(from, end);
+  const monthly = Number(assignmentRow.monthlyFeePaise);
+  if (!slots.length || monthly <= 0) throw badRequest("Transport effective date is outside the session");
+
+  const total = monthly * slots.length;
+  const feeAssignment = new FeeProAssignment({
+    schoolId,
+    academicYear: year,
+    studentId: student._id,
+    classId: student.classId,
+    sectionId: student.sectionId || null,
+    structureId: null,
+    kind: "transport",
+    structureVersion: 0,
+    lines: [
+      {
+        headId: head._id,
+        headName: head.name,
+        serviceType: "transport",
+        collectionType: "Recurring",
+        amountPaise: total,
+        frequency: "monthly",
+        dueDay,
+        graceDays: 0,
+        lateFeeType: "none",
+        lateFeeValue: 0,
+        lateFeeMaxPaise: 0,
+      },
+    ],
+    totalPaise: total,
+    concessionPaise: 0,
+    payablePaise: total,
+    status: "active",
+    assignedBy: actorFromReq(req),
+  });
+  await feeAssignment.save({ session });
+
+  await FeeProInstallment.insertMany(
+    slots.map((month, index) => ({
+      schoolId,
+      academicYear: year,
+      assignmentId: feeAssignment._id,
+      studentId: student._id,
+      classId: student.classId,
+      headId: head._id,
+      headName: head.name,
+      label: `Transport Fee #${index + 1}`,
+      periodIndex: index + 1,
+      dueDate: dueDateForMonth(month, dueDay, from),
+      graceDays: 0,
+      lateFeeType: "none",
+      lateFeeValue: 0,
+      lateFeeMaxPaise: 0,
+      amountPaise: monthly,
+      status: "pending",
+    })),
+    { session },
+  );
+
+  await FeeProLedger.create(
+    [
+      {
+        schoolId,
+        academicYear: year,
+        studentId: student._id,
+        entryDate: new Date(),
+        kind: "charge",
+        refType: "transport",
+        refId: feeAssignment._id,
+        debitPaise: total,
+        note: `Transport fee (${assignmentRow.routeName} · ${assignmentRow.stopName})`,
+      },
+    ],
+    { session },
+  );
+
+  return { feeAssignment, total };
+}
+
+const cancelFutureInstallments = async (feeAssignmentId, fromDate, session) => {
+  const rows = await FeeProInstallment.find(
+    {
+      assignmentId: feeAssignmentId,
+      dueDate: { $gte: fromDate },
+      status: { $ne: "cancelled" },
+      paidPaise: { $in: [0, null] },
+      lateFeePaidPaise: { $in: [0, null] },
+    },
+    "_id amountPaise",
+  ).session(session);
+  if (!rows.length) return 0;
+  await FeeProInstallment.updateMany(
+    { _id: { $in: rows.map((row) => row._id) } },
+    { $set: { status: "cancelled" } },
+    { session },
+  );
+  return rows.reduce((sum, row) => sum + Number(row.amountPaise || 0), 0);
+};
+
+/* ── Student transport assignment ─────────────────────────────────── */
+export async function assignStudentTransport(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const studentId = objectId(body.studentId, "studentId");
+  const student = await Student.findOne({ _id: studentId, schoolId })
+    .select("_id classId sectionId")
+    .lean();
+  if (!student) throw notFound("Student not found");
+
+  const routeId = objectId(body.routeId, "routeId");
+  const stopId = objectId(body.stopId, "stopId");
+  const route = await FeeProTransportRoute.findOne({ _id: routeId, schoolId, active: true }).lean();
+  if (!route) throw badRequest("Select an active transport route");
+  const stop = await FeeProTransportStop.findOne({
+    _id: stopId,
+    schoolId,
+    routeId,
+    active: true,
+  }).lean();
+  if (!stop) throw badRequest("Select an active stop under this route");
+  if (Number(stop.monthlyFeePaise) <= 0) throw badRequest("This stop has no monthly fee configured");
+
+  const existing = await FeeProStudentTransport.findOne({
+    schoolId,
+    academicYear: year,
+    studentId,
+    status: "active",
+  }).lean();
+  if (existing) {
+    throw conflict("Transport is already active for this student. Use Change Transport instead.");
+  }
+
+  const effectiveFrom = asDate(body.effectiveFrom, "effective date");
+  if (effectiveFrom < sessionStart(year) || effectiveFrom > sessionEnd(year)) {
+    throw badRequest("Effective date must be inside the academic session");
+  }
+  const transportType = ["both", "pickup", "drop"].includes(body.transportType)
+    ? body.transportType
+    : "both";
+
+  const result = await withTransaction(async (session) => {
+    const row = new FeeProStudentTransport({
+      schoolId,
+      academicYear: year,
+      studentId,
+      routeId,
+      stopId,
+      routeName: route.name,
+      stopName: stop.name,
+      monthlyFeePaise: Number(stop.monthlyFeePaise),
+      transportType,
+      effectiveFrom,
+      status: "active",
+      createdBy: actorFromReq(req),
+    });
+    await row.save({ session });
+    const { feeAssignment, total } = await createTransportFeeRecords(req, {
+      student,
+      assignmentRow: row,
+      session,
+    });
+    row.feeAssignmentId = feeAssignment._id;
+    row.generatedPaise = total;
+    await row.save({ session });
+    return { row, total };
+  });
+
+  await audit(req, "student_transport_assigned", "FeeProStudentTransport", result.row._id, `${route.name} · ${stop.name}`);
+  return { transport: result.row, generatedPaise: result.total };
+}
+
+export async function changeStudentTransport(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const studentId = objectId(body.studentId, "studentId");
+  const active = await FeeProStudentTransport.findOne({
+    schoolId,
+    academicYear: year,
+    studentId,
+    status: "active",
+  });
+  if (!active) throw notFound("No active transport assignment for this student");
+  const effectiveFrom = asDate(body.effectiveFrom, "effective date");
+  if (effectiveFrom < new Date(active.effectiveFrom)) {
+    throw badRequest("Change date cannot be before the current transport start date");
+  }
+  if (effectiveFrom < sessionStart(year) || effectiveFrom > sessionEnd(year)) {
+    throw badRequest("Effective date must be inside the academic session");
+  }
+
+  // Validate the new target before ending the current assignment.
+  const routeId = objectId(body.routeId, "routeId");
+  const stopId = objectId(body.stopId, "stopId");
+  const route = await FeeProTransportRoute.findOne({ _id: routeId, schoolId, active: true }).lean();
+  if (!route) throw badRequest("Select an active transport route");
+  const stop = await FeeProTransportStop.findOne({ _id: stopId, schoolId, routeId, active: true }).lean();
+  if (!stop) throw badRequest("Select an active stop under this route");
+  if (Number(stop.monthlyFeePaise) <= 0) throw badRequest("This stop has no monthly fee configured");
+  const student = await Student.findOne({ _id: studentId, schoolId })
+    .select("_id classId sectionId")
+    .lean();
+  if (!student) throw notFound("Student not found");
+  const transportType = ["both", "pickup", "drop"].includes(body.transportType)
+    ? body.transportType
+    : "both";
+
+  const result = await withTransaction(async (session) => {
+    const cancelledPaise = await cancelFutureInstallments(
+      active.feeAssignmentId,
+      effectiveFrom,
+      session,
+    );
+    active.status = "ended";
+    active.effectiveTo = new Date(effectiveFrom.getTime() - DAY_MS);
+    active.endReason = optionalString(body.reason, 200) || "Transport changed";
+    active.endedBy = actorFromReq(req);
+    await active.save({ session });
+    if (active.feeAssignmentId) {
+      await FeeProAssignment.updateOne(
+        { _id: active.feeAssignmentId, schoolId },
+        { $set: { status: "cancelled" } },
+        { session },
+      );
+    }
+    if (cancelledPaise > 0) {
+      await FeeProLedger.create(
+        [
+          {
+            schoolId,
+            academicYear: year,
+            studentId,
+            entryDate: new Date(),
+            kind: "adjustment",
+            refType: "transport",
+            refId: active.feeAssignmentId,
+            creditPaise: cancelledPaise,
+            note: "Future transport installments cancelled after transport change",
+          },
+        ],
+        { session },
+      );
+    }
+
+    const row = new FeeProStudentTransport({
+      schoolId,
+      academicYear: year,
+      studentId,
+      routeId,
+      stopId,
+      routeName: route.name,
+      stopName: stop.name,
+      monthlyFeePaise: Number(stop.monthlyFeePaise),
+      transportType,
+      effectiveFrom,
+      status: "active",
+      createdBy: actorFromReq(req),
+    });
+    await row.save({ session });
+    const { feeAssignment, total } = await createTransportFeeRecords(req, {
+      student,
+      assignmentRow: row,
+      session,
+    });
+    row.feeAssignmentId = feeAssignment._id;
+    row.generatedPaise = total;
+    await row.save({ session });
+    return { row, total, cancelledPaise };
+  });
+
+  await audit(req, "student_transport_changed", "FeeProStudentTransport", result.row._id, `Changed to ${route.name} · ${stop.name}`);
+  return {
+    transport: result.row,
+    generatedPaise: result.total,
+    cancelledPaise: result.cancelledPaise,
+  };
+}
+
+export async function discontinueStudentTransport(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const studentId = objectId(body.studentId, "studentId");
+  const active = await FeeProStudentTransport.findOne({
+    schoolId,
+    academicYear: year,
+    studentId,
+    status: "active",
+  });
+  if (!active) throw notFound("No active transport assignment for this student");
+  const effectiveTo = asDate(body.effectiveTo, "effective end date");
+  if (effectiveTo < new Date(active.effectiveFrom)) {
+    throw badRequest("End date cannot be before the transport start date");
+  }
+
+  const cancelledPaise = await withTransaction(async (session) => {
+    const cutOff = new Date(effectiveTo.getTime() + DAY_MS);
+    const amount = await cancelFutureInstallments(
+      active.feeAssignmentId,
+      cutOff,
+      session,
+    );
+    active.status = "ended";
+    active.effectiveTo = effectiveTo;
+    active.endReason = optionalString(body.reason, 200) || "Transport discontinued";
+    active.endedBy = actorFromReq(req);
+    await active.save({ session });
+    if (active.feeAssignmentId) {
+      await FeeProAssignment.updateOne(
+        { _id: active.feeAssignmentId, schoolId },
+        { $set: { status: "cancelled" } },
+        { session },
+      );
+    }
+    if (amount > 0) {
+      await FeeProLedger.create(
+        [
+          {
+            schoolId,
+            academicYear: year,
+            studentId,
+            entryDate: new Date(),
+            kind: "adjustment",
+            refType: "transport",
+            refId: active.feeAssignmentId,
+            creditPaise: amount,
+            note: "Future transport installments cancelled on discontinuation",
+          },
+        ],
+        { session },
+      );
+    }
+    return amount;
+  });
+
+  await audit(req, "student_transport_discontinued", "FeeProStudentTransport", active._id, active.endReason);
+  return { cancelledPaise, transport: active };
+}
+
+export async function getStudentTransport(req, studentId) {
+  const schoolId = schoolIdFromReq(req);
+  const id = objectId(studentId, "studentId");
+  const rows = await FeeProStudentTransport.find({ schoolId, studentId: id })
+    .sort({ effectiveFrom: -1 })
+    .lean();
+  return {
+    active: rows.find((row) => row.status === "active") || null,
+    history: rows,
+  };
+}
+
+export async function listTransportAssignments(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const filter = { schoolId };
+  if (query.academicYear) filter.academicYear = String(query.academicYear);
+  if (query.status) filter.status = query.status;
+  if (query.studentId) filter.studentId = objectId(query.studentId, "studentId");
+  return FeeProStudentTransport.find(filter)
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .lean();
+}

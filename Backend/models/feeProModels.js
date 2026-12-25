@@ -131,7 +131,13 @@ const feeProAssignmentSchema = new Schema(
     structureId: {
       type: Schema.Types.ObjectId,
       ref: "FeeProStructure",
-      required: true,
+      default: null,
+    },
+    /** "transport" assignments are created by the Transport Master flow. */
+    kind: {
+      type: String,
+      enum: ["regular", "transport"],
+      default: "regular",
     },
     structureVersion: { type: Number, default: 0 },
     lines: { type: [feeProLineSchema], default: [] },
