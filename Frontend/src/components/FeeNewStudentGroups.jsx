@@ -273,11 +273,16 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
   };
 
   const generateGroups = async () => {
+    const selectedTypes = settings.enabledGroupTypes || [];
+    if (selectedTypes.length === 0) {
+      toast.error("Select at least one student group category");
+      return;
+    }
     setGenerating(true);
     try {
       const body = await feeNewApi.generateStudentGroups({
         academicYear: year,
-        groupTypes: settings.enabledGroupTypes,
+        groupTypes: selectedTypes,
       });
       toast.success(body?.message || "Student groups generated");
       await loadGroups();
@@ -511,7 +516,7 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
 
       <FeeNewCard
         title={`Groups${year ? ` · ${year}` : ""}`}
-        description="One group per class and category. Generate creates only the missing groups."
+        description="One group per class and category. Generate creates only the missing groups for the categories checked above."
         actions={
           <FeeNewPill tone={groups.length ? "green" : "slate"}>
             {groups.length} group{groups.length === 1 ? "" : "s"}

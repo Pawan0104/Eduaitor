@@ -196,10 +196,19 @@ export async function generateStudentGroups(req, body = {}) {
   const schoolId = schoolIdFromReq(req);
   const year = String(body.academicYear || academicYearFromReq(req)).trim();
   const settings = await readStudentGroupSettings(schoolId);
-  const groupTypes = normalizeGroupTypes(
-    body.groupTypes || body.categories,
-    settings.enabledGroupTypes,
-  );
+  // An explicit category list from the screen is authoritative: generate only
+  // those categories, never fall back to the saved configuration when empty.
+  const requestedTypes =
+    body.groupTypes !== undefined ? body.groupTypes : body.categories;
+  let groupTypes;
+  if (requestedTypes !== undefined) {
+    if (!Array.isArray(requestedTypes) || requestedTypes.length === 0) {
+      throw badRequest("Select at least one student group category");
+    }
+    groupTypes = normalizeGroupTypes(requestedTypes);
+  } else {
+    groupTypes = normalizeGroupTypes(undefined, settings.enabledGroupTypes);
+  }
 
   let classes = [];
   if (Array.isArray(body.classIds) && body.classIds.length) {
