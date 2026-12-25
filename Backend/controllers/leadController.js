@@ -57,61 +57,23 @@ const normalizeStaffRole = (staff) => {
 };
 
 const buildAssignableUsers = async (schoolId) => {
-  const [school, teachers, staffMembers] = await Promise.all([
-    School.findById(schoolId)
-      .select("school_name admin_name admin_email")
-      .lean(),
-    Teacher.find({
-      schoolId,
-      isAdminGroup: true,
-      status: { $ne: "Inactive" },
-    })
-      .select("fullName email teacherId")
-      .lean(),
-    Staff.find({
-      schoolId,
-      isAdminGroup: true,
-      status: "Active",
-    })
-      .select("fullName email staffId staffRole staffRoleCustom")
-      .lean(),
-  ]);
+  // Lead assignment: only active counselor-role staff.
+  const staffMembers = await Staff.find({
+    schoolId,
+    staffRole: "counselor",
+    status: "Active",
+  })
+    .select("fullName email staffId staffRole staffRoleCustom")
+    .lean();
 
-  const users = [];
-
-  if (school) {
-    users.push({
-      userId: school._id,
-      userType: "school_admin",
-      name: school.admin_name || school.school_name || "School Admin",
-      roleLabel: "School Admin",
-      email: school.admin_email || "",
-    });
-  }
-
-  teachers.forEach((teacher) => {
-    users.push({
-      userId: teacher._id,
-      userType: "teacher",
-      name: teacher.fullName,
-      roleLabel: "Teacher",
-      email: teacher.email || "",
-      referenceId: teacher.teacherId || "",
-    });
-  });
-
-  staffMembers.forEach((staff) => {
-    users.push({
-      userId: staff._id,
-      userType: "staff",
-      name: staff.fullName,
-      roleLabel: normalizeStaffRole(staff),
-      email: staff.email || "",
-      referenceId: staff.staffId || "",
-    });
-  });
-
-  return users;
+  return staffMembers.map((staff) => ({
+    userId: staff._id,
+    userType: "staff",
+    name: staff.fullName,
+    roleLabel: normalizeStaffRole(staff),
+    email: staff.email || "",
+    referenceId: staff.staffId || "",
+  }));
 };
 
 export const getLeadAssignees = async (req, res) => {
