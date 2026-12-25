@@ -634,9 +634,16 @@ export async function assignStudents(req, body = {}) {
   if (Array.isArray(body.studentIds) && body.studentIds.length) {
     studentFilter._id = { $in: body.studentIds.map((value) => objectId(value, "studentId")) };
   }
-  const students = await Student.find(studentFilter, "_id classId sectionId").lean();
+  const students = await Student.find(
+    studentFilter,
+    "_id classId sectionId firstName lastName studentId",
+  ).lean();
   if (!students.length) throw notFound("No active students match this structure");
 
+  const studentLabel = (student) =>
+    `${student.firstName || ""} ${student.lastName || ""}`.trim() ||
+    student.studentId ||
+    String(student._id);
   const actor = actorFromReq(req);
   const results = [];
   for (const student of students) {
@@ -648,7 +655,12 @@ export async function assignStudents(req, body = {}) {
       status: "active",
     }).lean();
     if (existing) {
-      results.push({ studentId: student._id, status: "already_assigned" });
+      results.push({
+        studentId: student._id,
+        name: studentLabel(student),
+        admissionNumber: student.studentId || "",
+        status: "already_assigned",
+      });
       continue;
     }
     const assignment = await withTransaction(async (session) => {
@@ -713,7 +725,13 @@ export async function assignStudents(req, body = {}) {
       );
       return row;
     });
-    results.push({ studentId: student._id, status: "assigned", assignmentId: assignment._id });
+    results.push({
+      studentId: student._id,
+      name: studentLabel(student),
+      admissionNumber: student.studentId || "",
+      status: "assigned",
+      assignmentId: assignment._id,
+    });
   }
   await audit(req, "fees_assigned", "FeeProAssignment", null, `${results.filter((r) => r.status === "assigned").length} student(s) assigned`);
   return { structure: { id: structure._id, name: structure.name }, total: students.length, assigned: results.filter((r) => r.status === "assigned").length, results };

@@ -823,9 +823,18 @@ function AssignTab() {
           <Table headers={["Student", "Status", "Assignment"]}>
             {(result.results || []).map((row) => (
               <tr key={String(row.studentId)}>
-                <td className="px-3 py-2 font-mono">{String(row.studentId)}</td>
-                <td className="px-3 py-2">{row.status}</td>
-                <td className="px-3 py-2 font-mono">{row.assignmentId ? String(row.assignmentId) : "—"}</td>
+                <td className="px-3 py-2 font-semibold">
+                  {row.name || "Student"}
+                  {row.admissionNumber ? (
+                    <span className="ml-1 font-mono text-[10px] text-[rgb(var(--text-muted))]">
+                      ({row.admissionNumber})
+                    </span>
+                  ) : null}
+                </td>
+                <td className="px-3 py-2 capitalize">{String(row.status || "").replace(/_/g, " ")}</td>
+                <td className="px-3 py-2 font-mono text-[10px]" title={row.assignmentId ? String(row.assignmentId) : ""}>
+                  {row.assignmentId ? `#${String(row.assignmentId).slice(-8)}` : "—"}
+                </td>
               </tr>
             ))}
           </Table>
