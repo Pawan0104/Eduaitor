@@ -63,27 +63,40 @@ const AddSchool = () => {
   const getFieldError = (name, value) => {
     const v = typeof value === "string" ? value : String(value ?? "");
     const trim = v.trim();
+    const emailOk = (val) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(val);
+    const phoneDigits = trim.replace(/\D/g, "");
     switch (name) {
       case "school_name":
-        return trim ? "" : "School name is required";
+        if (!trim) return "School name is required";
+        if (trim.length < 2) return "School name must be at least 2 characters";
+        return "";
       case "slug":
-        return trim ? "" : "Slug is required";
+        if (!trim) return "Slug is required";
+        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(trim)) return "Slug can use lowercase letters, numbers and hyphens only";
+        if (trim.length < 3) return "Slug must be at least 3 characters";
+        return "";
       case "subscription_plan":
         return trim ? "" : "Subscription plan is required";
       case "contact_email":
         if (!trim) return "Contact email is required";
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trim)) return "Enter a valid contact email";
+        if (!emailOk(trim)) return "Enter a valid contact email";
         return "";
       case "contact_phone":
-        return trim ? "" : "Contact phone is required";
+        if (!trim) return "Contact phone is required";
+        if (phoneDigits.length < 10) return "Enter a valid phone number (at least 10 digits)";
+        if (phoneDigits.length > 15) return "Enter a valid phone number";
+        return "";
       case "admin_name":
-        return trim ? "" : "Admin name is required";
+        if (!trim) return "Admin name is required";
+        if (trim.length < 2) return "Admin name must be at least 2 characters";
+        return "";
       case "admin_email":
         if (!trim) return "Admin email is required";
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trim)) return "Enter a valid admin email";
+        if (!emailOk(trim)) return "Enter a valid admin email";
         return "";
       case "admin_password":
         if (!isEdit && !trim) return "Admin password is required";
+        if (trim && trim.length < 6) return "Password must be at least 6 characters";
         return "";
       default:
         return "";
@@ -169,7 +182,7 @@ const AddSchool = () => {
       "admin_email",
       "admin_password",
     ].forEach((name) => {
-      const msg = getFieldError(name, next[name], next);
+      const msg = getFieldError(name, next[name]);
       if (msg) e[name] = msg;
     });
     if (selectedModules.length === 0) e._form = "Select at least one module";
@@ -343,9 +356,7 @@ const AddSchool = () => {
                   name="subscription_plan"
                   value={form.subscription_plan}
                   onChange={handleChange}
-                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm
-                    bg-[rgb(var(--surface))] text-[rgb(var(--text))]
-                    focus:outline-none focus:ring-2 transition"
+                  className={`w-full border rounded-lg px-3 py-2 text-sm bg-[rgb(var(--surface))] text-[rgb(var(--text))] focus:outline-none focus:ring-2 transition ${fieldErrors.subscription_plan ? "border-red-400 ring-1 ring-red-200" : "border-gray-300"}`}
                 >
                   <option value="">Select Plan (optional)</option>
                   {subscriptions.map((plan) => (
@@ -354,6 +365,7 @@ const AddSchool = () => {
                     </option>
                   ))}
                 </select>
+                {fieldErrors.subscription_plan && <p className="mt-1 text-xs text-red-500">{fieldErrors.subscription_plan}</p>}
               </div>
 
               {/* DATES */}
@@ -389,6 +401,7 @@ const AddSchool = () => {
                 placeholder="+91 98765 43210"
                 value={form.contact_phone}
                 onChange={handleChange}
+                error={fieldErrors.contact_phone}
                 required
               />
 
