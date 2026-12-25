@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from "react";
 import { toast } from "react-toastify";
-import { Download, Search } from "lucide-react";
+import { Download, Printer, Search } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
 import { useFeeNewPagedList } from "../lib/feeNewHooks";
 import {
@@ -13,8 +13,10 @@ import {
   FeeNewState,
   FeeNewTable,
 } from "./FeeNewUI";
+import FeeNewPrint from "./FeeNewPrint";
+import { buildInvoicePrintData } from "../lib/feeNewPrintData";
 import { downloadCsv } from "../lib/financeHelpers";
-import { formatPaise, actorLabel, idOf, statusTone } from "../lib/feeNewUtils";
+import { formatPaise, actorLabel, findById, idOf, statusTone } from "../lib/feeNewUtils";
 import { REPORT_TYPES, columnLabel, reportColumns } from "./FeeNewReportUtils.js";
 
 function cellValue(row, key) {
@@ -39,6 +41,7 @@ export default function FeeNewReports({ meta }) {
   const [classId, setClassId] = useState("");
   const [headId, setHeadId] = useState("");
   const [studentId, setStudentId] = useState("");
+  const [printData, setPrintData] = useState(null);
 
   const localDate = (date) =>
     `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -84,6 +87,41 @@ export default function FeeNewReports({ meta }) {
   );
   const report = useFeeNewPagedList(loader);
   const columns = reportColumns(report.rows, type);
+  const canPrint = ["defaulters", "outstanding", "overdue"].includes(type);
+
+  const printRow = async (row) => {
+    try {
+      if (type === "defaulters") {
+        const targetId = String(row.studentId || row._id || "");
+        const body = await feeNewApi.listDues({ studentId: targetId, limit: "all" });
+        const rows = (body?.data || []).filter(
+          (due) => Number(due.outstandingPaise || 0) > 0,
+        );
+        setPrintData(
+          buildInvoicePrintData({
+            student:
+              findById(meta.students, targetId) ||
+              row.student?.name ||
+              "Student",
+            dues: rows,
+            meta,
+            title: "Fee Invoice / Due Statement",
+          }),
+        );
+      } else {
+        setPrintData(
+          buildInvoicePrintData({
+            student: findById(meta.students, row.studentId) || "Student",
+            dues: [row],
+            meta,
+            title: "Fee Invoice",
+          }),
+        );
+      }
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
 
   const exportCsv = () => {
     if (report.rows.length === 0) {
@@ -193,7 +231,7 @@ export default function FeeNewReports({ meta }) {
       </div>
 
       {columns.length > 0 ? (
-        <FeeNewTable headers={columns.map(columnLabel)}>
+        <FeeNewTable headers={[...columns.map(columnLabel), ...(canPrint ? ["Print"] : [])]}>
           {report.rows.map((row, index) => (
             <tr key={idOf(row) || index} className="hover:bg-slate-50/60">
               {columns.map((key) => (
@@ -207,6 +245,13 @@ export default function FeeNewReports({ meta }) {
                   )}
                 </td>
               ))}
+              {canPrint && (
+                <td className="px-3 py-2.5">
+                  <FeeNewButton size="sm" title="Print invoice" onClick={() => printRow(row)}>
+                    <Printer size={13} />
+                  </FeeNewButton>
+                </td>
+              )}
             </tr>
           ))}
         </FeeNewTable>
@@ -224,6 +269,7 @@ export default function FeeNewReports({ meta }) {
         onPage={report.goToPage}
         onLimit={report.changeLimit}
       />
+      <FeeNewPrint data={printData} onClose={() => setPrintData(null)} />
     </FeeNewCard>
   );
 }

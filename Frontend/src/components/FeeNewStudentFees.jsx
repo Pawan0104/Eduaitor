@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { toast } from "react-toastify";
-import { Ban, CheckCheck, Eye, Pencil, Plus, RefreshCw, Search, Users } from "lucide-react";
+import { Ban, CheckCheck, Eye, Pencil, Plus, Printer, RefreshCw, Search, Users } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
 import { useFeeNewList, useFeeNewPagedList } from "../lib/feeNewHooks";
 import {
@@ -14,6 +14,8 @@ import {
   FeeNewState,
   FeeNewTable,
 } from "./FeeNewUI";
+import FeeNewPrint from "./FeeNewPrint";
+import { buildInvoicePrintData } from "../lib/feeNewPrintData";
 import {
   effectiveDueStatus,
   findById,
@@ -732,6 +734,7 @@ function DuesScreen({ meta, session }) {
   const [generateClassId, setGenerateClassId] = useState("");
   const [generateYear, setGenerateYear] = useState(session || "");
   const [busy, setBusy] = useState(false);
+  const [printData, setPrintData] = useState(null);
 
   const assignments = useFeeNewList(
     useCallback(() => feeNewApi.listAssignments(), []),
@@ -742,6 +745,18 @@ function DuesScreen({ meta, session }) {
     [studentId, assignmentId, status],
   );
   const dues = useFeeNewPagedList(duesLoader);
+
+  const printDue = (row) => {
+    const student = findById(meta.students, row.studentId) || row.studentId;
+    setPrintData(
+      buildInvoicePrintData({
+        student,
+        dues: [row],
+        meta,
+        title: "Fee Invoice",
+      }),
+    );
+  };
 
   const generate = async () => {
     if (mode === "assignment" && !generateAssignmentId) {
@@ -845,7 +860,7 @@ function DuesScreen({ meta, session }) {
             <Search size={13} /> Refresh
           </FeeNewButton>
         </div>
-        <FeeNewTable headers={["Student", "Head / Label", "Due date", "Net", "Concession", "Outstanding", "Status"]}>
+        <FeeNewTable headers={["Student", "Head / Label", "Due date", "Net", "Concession", "Outstanding", "Status", "Invoice"]}>
           {dues.rows.map((row) => {
             const effective = effectiveDueStatus(row);
             return (
@@ -876,6 +891,11 @@ function DuesScreen({ meta, session }) {
                 <td className="px-3 py-2.5">{formatPaise(row.concessionPaise || 0)}</td>
                 <td className="px-3 py-2.5 font-semibold">{formatPaise(outstandingPaise(row))}</td>
                 <td className="px-3 py-2.5"><FeeNewPill tone={statusTone(effective)}>{effective}</FeeNewPill></td>
+                <td className="px-3 py-2.5">
+                  <FeeNewButton size="sm" title="Print invoice" onClick={() => printDue(row)}>
+                    <Printer size={13} />
+                  </FeeNewButton>
+                </td>
               </tr>
             );
           })}
@@ -890,6 +910,7 @@ function DuesScreen({ meta, session }) {
           onLimit={dues.changeLimit}
         />
       </FeeNewCard>
+      <FeeNewPrint data={printData} onClose={() => setPrintData(null)} />
     </div>
   );
 }

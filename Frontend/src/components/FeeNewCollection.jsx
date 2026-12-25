@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
-import { Ban, ChevronDown, Download, Eye, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { Ban, ChevronDown, Download, Eye, Plus, Printer, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
 import { useFeeNewList, useFeeNewPagedList } from "../lib/feeNewHooks";
 import {
@@ -15,6 +15,8 @@ import {
   FeeNewState,
   FeeNewTable,
 } from "./FeeNewUI";
+import FeeNewPrint from "./FeeNewPrint";
+import { buildReceiptPrintData } from "../lib/feeNewPrintData";
 import {
   actorLabel,
   findById,
@@ -534,6 +536,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   const [approval, setApproval] = useState(null);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [successPayment, setSuccessPayment] = useState(null);
+  const [printData, setPrintData] = useState(null);
   const [historyDetail, setHistoryDetail] = useState(null);
   const paidInputTouched = useRef(false);
 
@@ -1044,8 +1047,16 @@ function CollectFeeScreen({ meta, session, onCollected }) {
     }
   };
 
-  const printReceipt = () => {
-    if (typeof window !== "undefined") window.print();
+  const printReceipt = async () => {
+    if (!successPayment) return;
+    try {
+      const body = await feeNewApi.getReceipt(idOf(successPayment));
+      setPrintData(
+        buildReceiptPrintData(body?.data ?? body ?? successPayment, meta),
+      );
+    } catch (error) {
+      toast.error(error.message);
+    }
   };
 
   const saveReceipt = async () => {
@@ -1112,6 +1123,7 @@ function CollectFeeScreen({ meta, session, onCollected }) {
   if (successPayment) {
     const paidStudent = findById(meta.students, successPayment.studentId);
     return (
+      <>
       <FeeNewCard
         title="Payment successful"
         description="The collection has been recorded. Print or save the receipt below."
@@ -1181,6 +1193,8 @@ function CollectFeeScreen({ meta, session, onCollected }) {
             )}
         </div>
       </FeeNewCard>
+      <FeeNewPrint data={printData} onClose={() => setPrintData(null)} />
+      </>
     );
   }
 
@@ -2221,6 +2235,7 @@ function ReceiptsScreen({ meta }) {
   const [cancelTarget, setCancelTarget] = useState(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [printData, setPrintData] = useState(null);
   const loader = useCallback(
     ({ page, limit }) => feeNewApi.listCollections({ page, limit, studentId, from, to }),
     [studentId, from, to],
@@ -2231,6 +2246,15 @@ function ReceiptsScreen({ meta }) {
     try {
       const body = await feeNewApi.getReceipt(idOf(row));
       setDetail(body?.data ?? body ?? row);
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  const print = async (row) => {
+    try {
+      const body = await feeNewApi.getReceipt(idOf(row));
+      setPrintData(buildReceiptPrintData(body?.data ?? body ?? row, meta));
     } catch (error) {
       toast.error(error.message);
     }
@@ -2286,6 +2310,7 @@ function ReceiptsScreen({ meta }) {
             <td className="px-3 py-2.5">
               <div className="flex items-center gap-1">
                 <FeeNewButton size="sm" title="View receipt" onClick={() => view(row)}><Eye size={13} /></FeeNewButton>
+                <FeeNewButton size="sm" title="Print receipt" onClick={() => print(row)}><Printer size={13} /></FeeNewButton>
                 <FeeNewButton size="sm" variant="danger" title="Cancel receipt" disabled={row.cancelledAt || String(row.status).toLowerCase() === "cancelled"} onClick={() => { setCancelTarget(row); setReason(""); }}><Ban size={13} /></FeeNewButton>
               </div>
             </td>
@@ -2341,6 +2366,8 @@ function ReceiptsScreen({ meta }) {
           <textarea rows={3} className={feeNewFieldClass} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Enter cancellation reason" />
         </FeeNewField>
       </FeeNewConfirm>
+
+      <FeeNewPrint data={printData} onClose={() => setPrintData(null)} />
     </FeeNewCard>
   );
 }

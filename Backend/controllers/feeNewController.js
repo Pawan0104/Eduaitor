@@ -374,7 +374,7 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
         .sort({ fullName: 1 })
         .select("fullName email staffRole staffRoleCustom isAdminGroup staffId")
         .lean(),
-      School.findById(schoolId).select("feeSettings.paymentModes").lean(),
+      School.findById(schoolId).select("school_name address contact_email contact_phone school_logo feeSettings.paymentModes").lean(),
       readStudentGroupSettings(schoolId),
     ]);
 
@@ -393,6 +393,13 @@ export const getMeta = feeNewAsyncHandler(async (req, res) => {
     enrollments,
     employees,
     paymentModes: readFeePaymentModes(school),
+    school: {
+      name: school?.school_name || "",
+      address: school?.address || "",
+      email: school?.contact_email || "",
+      phone: school?.contact_phone || "",
+      logo: school?.school_logo || "",
+    },
   });
 });
 

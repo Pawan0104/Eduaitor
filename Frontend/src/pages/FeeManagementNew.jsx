@@ -72,6 +72,7 @@ const EMPTY_META = {
   students: [],
   classes: [],
   paymentModes: [],
+  school: {},
 };
 
 const APPLIES_TO_OPTIONS = ["All", "New", "Old"];
@@ -128,6 +129,7 @@ function normaliseMeta(body) {
     classes: pick("classes"),
     employees: pick("employees"),
     paymentModes: pick("paymentModes"),
+    school: data.school ?? body?.school ?? {},
   };
 }
 
