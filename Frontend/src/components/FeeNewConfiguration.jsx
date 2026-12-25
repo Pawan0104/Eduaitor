@@ -1713,7 +1713,13 @@ export default function FeeNewConfiguration({ screen, meta, session, refreshMeta
     case "structure":
       return <StructureScreen meta={meta} session={session} refreshMeta={refreshMeta} />;
     case "student-groups":
-      return <FeeNewStudentGroups meta={meta} session={session} />;
+      return (
+        <FeeNewStudentGroups
+          meta={meta}
+          session={session}
+          refreshMeta={refreshMeta}
+        />
+      );
     case "discounts":
       return <DiscountsScreen meta={meta} refreshMeta={refreshMeta} />;
     case "categories":

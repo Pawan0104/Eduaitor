@@ -1361,7 +1361,13 @@ export default function FeeManagementNew() {
       case "student-fees":
         return <FeeNewStudentFees screen={activeScreen} meta={meta} session={session} />;
       case "student-groups":
-        return <FeeNewStudentGroups meta={meta} session={session} />;
+        return (
+          <FeeNewStudentGroups
+            meta={meta}
+            session={session}
+            refreshMeta={() => loadMeta(false)}
+          />
+        );
       case "collection":
         return (
           <div className="space-y-3">

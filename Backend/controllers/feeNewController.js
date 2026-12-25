@@ -582,7 +582,7 @@ export const generateFeeStudentGroups = feeNewAsyncHandler(async (req, res) => {
   );
   feeNewMessage(
     res,
-    `Student groups ready: ${result.created} created, ${result.updated} existing`,
+    `Student groups ready for ${result.groupTypeCount} categor${result.groupTypeCount === 1 ? "y" : "ies"} across ${result.classCount} class(es): ${result.created} created, ${result.updated} existing`,
     result,
   );
 });
@@ -835,7 +835,7 @@ export const getStructure = feeNewAsyncHandler(async (req, res) => {
   feeNewSuccess(res, doc);
 });
 
-async function parseStructureTarget(schoolId, body) {
+async function parseStructureTarget(schoolId, body, academicYear = "") {
   const targetType = validateEnum(
     body?.targetType ||
       (body?.studentGroupId
@@ -854,6 +854,15 @@ async function parseStructureTarget(schoolId, body) {
       schoolId,
     }).lean();
     if (!group) throw badRequest("Student group was not found");
+    if (
+      academicYear &&
+      group.academicYear &&
+      String(group.academicYear) !== String(academicYear)
+    ) {
+      throw badRequest(
+        `Student group belongs to academic year ${group.academicYear}, not ${academicYear}`,
+      );
+    }
     return { targetType, studentGroupId, classId: null, groupId: null };
   }
   if (targetType === "group") {
@@ -990,7 +999,7 @@ async function nextRevisionName(schoolId, name) {
 export const createStructure = feeNewAsyncHandler(async (req, res) => {
   const schoolId = schoolIdFromReq(req);
   const year = academicYearFromReq(req);
-  const target = await parseStructureTarget(schoolId, req.body);
+  const target = await parseStructureTarget(schoolId, req.body, year);
   const lines = await parseStructureLines(schoolId, req.body?.lines, year);
 
   const doc = new FeeNewStructureVersion({
@@ -1021,7 +1030,7 @@ export const updateStructure = feeNewAsyncHandler(async (req, res) => {
     throw conflict("Only draft fee structure versions can be edited");
   }
 
-  const target = await parseStructureTarget(schoolId, req.body);
+  const target = await parseStructureTarget(schoolId, req.body, year);
   const lines = await parseStructureLines(schoolId, req.body?.lines, year);
   doc.academicYear = year;
   doc.targetType = target.targetType;

@@ -5,7 +5,6 @@ export const CONFIG_SCREENS = [
   { key: "payment-modes", label: "Payment Modes" },
   { key: "heads", label: "Fee Heads" },
   { key: "structure", label: "Fee Structure" },
-  { key: "student-groups", label: "Student Groups" },
   { key: "enrollments", label: "Transport / Hostel Enrollment" },
   { key: "discounts", label: "Discount Rules" },
 ];

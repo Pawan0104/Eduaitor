@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import { AlertTriangle, RefreshCw, UserCog, Users, Wand2 } from "lucide-react";
 import { feeNewApi } from "../lib/feeNewApi";
@@ -101,7 +101,7 @@ function classLabel(classes, classId) {
   return row?.name || row?.className || "—";
 }
 
-export default function FeeNewStudentGroups({ meta = {}, session }) {
+export default function FeeNewStudentGroups({ meta = {}, session, refreshMeta }) {
   const year = session || "";
   const classes = Array.isArray(meta.classes) ? meta.classes : [];
   const groupTypes =
@@ -111,6 +111,9 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
 
   const [groups, setGroups] = useState([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
+  // Once the user edits the automation switches, background meta refreshes must
+  // not silently revert the checkboxes to the saved configuration.
+  const settingsTouchedRef = useRef(false);
   const [settings, setSettings] = useState({
     enabledGroupTypes: FALLBACK_GROUP_TYPES.map((item) => item.code),
     autoAssign: true,
@@ -158,7 +161,7 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
   const loadSettings = useCallback(async () => {
     try {
       const body = await feeNewApi.getStudentGroupSettings();
-      if (body?.data) {
+      if (body?.data && !settingsTouchedRef.current) {
         setSettings((current) => ({
           ...current,
           ...body.data,
@@ -215,6 +218,7 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
   }, [loadSettings]);
 
   useEffect(() => {
+    if (settingsTouchedRef.current) return;
     setSettings((current) => ({
       ...current,
       ...(meta.studentGroupSettings || {}),
@@ -239,7 +243,16 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
     return byClass;
   }, [groups]);
 
+  // The Groups table follows the checked categories so it always matches the
+  // automation that Generate will actually run.
+  const visibleGroups = useMemo(() => {
+    const enabled = new Set(settings.enabledGroupTypes || []);
+    if (!enabled.size) return groups;
+    return groups.filter((group) => enabled.has(group.groupType));
+  }, [groups, settings.enabledGroupTypes]);
+
   const toggleGroupType = (code) => {
+    settingsTouchedRef.current = true;
     setSettings((current) => {
       const enabled = current.enabledGroupTypes || [];
       return {
@@ -264,7 +277,9 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
         autoApplyFeeMapping: settings.autoApplyFeeMapping,
       });
       if (body?.data) setSettings((current) => ({ ...current, ...body.data }));
+      settingsTouchedRef.current = false;
       toast.success(body?.message || "Student group settings saved");
+      await refreshMeta?.();
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -287,6 +302,7 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
       toast.success(body?.message || "Student groups generated");
       await loadGroups();
       await loadStudents();
+      await refreshMeta?.();
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -305,6 +321,7 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
       toast.success(body?.message || "Pending students assigned");
       await loadStudents();
       await loadGroups();
+      await refreshMeta?.();
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -342,6 +359,7 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
       setReconciliation(null);
       await loadStudents();
       await loadGroups();
+      await refreshMeta?.();
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -398,6 +416,7 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
       closeEditor();
       await loadStudents();
       await loadGroups();
+      await refreshMeta?.();
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -480,12 +499,13 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
                 type="checkbox"
                 className="accent-[#4834b8]"
                 checked={Boolean(settings.autoAssign)}
-                onChange={(event) =>
+                onChange={(event) => {
+                  settingsTouchedRef.current = true;
                   setSettings((current) => ({
                     ...current,
                     autoAssign: event.target.checked,
-                  }))
-                }
+                  }));
+                }}
               />
               Auto-assign on admission / profile change
             </label>
@@ -494,12 +514,13 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
                 type="checkbox"
                 className="accent-[#4834b8]"
                 checked={Boolean(settings.autoApplyFeeMapping)}
-                onChange={(event) =>
+                onChange={(event) => {
+                  settingsTouchedRef.current = true;
                   setSettings((current) => ({
                     ...current,
                     autoApplyFeeMapping: event.target.checked,
-                  }))
-                }
+                  }));
+                }}
               />
               Auto-apply fee mapping and generate dues
             </label>
@@ -516,24 +537,28 @@ export default function FeeNewStudentGroups({ meta = {}, session }) {
 
       <FeeNewCard
         title={`Groups${year ? ` · ${year}` : ""}`}
-        description="One group per class and category. Generate creates only the missing groups for the categories checked above."
+        description="One group per class and category. Generate creates only the missing groups for the categories checked above; this list shows only those categories."
         actions={
-          <FeeNewPill tone={groups.length ? "green" : "slate"}>
-            {groups.length} group{groups.length === 1 ? "" : "s"}
+          <FeeNewPill tone={visibleGroups.length ? "green" : "slate"}>
+            {visibleGroups.length} group{visibleGroups.length === 1 ? "" : "s"}
           </FeeNewPill>
         }
       >
         <FeeNewState
           loading={loadingGroups}
-          empty={!loadingGroups && groups.length === 0}
-          emptyText="No student groups yet. Click Generate groups to create them."
+          empty={!loadingGroups && visibleGroups.length === 0}
+          emptyText={
+            groups.length === 0
+              ? "No student groups yet. Click Generate groups to create them."
+              : "No groups for the checked categories. Tick a category above to see its groups."
+          }
         />
-        {groups.length > 0 && (
+        {visibleGroups.length > 0 && (
           <FeeNewTable
             headers={["Group", "Class", "Category", "Students", "Automated fee"]}
             minWidth="min-w-[680px]"
           >
-            {groups.map((group) => (
+            {visibleGroups.map((group) => (
               <tr key={idOf(group)} className="text-slate-700">
                 <td className="px-3 py-2.5 font-semibold text-slate-800">
                   {group.name}
