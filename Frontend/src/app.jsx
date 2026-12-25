@@ -18,6 +18,9 @@ import AddSchool from "./pages/AddSchool";
 import FeeReceipt from "./pages/FeeReceipt";
 import FinancialReport from "./pages/FinancialReport";
 const FeeManagementNew = lazy(() => import("./pages/FeeManagementNew"));
+const ModifiedFeeManagement = lazy(
+  () => import("./pages/ModifiedFeeManagement"),
+);
 import SchoolCommerce from "./pages/SchoolCommerce";
 
 import SchoolMenu from "./pages/SchoolMenu";
@@ -314,6 +317,10 @@ const App = () => {
           />
           <Route path="fee-management-new" element={<FeeManagementNew />} />
           <Route
+            path="modified-fee-management"
+            element={<ModifiedFeeManagement />}
+          />
+          <Route
             path="fee-structure"
             element={<Navigate to="/school/fee-management-new?tab=configuration&screen=structure" replace />}
           />
@@ -596,6 +603,10 @@ const App = () => {
           <Route path="attendance" element={<StaffSelfAttendance />} />
           <Route path="attendance/manage" element={<StaffAttendance />} />
           <Route path="fee-management-new" element={<FeeManagementNew />} />
+          <Route
+            path="modified-fee-management"
+            element={<ModifiedFeeManagement />}
+          />
           <Route
             path="fees"
             element={<Navigate to="/staff/fee-management-new?tab=collection&screen=collect" replace />}
