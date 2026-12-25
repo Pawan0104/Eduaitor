@@ -68,6 +68,34 @@ export async function assertEmailAvailable(
     .lean();
   if (staff) return `${label} is already used by another staff member`;
 
+  // Usernames can also be emails (student/staff/teacher login identifiers).
+  const teacherUsername = await Teacher.findOne({
+    ...(exclude.teacherId ? { _id: { $ne: exclude.teacherId } } : {}),
+    username: rx,
+  })
+    .select("_id")
+    .lean();
+  if (teacherUsername) return `${label} is already used by another teacher account`;
+
+  const staffUsername = await Staff.findOne({
+    ...(exclude.staffId ? { _id: { $ne: exclude.staffId } } : {}),
+    username: rx,
+  })
+    .select("_id")
+    .lean();
+  if (staffUsername) return `${label} is already used by another staff account`;
+
+  const studentCredential = await Student.findOne({
+    ...(exclude.studentId ? { _id: { $ne: exclude.studentId } } : {}),
+    $or: [
+      { "studentCredentials.username": rx },
+      { "parentCredentials.username": rx },
+    ],
+  })
+    .select("_id")
+    .lean();
+  if (studentCredential) return `${label} is already used by another user account`;
+
   if (!allowStudentParent) {
     const parent = await Student.findOne({
       ...(exclude.studentId ? { _id: { $ne: exclude.studentId } } : {}),
