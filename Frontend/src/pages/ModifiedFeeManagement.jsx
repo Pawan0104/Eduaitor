@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Children, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import api from "../config/axios";
 import FeeNewPrint from "../components/FeeNewPrint";
@@ -214,6 +214,8 @@ function MultiCheckDropdown({
 }
 
 function Table({ headers, children, empty }) {
+  // Conditional rows render as false/null, so count only real elements.
+  const rows = Children.toArray(children);
   return (
     <div className="overflow-x-auto rounded-xl border border-[rgb(var(--border))]">
       <table className="w-full text-left text-[11px]">
@@ -227,10 +229,10 @@ function Table({ headers, children, empty }) {
           </tr>
         </thead>
         <tbody className="divide-y divide-[rgb(var(--border))] text-[rgb(var(--text))]">
-          {children}
+          {rows}
         </tbody>
       </table>
-      {empty && (
+      {rows.length === 0 && empty && (
         <p className="px-3 py-6 text-center text-[11px] text-[rgb(var(--text-muted))]">
           {empty}
         </p>
