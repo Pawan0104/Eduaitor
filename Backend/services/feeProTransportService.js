@@ -74,8 +74,16 @@ const money = (value, label) => {
   }
   return amount;
 };
-const asDate = (value, label) => {
-  const date = value ? new Date(value) : new Date();
+const asDate = (value, label, { endOfDay = false } = {}) => {
+  let date;
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split("-").map(Number);
+    date = endOfDay
+      ? new Date(year, month - 1, day, 23, 59, 59, 999)
+      : new Date(year, month - 1, day);
+  } else {
+    date = value ? new Date(value) : new Date();
+  }
   if (Number.isNaN(date.getTime())) throw badRequest(`Invalid ${label}`);
   return date;
 };
@@ -661,22 +669,47 @@ async function ensureTransportHead(schoolId) {
   return head;
 }
 
-const monthlySlots = (from, end) => {
-  const slots = [];
-  const cursor = new Date(from.getFullYear(), from.getMonth(), 1);
-  const last = new Date(end.getFullYear(), end.getMonth(), 1);
-  while (cursor <= last) {
-    slots.push(new Date(cursor));
-    cursor.setMonth(cursor.getMonth() + 1);
-  }
-  return slots;
-};
+/**
+ * Transport billing follows the calendar month (1st to last day).
+ * Mid-month start: prorate the remaining days with a minimum of 15 days.
+ * Following months: full monthly charge due on the 1st.
+ */
+const buildTransportCharges = (from, end, monthlyFeePaise) => {
+  const start = new Date(from);
+  const charges = [];
+  const daysInMonth = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+  let index = 1;
 
-const dueDateForMonth = (month, dueDay, from) => {
-  const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
-  const day = Math.min(dueDay || 10, daysInMonth);
-  const date = new Date(month.getFullYear(), month.getMonth(), day);
-  return date < from ? new Date(from) : date;
+  if (start.getDate() !== 1) {
+    const remainingDays = daysInMonth - start.getDate() + 1;
+    const chargeDays = Math.min(daysInMonth, Math.max(15, remainingDays));
+    charges.push({
+      dueDate: start,
+      amountPaise: Math.max(
+        1,
+        Math.round((monthlyFeePaise * chargeDays) / daysInMonth),
+      ),
+      label: `Transport Fee #${index} (${chargeDays} days)`,
+      periodIndex: index,
+    });
+    index += 1;
+  }
+
+  const cursor =
+    start.getDate() === 1
+      ? new Date(start.getFullYear(), start.getMonth(), 1)
+      : new Date(start.getFullYear(), start.getMonth() + 1, 1);
+  while (cursor <= end) {
+    charges.push({
+      dueDate: new Date(cursor),
+      amountPaise: monthlyFeePaise,
+      label: `Transport Fee #${index}`,
+      periodIndex: index,
+    });
+    cursor.setMonth(cursor.getMonth() + 1);
+    index += 1;
+  }
+  return charges;
 };
 
 async function createTransportFeeRecords(req, { student, assignmentRow, session }) {
@@ -685,12 +718,11 @@ async function createTransportFeeRecords(req, { student, assignmentRow, session 
   const head = await ensureTransportHead(schoolId);
   const from = assignmentRow.effectiveFrom;
   const end = sessionEnd(year);
-  const dueDay = new Date(from).getDate();
-  const slots = monthlySlots(from, end);
   const monthly = Number(assignmentRow.monthlyFeePaise);
-  if (!slots.length || monthly <= 0) throw badRequest("Transport effective date is outside the session");
+  const charges = buildTransportCharges(from, end, monthly);
+  if (!charges.length || monthly <= 0) throw badRequest("Transport effective date is outside the session");
 
-  const total = monthly * slots.length;
+  const total = charges.reduce((sum, charge) => sum + charge.amountPaise, 0);
   const feeAssignment = new FeeProAssignment({
     schoolId,
     academicYear: year,
@@ -708,7 +740,7 @@ async function createTransportFeeRecords(req, { student, assignmentRow, session 
         collectionType: "Recurring",
         amountPaise: total,
         frequency: "monthly",
-        dueDay,
+        dueDay: 1,
         graceDays: 0,
         lateFeeType: "none",
         lateFeeValue: 0,
@@ -724,7 +756,7 @@ async function createTransportFeeRecords(req, { student, assignmentRow, session 
   await feeAssignment.save({ session });
 
   await FeeProInstallment.insertMany(
-    slots.map((month, index) => ({
+    charges.map((charge) => ({
       schoolId,
       academicYear: year,
       assignmentId: feeAssignment._id,
@@ -732,14 +764,14 @@ async function createTransportFeeRecords(req, { student, assignmentRow, session 
       classId: student.classId,
       headId: head._id,
       headName: head.name,
-      label: `Transport Fee #${index + 1}`,
-      periodIndex: index + 1,
-      dueDate: dueDateForMonth(month, dueDay, from),
+      label: charge.label,
+      periodIndex: charge.periodIndex,
+      dueDate: charge.dueDate,
       graceDays: 0,
       lateFeeType: "none",
       lateFeeValue: 0,
       lateFeeMaxPaise: 0,
-      amountPaise: monthly,
+      amountPaise: charge.amountPaise,
       status: "pending",
     })),
     { session },
@@ -765,11 +797,16 @@ async function createTransportFeeRecords(req, { student, assignmentRow, session 
   return { feeAssignment, total };
 }
 
-const cancelFutureInstallments = async (feeAssignmentId, fromDate, session) => {
+const cancelFutureInstallments = async (
+  feeAssignmentId,
+  fromDate,
+  session,
+  { inclusive = true } = {},
+) => {
   const rows = await FeeProInstallment.find(
     {
       assignmentId: feeAssignmentId,
-      dueDate: { $gte: fromDate },
+      dueDate: inclusive ? { $gte: fromDate } : { $gt: fromDate },
       status: { $ne: "cancelled" },
       paidPaise: { $in: [0, null] },
       lateFeePaidPaise: { $in: [0, null] },
@@ -974,17 +1011,18 @@ export async function discontinueStudentTransport(req, body = {}) {
     status: "active",
   });
   if (!active) throw notFound("No active transport assignment for this student");
-  const effectiveTo = asDate(body.effectiveTo, "effective end date");
+  const effectiveTo = asDate(body.effectiveTo, "effective end date", { endOfDay: true });
   if (effectiveTo < new Date(active.effectiveFrom)) {
     throw badRequest("End date cannot be before the transport start date");
   }
 
   const cancelledPaise = await withTransaction(async (session) => {
-    const cutOff = new Date(effectiveTo.getTime() + DAY_MS);
+    // Anything due after the end date is cancelled; a due on the end date is kept.
     const amount = await cancelFutureInstallments(
       active.feeAssignmentId,
-      cutOff,
+      effectiveTo,
       session,
+      { inclusive: false },
     );
     active.status = "ended";
     active.effectiveTo = effectiveTo;
