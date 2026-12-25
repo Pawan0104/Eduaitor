@@ -20,6 +20,7 @@ const TABS = [
   { key: "dues-list", label: "Dues" },
   { key: "defaulters", label: "Defaulters" },
   { key: "late-fee", label: "Late Fee" },
+  { key: "discounts", label: "Discount Master" },
   { key: "transport-master", label: "Transport Master" },
   { key: "transport-assign", label: "Assign Transport" },
   { key: "ledger", label: "Student Ledger" },
@@ -3191,6 +3192,351 @@ function LateFeeTab({ meta }) {
   );
 }
 
+/* ── Discount Master ────────────────────────────────────────── */
+const EMPTY_DISCOUNT = {
+  name: "",
+  code: "",
+  discountType: "percentage",
+  value: "",
+  applicationLocation: "both",
+  frequency: "one_time",
+  validFrom: "",
+  validUntil: "",
+  maxDiscountRupees: "",
+  minFeeRupees: "",
+  stackable: false,
+  priority: "0",
+  requiresApproval: false,
+  transportEligible: false,
+  hostelEligible: false,
+  headIds: [],
+  active: true,
+};
+
+function DiscountMasterTab({ meta }) {
+  const [rules, setRules] = useState([]);
+  const [applications, setApplications] = useState([]);
+  const [form, setForm] = useState(EMPTY_DISCOUNT);
+  const [editingId, setEditingId] = useState("");
+  const [quote, setQuote] = useState(null);
+  const [quoteForm, setQuoteForm] = useState({
+    studentId: "",
+    applicationType: "payment",
+    ruleIds: [],
+  });
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [ruleRows, appRows] = await Promise.all([
+        request("get", "/discount-rules"),
+        request("get", "/discount-applications"),
+      ]);
+      setRules(ruleRows);
+      setApplications(appRows);
+    } catch (error) {
+      toast.error(error.message);
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  const reset = () => {
+    setForm(EMPTY_DISCOUNT);
+    setEditingId("");
+  };
+  const startEdit = (row) => {
+    setEditingId(idOf(row));
+    setForm({
+      name: row.name || "",
+      code: row.code || "",
+      discountType: row.discountType || "percentage",
+      value:
+        row.discountType === "fixed"
+          ? String(Number(row.fixedPaise || 0) / 100)
+          : String(Number(row.percentageBasisPoints || 0) / 100),
+      applicationLocation: row.applicationLocation || "both",
+      frequency: row.frequency || "one_time",
+      validFrom: row.validFrom ? String(row.validFrom).slice(0, 10) : "",
+      validUntil: row.validUntil ? String(row.validUntil).slice(0, 10) : "",
+      maxDiscountRupees: row.maxDiscountPaise ? String(row.maxDiscountPaise / 100) : "",
+      minFeeRupees: row.minFeePaise ? String(row.minFeePaise / 100) : "",
+      stackable: Boolean(row.stackable),
+      priority: String(row.priority || 0),
+      requiresApproval: Boolean(row.requiresApproval),
+      transportEligible: Boolean(row.transportEligible),
+      hostelEligible: Boolean(row.hostelEligible),
+      headIds: (row.headIds || []).map(String),
+      active: row.active !== false,
+    });
+  };
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const payload = {
+        name: form.name,
+        code: form.code,
+        discountType: form.discountType,
+        percentageBasisPoints:
+          form.discountType === "percentage" ? Math.round(Number(form.value || 0) * 100) : 0,
+        fixedPaise: form.discountType === "fixed" ? toPaise(form.value) : 0,
+        applicationLocation: form.applicationLocation,
+        frequency: form.frequency,
+        validFrom: form.validFrom || undefined,
+        validUntil: form.validUntil || undefined,
+        maxDiscountPaise: toPaise(form.maxDiscountRupees),
+        minFeePaise: toPaise(form.minFeeRupees),
+        stackable: form.stackable,
+        priority: Number(form.priority) || 0,
+        requiresApproval: form.requiresApproval,
+        transportEligible: form.transportEligible,
+        hostelEligible: form.hostelEligible,
+        headIds: form.headIds,
+        active: form.active,
+      };
+      if (editingId) await request("put", `/discount-rules/${editingId}`, { data: payload });
+      else await request("post", "/discount-rules", { data: payload });
+      toast.success("Discount rule saved");
+      reset();
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggle = async (row) => {
+    try {
+      await request("put", `/discount-rules/${idOf(row)}`, { data: { active: !row.active } });
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  const runQuote = async () => {
+    try {
+      setQuote(
+        await request("post", "/discounts/quote", {
+          data: {
+            studentId: quoteForm.studentId,
+            applicationType: quoteForm.applicationType,
+            ruleIds: quoteForm.ruleIds,
+          },
+        }),
+      );
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  const review = async (application, action) => {
+    try {
+      await request("post", `/discount-applications/${idOf(application)}/review`, { data: { action } });
+      toast.success(`Discount ${action}d`);
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <Card
+        title={editingId ? "Edit discount rule" : "Create discount rule"}
+        description="One central Discount Master used by admission and fee payment."
+        actions={
+          <div className="flex gap-2">
+            {editingId && <Button variant="ghost" onClick={reset}>Cancel edit</Button>}
+            <Button onClick={save} disabled={busy}>{busy ? "Saving…" : "Save rule"}</Button>
+          </div>
+        }
+      >
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="Discount name">
+            <input className={fieldClass} value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="Sibling Discount" />
+          </Field>
+          <Field label="Discount code">
+            <input className={fieldClass} value={form.code} onChange={(event) => set("code", event.target.value.toUpperCase())} placeholder="SIBLING10" />
+          </Field>
+          <Field label="Discount type">
+            <select className={fieldClass} value={form.discountType} onChange={(event) => set("discountType", event.target.value)}>
+              <option value="percentage">Percentage</option>
+              <option value="fixed">Fixed amount</option>
+            </select>
+          </Field>
+          <Field label={form.discountType === "percentage" ? "Value (%)" : "Value (₹)"}>
+            <input className={fieldClass} inputMode="decimal" value={form.value} onChange={(event) => set("value", event.target.value)} placeholder={form.discountType === "percentage" ? "10" : "500"} />
+          </Field>
+          <Field label="Application location">
+            <select className={fieldClass} value={form.applicationLocation} onChange={(event) => set("applicationLocation", event.target.value)}>
+              <option value="both">Admission and Fee Payment</option>
+              <option value="admission">Admission only</option>
+              <option value="payment">Fee payment only</option>
+            </select>
+          </Field>
+          <Field label="Frequency">
+            <select className={fieldClass} value={form.frequency} onChange={(event) => set("frequency", event.target.value)}>
+              <option value="one_time">One time</option>
+              <option value="every_installment">Every installment</option>
+              <option value="every_session">Every academic session</option>
+            </select>
+          </Field>
+          <Field label="Valid from">
+            <input type="date" className={fieldClass} value={form.validFrom} onChange={(event) => set("validFrom", event.target.value)} />
+          </Field>
+          <Field label="Valid until">
+            <input type="date" className={fieldClass} value={form.validUntil} onChange={(event) => set("validUntil", event.target.value)} />
+          </Field>
+          <Field label="Maximum discount (₹)">
+            <input className={fieldClass} inputMode="decimal" value={form.maxDiscountRupees} onChange={(event) => set("maxDiscountRupees", event.target.value)} placeholder="0 = no cap" />
+          </Field>
+          <Field label="Minimum eligible fee (₹)">
+            <input className={fieldClass} inputMode="decimal" value={form.minFeeRupees} onChange={(event) => set("minFeeRupees", event.target.value)} placeholder="0" />
+          </Field>
+          <Field label="Priority (lower applies first)">
+            <input className={fieldClass} inputMode="numeric" value={form.priority} onChange={(event) => set("priority", event.target.value)} />
+          </Field>
+          <div className="grid content-end gap-1 text-[11px] text-[rgb(var(--text))]">
+            {[
+              ["stackable", "Can combine with other discounts"],
+              ["requiresApproval", "Requires admin approval"],
+              ["transportEligible", "Transport fee eligible"],
+              ["hostelEligible", "Hostel fee eligible"],
+              ["active", "Active"],
+            ].map(([key, label]) => (
+              <label key={key} className="flex cursor-pointer items-center gap-2">
+                <input type="checkbox" className="h-3.5 w-3.5 accent-indigo-500" checked={Boolean(form[key])} onChange={(event) => set(key, event.target.checked)} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="mt-2">
+          <Field label="Applicable fee heads (empty = all)">
+            <MultiCheckDropdown
+              label="Select fee heads"
+              options={(meta.heads || []).map((head) => ({ value: idOf(head), label: head.name }))}
+              value={form.headIds}
+              onChange={(headIds) => set("headIds", headIds)}
+              emptyText="No fee heads"
+            />
+          </Field>
+        </div>
+      </Card>
+
+      <Card title={`Discount rules (${rules.length})`}>
+        <Table headers={["Name", "Code", "Type", "Value", "Location", "Frequency", "Stackable", "Approval", "Status", "Actions"]} empty="No discount rules yet.">
+          {rules.map((row) => (
+            <tr key={idOf(row)}>
+              <td className="px-3 py-2 font-semibold">{row.name}</td>
+              <td className="px-3 py-2 font-mono">{row.code}</td>
+              <td className="px-3 py-2 capitalize">{row.discountType}</td>
+              <td className="px-3 py-2">
+                {row.discountType === "fixed" ? inr(row.fixedPaise) : `${Number(row.percentageBasisPoints || 0) / 100}%`}
+              </td>
+              <td className="px-3 py-2 capitalize">{row.applicationLocation}</td>
+              <td className="px-3 py-2 capitalize">{String(row.frequency || "").replace(/_/g, " ")}</td>
+              <td className="px-3 py-2">{row.stackable ? "Yes" : "No"}</td>
+              <td className="px-3 py-2">{row.requiresApproval ? "Yes" : "No"}</td>
+              <td className="px-3 py-2">{row.active ? "Active" : "Inactive"}</td>
+              <td className="px-3 py-2">
+                <div className="flex gap-1">
+                  <Button variant="ghost" onClick={() => startEdit(row)}>Edit</Button>
+                  <Button variant="ghost" onClick={() => toggle(row)}>{row.active ? "Deactivate" : "Activate"}</Button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </Card>
+
+      <Card title="Calculate discount" description="Server-side validation and calculation; the frontend never decides the amount.">
+        <div className="grid gap-2 sm:grid-cols-3">
+          <Field label="Student">
+            <select className={fieldClass} value={quoteForm.studentId} onChange={(event) => setQuoteForm({ ...quoteForm, studentId: event.target.value })}>
+              <option value="">Select student</option>
+              {(meta.students || []).slice(0, 500).map((student) => (
+                <option key={idOf(student)} value={idOf(student)}>{studentName(student)} ({student.studentId || "—"})</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Application">
+            <select className={fieldClass} value={quoteForm.applicationType} onChange={(event) => setQuoteForm({ ...quoteForm, applicationType: event.target.value })}>
+              <option value="payment">Fee payment</option>
+              <option value="admission">Admission</option>
+            </select>
+          </Field>
+          <div className="flex items-end">
+            <Button className="w-full justify-center" onClick={runQuote}>Calculate discounts</Button>
+          </div>
+        </div>
+        <div className="mt-2">
+          <MultiCheckDropdown
+            label="Select discount rules"
+            options={rules.filter((row) => row.active).map((row) => ({ value: idOf(row), label: `${row.name} (${row.code})` }))}
+            value={quoteForm.ruleIds}
+            onChange={(ruleIds) => setQuoteForm({ ...quoteForm, ruleIds })}
+            emptyText="No active discount rules"
+          />
+        </div>
+        {quote && (
+          <div className="mt-3">
+            <p className="mb-2 text-[11px] text-[rgb(var(--text-muted))]">
+              Eligible {inr(quote.totalEligiblePaise)} · Discount{" "}
+              <strong className="text-[rgb(var(--text))]">{inr(quote.totalDiscountPaise)}</strong> ·
+              Final {inr(quote.totalFinalPaise)}
+            </p>
+            <Table headers={["Student fee head", "Rule", "Base", "Discount", "Final"]} empty="No eligible discount for this student.">
+              {quote.lines.map((line, index) => (
+                <tr key={index}>
+                  <td className="px-3 py-2 font-semibold">{line.headName}</td>
+                  <td className="px-3 py-2">{line.ruleName}</td>
+                  <td className="px-3 py-2">{inr(line.basePaise)}</td>
+                  <td className="px-3 py-2">{inr(line.discountPaise)}</td>
+                  <td className="px-3 py-2">{inr(line.finalPaise)}</td>
+                </tr>
+              ))}
+            </Table>
+          </div>
+        )}
+      </Card>
+
+      <Card title={`Discount applications (${applications.length})`} description="Pending applications need school-admin approval before they can be used.">
+        <Table headers={["Student", "Rule", "Type", "Head", "Discount", "Status", "Actions"]} empty="No discount applications yet.">
+          {applications.map((row) => {
+            const rule = rules.find((item) => idOf(item) === idOf(row.ruleId));
+            return (
+              <tr key={idOf(row)}>
+                <td className="px-3 py-2 font-semibold">{studentText(meta, row.studentId)}</td>
+                <td className="px-3 py-2">{rule?.name || String(row.ruleId)}</td>
+                <td className="px-3 py-2 capitalize">{row.applicationType}</td>
+                <td className="px-3 py-2">{row.headName || "—"}</td>
+                <td className="px-3 py-2">{inr(row.discountPaise)}</td>
+                <td className="px-3 py-2 capitalize">{row.status}</td>
+                <td className="px-3 py-2">
+                  {row.status === "pending" ? (
+                    <div className="flex gap-1">
+                      <Button variant="ghost" onClick={() => review(row, "approve")}>Approve</Button>
+                      <Button variant="danger" onClick={() => review(row, "reject")}>Reject</Button>
+                    </div>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </Table>
+      </Card>
+    </div>
+  );
+}
+
 /* ── Reports ──────────────────────────────────────────────────── */
 function ReportsTab({ meta }) {
   const [type, setType] = useState("daily");
@@ -3404,6 +3750,7 @@ export default function ModifiedFeeManagement() {
               {tab === "dues-list" && <DuesListTab meta={meta} />}
               {tab === "defaulters" && <DefaultersTab meta={meta} />}
             {tab === "late-fee" && <LateFeeTab meta={meta} />}
+            {tab === "discounts" && <DiscountMasterTab meta={meta} />}
               {tab === "transport-master" && <TransportMasterTab />}
               {tab === "transport-assign" && <TransportAssignTab meta={meta} />}
               {tab === "ledger" && <LedgerTab meta={meta} />}

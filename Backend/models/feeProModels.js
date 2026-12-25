@@ -483,8 +483,118 @@ feeProLateFeeAssessmentSchema.index(
   { unique: true },
 );
 
+const feeProDiscountRuleSchema = new Schema(
+  {
+    schoolId,
+    name: { type: String, required: true, trim: true },
+    code: { type: String, required: true, trim: true, uppercase: true },
+    description: { type: String, trim: true, default: "" },
+    internalNotes: { type: String, trim: true, default: "" },
+    active: { type: Boolean, default: true },
+    discountType: {
+      type: String,
+      enum: ["percentage", "fixed"],
+      default: "percentage",
+    },
+    percentageBasisPoints: { type: Number, min: 0, max: 10000, default: 0 },
+    fixedPaise: { type: Number, min: 0, default: 0 },
+    applicationLocation: {
+      type: String,
+      enum: ["admission", "payment", "both"],
+      default: "both",
+    },
+    headIds: [{ type: Schema.Types.ObjectId, ref: "FeeProHead" }],
+    academicYear: { type: String, trim: true, default: "" },
+    classIds: [{ type: Schema.Types.ObjectId, ref: "Class" }],
+    sectionIds: [{ type: Schema.Types.ObjectId, ref: "Section" }],
+    studentIds: [{ type: Schema.Types.ObjectId, ref: "Student" }],
+    frequency: {
+      type: String,
+      enum: ["one_time", "every_installment", "every_session"],
+      default: "one_time",
+    },
+    validFrom: { type: Date, default: null },
+    validUntil: { type: Date, default: null },
+    maxUses: { type: Number, min: 0, default: 0 },
+    maxDiscountPaise: { type: Number, min: 0, default: 0 },
+    minFeePaise: { type: Number, min: 0, default: 0 },
+    stackable: { type: Boolean, default: false },
+    priority: { type: Number, default: 0 },
+    requiresApproval: { type: Boolean, default: false },
+    transportEligible: { type: Boolean, default: false },
+    hostelEligible: { type: Boolean, default: false },
+    lateFeeEligible: { type: Boolean, default: false },
+    createdBy: { type: Object, default: null },
+    updatedBy: { type: Object, default: null },
+  },
+  { timestamps: true },
+);
+feeProDiscountRuleSchema.index({ schoolId: 1, code: 1 }, { unique: true });
+
+const feeProDiscountApplicationSchema = new Schema(
+  {
+    schoolId,
+    academicYear: { type: String, required: true, trim: true },
+    ruleId: {
+      type: Schema.Types.ObjectId,
+      ref: "FeeProDiscountRule",
+      required: true,
+    },
+    studentId: { type: Schema.Types.ObjectId, ref: "Student", required: true },
+    applicationType: {
+      type: String,
+      enum: ["admission", "payment"],
+      required: true,
+    },
+    installmentId: {
+      type: Schema.Types.ObjectId,
+      ref: "FeeProInstallment",
+      default: null,
+    },
+    assignmentId: {
+      type: Schema.Types.ObjectId,
+      ref: "FeeProAssignment",
+      default: null,
+    },
+    transactionId: {
+      type: Schema.Types.ObjectId,
+      ref: "FeeProTransaction",
+      default: null,
+    },
+    headId: { type: Schema.Types.ObjectId, ref: "FeeProHead", default: null },
+    headName: { type: String, trim: true, default: "" },
+    originalPaise: { type: Number, default: 0, min: 0 },
+    eligiblePaise: { type: Number, default: 0, min: 0 },
+    discountPaise: { type: Number, default: 0, min: 0 },
+    finalPaise: { type: Number, default: 0, min: 0 },
+    status: {
+      type: String,
+      enum: ["pending", "approved", "applied", "rejected", "reversed"],
+      default: "pending",
+    },
+    reason: { type: String, trim: true, default: "" },
+    appliedBy: { type: Object, default: null },
+    approvedBy: { type: Object, default: null },
+    approvedAt: { type: Date, default: null },
+  },
+  { timestamps: true },
+);
+feeProDiscountApplicationSchema.index({
+  schoolId: 1,
+  studentId: 1,
+  ruleId: 1,
+  installmentId: 1,
+  applicationType: 1,
+});
+
 export const FeeProHead =
   mongoose.models.FeeProHead || mongoose.model("FeeProHead", feeProHeadSchema);
+export const FeeProDiscountRule =
+  mongoose.models.FeeProDiscountRule ||
+  mongoose.model("FeeProDiscountRule", feeProDiscountRuleSchema);
+export const FeeProDiscountApplication =
+  mongoose.models.FeeProDiscountApplication ||
+  mongoose.model("FeeProDiscountApplication", feeProDiscountApplicationSchema);
 export const FeeProLateFeePolicy =
   mongoose.models.FeeProLateFeePolicy ||
   mongoose.model("FeeProLateFeePolicy", feeProLateFeePolicySchema);

@@ -13,6 +13,8 @@ import {
   FeeProAudit,
   FeeProConcession,
   FeeProCounter,
+  FeeProDiscountApplication,
+  FeeProDiscountRule,
   FeeProHead,
   FeeProInstallment,
   FeeProLateFeeAssessment,
@@ -1865,4 +1867,274 @@ export async function waiveLateFee(req, id, body = {}) {
   );
   await audit(req, "late_fee_waived", "FeeProLateFeeAssessment", assessment._id, `${requested} paise: ${reason}`);
   return assessment;
+}
+
+/* ── Discount Master ───────────────────────────────────────────── */
+const discountHeadIds = async (schoolId, values) => {
+  const ids = [...new Set((values || []).filter(Boolean).map((value) => String(objectId(value, "fee head"))))].map(
+    (id) => new mongoose.Types.ObjectId(id),
+  );
+  if (ids.length) {
+    const owned = await FeeProHead.countDocuments({ schoolId, _id: { $in: ids } });
+    if (owned !== ids.length) throw badRequest("Invalid fee head in discount");
+  }
+  return ids;
+};
+
+const discountObjectIds = (values, label) =>
+  [...new Set((values || []).filter(Boolean).map((value) => String(objectId(value, label))))].map(
+    (id) => new mongoose.Types.ObjectId(id),
+  );
+
+const discountRuleFields = async (schoolId, body) => {
+  const discountType = allowed(body.discountType, ["percentage", "fixed"], "discount type", "percentage");
+  const percentageBasisPoints = Math.max(0, Math.min(10000, Math.round(Number(body.percentageBasisPoints) || 0)));
+  const fixedPaise = money(body.fixedPaise ?? 0, "fixed discount");
+  if (discountType === "percentage" && percentageBasisPoints <= 0) throw badRequest("Enter a percentage value");
+  if (discountType === "fixed" && fixedPaise <= 0) throw badRequest("Enter a fixed discount amount");
+  const validFrom = body.validFrom ? new Date(body.validFrom) : null;
+  const validUntil = body.validUntil ? new Date(body.validUntil) : null;
+  if (validFrom && Number.isNaN(validFrom.getTime())) throw badRequest("Invalid valid-from date");
+  if (validUntil && Number.isNaN(validUntil.getTime())) throw badRequest("Invalid valid-until date");
+  if (validFrom && validUntil && validUntil < validFrom) throw badRequest("Valid until cannot be before valid from");
+  return {
+    name: requiredString(body.name, "Discount name", 120),
+    code: requiredString(body.code, "Discount code", 40).toUpperCase(),
+    description: optionalString(body.description, 300),
+    internalNotes: optionalString(body.internalNotes, 500),
+    active: body.active !== false,
+    discountType,
+    percentageBasisPoints,
+    fixedPaise,
+    applicationLocation: allowed(body.applicationLocation, ["admission", "payment", "both"], "application location", "both"),
+    headIds: await discountHeadIds(schoolId, body.headIds),
+    academicYear: optionalString(body.academicYear, 20),
+    classIds: discountObjectIds(body.classIds, "classId"),
+    sectionIds: discountObjectIds(body.sectionIds, "sectionId"),
+    studentIds: discountObjectIds(body.studentIds, "studentId"),
+    frequency: allowed(body.frequency, ["one_time", "every_installment", "every_session"], "frequency", "one_time"),
+    validFrom,
+    validUntil,
+    maxUses: Math.max(0, Number(body.maxUses) || 0),
+    maxDiscountPaise: money(body.maxDiscountPaise ?? 0, "maximum discount"),
+    minFeePaise: money(body.minFeePaise ?? 0, "minimum fee"),
+    stackable: Boolean(body.stackable),
+    priority: Number(body.priority) || 0,
+    requiresApproval: Boolean(body.requiresApproval),
+    transportEligible: Boolean(body.transportEligible),
+    hostelEligible: Boolean(body.hostelEligible),
+    lateFeeEligible: Boolean(body.lateFeeEligible),
+  };
+};
+
+export async function listDiscountRules(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const filter = { schoolId };
+  if (query.active !== undefined) filter.active = String(query.active) === "true";
+  return FeeProDiscountRule.find(filter).sort({ priority: 1, name: 1 }).lean();
+}
+
+export async function createDiscountRule(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const fields = await discountRuleFields(schoolId, body);
+  if (await FeeProDiscountRule.findOne({ schoolId, code: fields.code }).lean()) {
+    throw conflict("A discount with this code already exists");
+  }
+  const doc = await FeeProDiscountRule.create({
+    schoolId,
+    ...fields,
+    createdBy: actorFromReq(req),
+    updatedBy: actorFromReq(req),
+  });
+  await audit(req, "discount_rule_created", "FeeProDiscountRule", doc._id, doc.name);
+  return doc;
+}
+
+export async function updateDiscountRule(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeProDiscountRule.findOne({ _id: objectId(id, "discountId"), schoolId });
+  if (!doc) throw notFound("Discount rule not found");
+  const fields = await discountRuleFields(schoolId, { ...doc.toObject(), ...body });
+  if (fields.code !== doc.code) {
+    const clash = await FeeProDiscountRule.findOne({ schoolId, code: fields.code, _id: { $ne: doc._id } }).lean();
+    if (clash) throw conflict("A discount with this code already exists");
+  }
+  Object.assign(doc, fields);
+  doc.updatedBy = actorFromReq(req);
+  await doc.save();
+  await audit(req, "discount_rule_updated", "FeeProDiscountRule", doc._id, doc.name);
+  return doc;
+}
+
+export async function quoteDiscounts(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const studentId = objectId(body.studentId, "studentId");
+  const student = await Student.findOne({ _id: studentId, schoolId })
+    .select("_id classId sectionId")
+    .lean();
+  if (!student) throw notFound("Student not found");
+  const applicationType = allowed(body.applicationType, ["admission", "payment"], "application type", "payment");
+  const ruleIds = (Array.isArray(body.ruleIds) ? body.ruleIds : []).map((id) => objectId(id, "discount rule"));
+  if (!ruleIds.length) return { lines: [], totalEligiblePaise: 0, totalDiscountPaise: 0, totalFinalPaise: 0 };
+  const rules = await FeeProDiscountRule.find({ schoolId, _id: { $in: ruleIds }, active: true }).sort({ priority: 1, createdAt: 1 });
+  if (rules.length !== ruleIds.length) throw badRequest("One or more discount rules are invalid or inactive");
+
+  const installmentFilter = { schoolId, academicYear: year, studentId, status: { $ne: "cancelled" } };
+  if (Array.isArray(body.installmentIds) && body.installmentIds.length) {
+    installmentFilter._id = { $in: body.installmentIds.map((id) => objectId(id, "installmentId")) };
+  }
+  const installments = await FeeProInstallment.find(installmentFilter).sort({ dueDate: 1 });
+  const heads = await FeeProHead.find({ schoolId, _id: { $in: installments.map((row) => row.headId) } })
+    .select("name serviceType")
+    .lean();
+  const headById = new Map(heads.map((head) => [String(head._id), head]));
+  const now = new Date();
+  const lines = [];
+  let totalEligiblePaise = 0;
+  let totalDiscountPaise = 0;
+  let totalFinalPaise = 0;
+
+  for (const installment of installments) {
+    const head = headById.get(String(installment.headId)) || {
+      name: installment.headName,
+      serviceType: "none",
+    };
+    let base = Math.max(
+      0,
+      Number(installment.amountPaise || 0) -
+        Number(installment.concessionPaise || 0) -
+        Number(installment.paidPaise || 0) +
+        Number(installment.refundedPaise || 0),
+    );
+    if (base <= 0) continue;
+    const original = base;
+    let applied = 0;
+    for (const rule of rules) {
+      if (base <= 0) break;
+      if (rule.applicationLocation !== "both" && rule.applicationLocation !== applicationType) continue;
+      if (rule.academicYear && rule.academicYear !== year) continue;
+      if (rule.validFrom && now < new Date(rule.validFrom)) continue;
+      if (rule.validUntil && now > new Date(rule.validUntil)) continue;
+      if ((rule.headIds || []).length && !rule.headIds.some((id) => String(id) === String(installment.headId))) continue;
+      if ((rule.classIds || []).length && !rule.classIds.some((id) => String(id) === String(student.classId))) continue;
+      if ((rule.sectionIds || []).length && !rule.sectionIds.some((id) => String(id) === String(student.sectionId))) continue;
+      if ((rule.studentIds || []).length && !rule.studentIds.some((id) => String(id) === String(student._id))) continue;
+      if (head.serviceType === "transport" && !rule.transportEligible) continue;
+      if (head.serviceType === "hostel" && !rule.hostelEligible) continue;
+      if (Number(rule.minFeePaise) > 0 && base < Number(rule.minFeePaise)) continue;
+
+      const usedQuery = {
+        schoolId,
+        ruleId: rule._id,
+        studentId,
+        status: { $in: ["pending", "approved", "applied"] },
+      };
+      const used = await FeeProDiscountApplication.countDocuments(usedQuery);
+      if (Number(rule.maxUses) > 0 && used >= Number(rule.maxUses)) continue;
+      if (rule.frequency === "one_time" && used > 0) continue;
+      if (rule.frequency === "every_session" && (await FeeProDiscountApplication.countDocuments({ ...usedQuery, academicYear: year })) > 0) continue;
+      if (rule.frequency === "every_installment" && (await FeeProDiscountApplication.findOne({ ...usedQuery, installmentId: installment._id }))) continue;
+
+      if (applied > 0) {
+        const previous = lines.filter((line) => String(line.installmentId) === String(installment._id));
+        if (!rule.stackable || previous.some((line) => !line.stackable)) continue;
+      }
+
+      let amount =
+        rule.discountType === "percentage"
+          ? Math.round((base * Number(rule.percentageBasisPoints || 0)) / 10000)
+          : Number(rule.fixedPaise || 0);
+      if (Number(rule.maxDiscountPaise) > 0) amount = Math.min(amount, Number(rule.maxDiscountPaise));
+      amount = Math.min(amount, base);
+      if (amount <= 0) continue;
+
+      lines.push({
+        installmentId: installment._id,
+        headId: installment.headId,
+        headName: head.name || installment.headName,
+        ruleId: rule._id,
+        ruleName: rule.name,
+        stackable: rule.stackable,
+        requiresApproval: rule.requiresApproval,
+        basePaise: base,
+        discountPaise: amount,
+        finalPaise: base - amount,
+      });
+      base -= amount;
+      applied += amount;
+      totalDiscountPaise += amount;
+    }
+    totalEligiblePaise += original;
+    totalFinalPaise += Math.max(0, base);
+  }
+
+  return { lines, totalEligiblePaise, totalDiscountPaise, totalFinalPaise };
+}
+
+export async function requestDiscountApplication(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const year = academicYearFromReq(req);
+  const ruleId = objectId(body.ruleId, "ruleId");
+  const reason = optionalString(body.reason, 300);
+  const quote = await quoteDiscounts(req, {
+    studentId: body.studentId,
+    applicationType: body.applicationType,
+    ruleIds: [ruleId],
+    installmentIds: body.installmentIds,
+  });
+  const line = quote.lines[0];
+  if (!line) throw badRequest("This discount is not applicable to the selected fees");
+  const doc = await FeeProDiscountApplication.create({
+    schoolId,
+    academicYear: year,
+    ruleId,
+    studentId: objectId(body.studentId, "studentId"),
+    applicationType: line.applicationType || (body.applicationType === "admission" ? "admission" : "payment"),
+    installmentId: line.installmentId,
+    headId: line.headId,
+    headName: line.headName,
+    originalPaise: line.basePaise,
+    eligiblePaise: line.basePaise,
+    discountPaise: line.discountPaise,
+    finalPaise: line.finalPaise,
+    status: line.requiresApproval ? "pending" : "approved",
+    reason,
+    appliedBy: actorFromReq(req),
+    approvedBy: line.requiresApproval ? null : actorFromReq(req),
+    approvedAt: line.requiresApproval ? null : new Date(),
+  });
+  await audit(req, "discount_requested", "FeeProDiscountApplication", doc._id, `${line.ruleName}: ${line.discountPaise} paise`);
+  return doc;
+}
+
+export async function listDiscountApplications(req, query = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const filter = { schoolId };
+  if (query.studentId) filter.studentId = objectId(query.studentId, "studentId");
+  if (query.status) filter.status = query.status;
+  if (query.applicationType) filter.applicationType = query.applicationType;
+  return FeeProDiscountApplication.find(filter).sort({ createdAt: -1 }).limit(200).lean();
+}
+
+export async function reviewDiscountApplication(req, id, body = {}) {
+  if (req?.user?.role !== "school_admin") {
+    throw forbidden("Only the school admin can approve discount applications");
+  }
+  const schoolId = schoolIdFromReq(req);
+  const action = body.action === "reject" ? "reject" : "approve";
+  const doc = await FeeProDiscountApplication.findOne({ _id: objectId(id, "applicationId"), schoolId });
+  if (!doc) throw notFound("Discount application not found");
+  if (doc.status !== "pending") throw conflict("This discount application is already reviewed");
+  if (action === "reject") {
+    doc.status = "rejected";
+    doc.reason = optionalString(body.reason, 300) || doc.reason;
+  } else {
+    doc.status = "approved";
+    doc.approvedBy = actorFromReq(req);
+    doc.approvedAt = new Date();
+  }
+  await doc.save();
+  await audit(req, action === "reject" ? "discount_rejected" : "discount_approved", "FeeProDiscountApplication", doc._id, doc.reason);
+  return doc;
 }

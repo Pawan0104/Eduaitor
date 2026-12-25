@@ -16,6 +16,13 @@ import {
   concessionsList,
   concessionsReview,
   dashboard,
+  discountApplicationRequest,
+  discountApplicationReview,
+  discountApplicationsList,
+  discountQuote,
+  discountRulesCreate,
+  discountRulesList,
+  discountRulesUpdate,
   structuresDelete,
   headsCreate,
   headsDelete,
@@ -108,6 +115,15 @@ router.post("/refunds", refundsCreate);
 router.post("/refunds/:id/review", refundsReview);
 
 router.get("/reports", reportsGet);
+
+/* Centralized Discount Master */
+router.get("/discount-rules", discountRulesList);
+router.post("/discount-rules", discountRulesCreate);
+router.put("/discount-rules/:id", discountRulesUpdate);
+router.post("/discounts/quote", discountQuote);
+router.get("/discount-applications", discountApplicationsList);
+router.post("/discount-applications", discountApplicationRequest);
+router.post("/discount-applications/:id/review", discountApplicationReview);
 
 /* Late fee policy, assessment and waiver */
 router.get("/late-fee-policy", lateFeePolicyGet);

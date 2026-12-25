@@ -10,6 +10,7 @@ import {
   assignStudents,
   collectFee,
   createConcession,
+  createDiscountRule,
   createHead,
   createRefund,
   createStructure,
@@ -28,6 +29,8 @@ import {
   getStudentFeeSummary,
   listAssignments,
   listConcessions,
+  listDiscountApplications,
+  listDiscountRules,
   listHeads,
   listInstallments,
   listLateFeeAssessments,
@@ -35,10 +38,14 @@ import {
   listStructures,
   listTransactions,
   publishStructure,
+  quoteDiscounts,
   reactivateStructure,
+  requestDiscountApplication,
   reviewConcession,
+  reviewDiscountApplication,
   reviewRefund,
   updateHead,
+  updateDiscountRule,
   updateStructure,
   waiveLateFee,
 } from "../services/feeProService.js";
@@ -106,3 +113,11 @@ export const lateFeePolicySet = asyncHandler(async (req, res) => ok(res, await s
 export const lateFeeAssess = asyncHandler(async (req, res) => ok(res, await assessLateFees(req, req.body || {}), "Late fees assessed"));
 export const lateFeeAssessmentsList = asyncHandler(async (req, res) => ok(res, await listLateFeeAssessments(req, req.query)));
 export const lateFeeWaive = asyncHandler(async (req, res) => ok(res, await waiveLateFee(req, req.params.id, req.body || {}), "Late fee waived"));
+
+export const discountRulesList = asyncHandler(async (req, res) => ok(res, await listDiscountRules(req, req.query)));
+export const discountRulesCreate = asyncHandler(async (req, res) => ok(res, await createDiscountRule(req, req.body || {}), "Discount rule created", 201));
+export const discountRulesUpdate = asyncHandler(async (req, res) => ok(res, await updateDiscountRule(req, req.params.id, req.body || {}), "Discount rule updated"));
+export const discountQuote = asyncHandler(async (req, res) => ok(res, await quoteDiscounts(req, req.body || {})));
+export const discountApplicationsList = asyncHandler(async (req, res) => ok(res, await listDiscountApplications(req, req.query)));
+export const discountApplicationRequest = asyncHandler(async (req, res) => ok(res, await requestDiscountApplication(req, req.body || {}), "Discount requested", 201));
+export const discountApplicationReview = asyncHandler(async (req, res) => ok(res, await reviewDiscountApplication(req, req.params.id, req.body || {}), "Discount application reviewed"));
