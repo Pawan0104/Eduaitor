@@ -314,6 +314,62 @@ function splitPaiseByWeight(totalPaise, weights) {
   return floors;
 }
 
+/**
+ * A structure that is no longer Published must stop contributing to student
+ * fees: close its assignments and cancel their fully unpaid dues. Dues that
+ * already have payments stay untouched so receipts and allocations survive.
+ * Returns the affected student ids so the caller can re-apply the current
+ * published mapping.
+ */
+export async function closeAssignmentsForUnpublishedStructure(
+  req,
+  structureVersionId,
+  reason = "Fee structure unpublished",
+) {
+  const schoolId = schoolIdFromReq(req);
+  const structureId = requireObjectId(structureVersionId, "structureVersionId");
+  const assignments = await FeeNewAssignment.find(
+    { schoolId, structureVersionId: structureId },
+    "_id studentId",
+  ).lean();
+  if (!assignments.length) {
+    return { assignments: 0, cancelledDues: 0, studentIds: [] };
+  }
+  const assignmentIds = assignments.map((row) => row._id);
+  await FeeNewAssignment.updateMany(
+    {
+      schoolId,
+      _id: { $in: assignmentIds },
+      "approval.status": { $ne: "rejected" },
+    },
+    {
+      $set: {
+        "approval.status": "rejected",
+        "approval.rejectedReason": reason,
+        "approval.approvedBy": null,
+        "approval.approvedAt": null,
+      },
+    },
+  );
+  // Only fully unpaid dues are cancelled; paid/partial dues keep their
+  // payments and allocations for audit and receipts.
+  const dueResult = await FeeNewDue.updateMany(
+    {
+      schoolId,
+      assignmentId: { $in: assignmentIds },
+      status: { $in: ["pending", "overdue"] },
+      paidPaise: { $in: [0, null] },
+      lateFeePaidPaise: { $in: [0, null] },
+    },
+    { $set: { status: "cancelled", outstandingPaise: 0 } },
+  );
+  return {
+    assignments: assignmentIds.length,
+    cancelledDues: dueResult.modifiedCount || 0,
+    studentIds: [...new Set(assignments.map((row) => String(row.studentId)))],
+  };
+}
+
 /** Publish a draft structure: validate, merge duplicate heads, freeze. */
 export async function publishStructure(req, id) {
   const schoolId = schoolIdFromReq(req);
@@ -545,6 +601,21 @@ export async function publishStructure(req, id) {
         await assignment.save(opts(session));
         assignedIds.push(assignment._id);
       } else if (assignment.approval?.status !== "approved") {
+        // If this version was unpublished before, its unpaid dues were
+        // cancelled. Remove those empty rows so due generation recreates them
+        // for the re-published version instead of skipping them.
+        if (assignment.approval?.status === "rejected") {
+          await FeeNewDue.deleteMany(
+            {
+              schoolId,
+              assignmentId: assignment._id,
+              status: "cancelled",
+              paidPaise: { $in: [0, null] },
+              lateFeePaidPaise: { $in: [0, null] },
+            },
+            opts(session),
+          );
+        }
         assignment.approval = {
           status: "approved",
           approvedBy: actorFromReq(req),
@@ -571,6 +642,17 @@ export async function publishStructure(req, id) {
       session,
     );
   });
+
+  // The replaced version must stop adding to student fees. Do this after the
+  // new assignments are committed so a failed publish never leaves students
+  // without an active structure.
+  if (latestPublished) {
+    await closeAssignmentsForUnpublishedStructure(
+      req,
+      latestPublished._id,
+      `Replaced by ${structure.name} v${structure.version}`,
+    );
+  }
 
   const autoAssignmentErrors = [];
   for (const target of assignmentTargets) {
@@ -1003,6 +1085,15 @@ export async function approveAssignment(req, id) {
   }
   if (assignment.netPaise < 0 || !assignment.snapshot.lines.length) {
     throw badRequest("Assignment snapshot is invalid");
+  }
+  const publishedStructure = await FeeNewStructureVersion.findOne(
+    { _id: assignment.structureVersionId, schoolId, status: "Published" },
+    "_id",
+  ).lean();
+  if (!publishedStructure) {
+    throw conflict(
+      "This fee structure is not published. Only published structures can be added to student fees.",
+    );
   }
 
   assignment.approval.status = "approved";
@@ -1540,6 +1631,20 @@ export async function generateDues(req, body = {}) {
         "Assignment",
         session,
       );
+      const publishedStructure = await FeeNewStructureVersion.findOne(
+        {
+          _id: assignment.structureVersionId,
+          schoolId,
+          status: "Published",
+        },
+        "_id",
+        opts(session),
+      ).lean();
+      if (!publishedStructure) {
+        throw conflict(
+          "Only published fee structures can generate student dues",
+        );
+      }
       const planId = overridePlanId || assignment.planId;
       let plan = null;
       if (planId) {

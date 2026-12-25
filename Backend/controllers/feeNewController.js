@@ -29,6 +29,7 @@ import {
   bulkAssignStructure,
   cancelConcession,
   cancelReceipt,
+  closeAssignmentsForUnpublishedStructure,
   collectFee,
   createAssignment,
   createConcession,
@@ -49,8 +50,10 @@ import {
 import { buildFeeNewReport } from "../services/feeNewReportService.js";
 import { seedMergedDemoData } from "../services/feeNewDemoSeedService.js";
 import {
+  applyPublishedFeeMapping,
   assignStudentToGroup,
   assignStudentsBulk,
+  findApplicablePublishedStructure,
   generateStudentGroups,
   listStudentGroupStudents,
   listStudentGroups,
@@ -1114,6 +1117,36 @@ export const archiveFeeStructure = feeNewAsyncHandler(async (req, res) => {
     { _id: doc._id, schoolId },
     { $set: { status: "Archived" } },
   );
+  // Unpublishing a structure must remove it from student fees: close its
+  // assignments, cancel fully unpaid dues and re-apply the current published
+  // structure where one exists.
+  const cleanup = await closeAssignmentsForUnpublishedStructure(
+    req,
+    doc._id,
+    "Fee structure unpublished",
+  );
+  const year = academicYearFromReq(req);
+  for (const studentId of cleanup.studentIds) {
+    try {
+      const student = await Student.findOne({ _id: studentId, schoolId })
+        .setOptions({ skipSession: true })
+        .populate("classId", "name")
+        .lean();
+      if (!student) continue;
+      const structure = await findApplicablePublishedStructure({
+        schoolId,
+        academicYear: year,
+        student,
+      });
+      if (!structure) continue;
+      await applyPublishedFeeMapping(req, student);
+    } catch (error) {
+      console.error("[fee-new] re-apply after unpublish failed:", {
+        studentId,
+        message: error?.message,
+      });
+    }
+  }
   await audit(req, "structure_archived", "FeeNewStructureVersion", doc._id, doc.name);
   feeNewMessage(res, "Fee structure archived", { ...doc.toObject(), status: "Archived" });
 });
