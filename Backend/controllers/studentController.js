@@ -1314,7 +1314,15 @@ export const getStudents = async (req, res) => {
       filter.classId = classId;
     }
 
-    if (sectionId && mongoose.Types.ObjectId.isValid(String(sectionId))) {
+    const sectionIdRaw = String(sectionId ?? "").trim().toLowerCase();
+    if (sectionIdRaw === "null" || sectionIdRaw === "none" || sectionIdRaw === "unassigned") {
+      andClauses.push({
+        $or: [
+          { sectionId: null },
+          { sectionId: { $exists: false } },
+        ],
+      });
+    } else if (sectionId && mongoose.Types.ObjectId.isValid(String(sectionId))) {
       filter.sectionId = sectionId;
     }
 

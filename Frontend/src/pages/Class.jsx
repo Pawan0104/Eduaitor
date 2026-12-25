@@ -11,6 +11,7 @@ import {
   FaEye,
   FaTimes,
   FaArrowLeft,
+  FaEllipsisV,
 } from "react-icons/fa";
 import { FiX, FiCheckCircle, FiAlertTriangle } from "react-icons/fi";
 import { toast } from "react-toastify";
@@ -59,6 +60,10 @@ export default function ClassPage() {
   const [confirmSave, setConfirmSave] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
+  const [sectionAssign, setSectionAssign] = useState(null); // { classId, className, sectionId, sectionName }
+  const [unassignedStudents, setUnassignedStudents] = useState([]);
+  const [unassignedLoading, setUnassignedLoading] = useState(false);
+  const [assigningId, setAssigningId] = useState(null);
 
   const [view, setView] = useState(isTeacher ? "classes" : "classes");
   const [ttModal, setTtModal] = useState(null);
@@ -299,6 +304,72 @@ export default function ClassPage() {
       );
       return { ...p, details: [...p.details, newDetail] };
     });
+
+  const openSectionAssign = async (cls, detail) => {
+    const sectionId = detail.sectionId?._id || detail.sectionId;
+    if (!sectionId) {
+      toast.error("This row has no section");
+      return;
+    }
+    setSectionAssign({
+      classId: cls._id,
+      className: cls.name,
+      sectionId,
+      sectionName: detail.sectionId?.name || "Section",
+      capacity: detail.capacity || 0,
+      studentCount: detail.studentCount || 0,
+    });
+    setUnassignedStudents([]);
+    setUnassignedLoading(true);
+    try {
+      const res = await axios.get(`${API}/students`, {
+        params: { classId: cls._id, sectionId: "null", limit: "all" },
+        withCredentials: true,
+      });
+      setUnassignedStudents(res.data?.data || []);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to load students");
+    } finally {
+      setUnassignedLoading(false);
+    }
+  };
+
+  const assignStudentToSection = async (student) => {
+    if (!sectionAssign || assigningId) return;
+    setAssigningId(student._id);
+    try {
+      await axios.put(
+        `${API}/students/${student._id}`,
+        { sectionId: sectionAssign.sectionId },
+        { withCredentials: true },
+      );
+      toast.success(`${student.firstName || "Student"} assigned to ${sectionAssign.sectionName}`);
+      setUnassignedStudents((prev) =>
+        prev.map((x) => (x._id === student._id ? { ...x, __assigned: true } : x)),
+      );
+      setClasses((prev) =>
+        prev.map((c) => {
+          if (c._id !== sectionAssign.classId) return c;
+          return {
+            ...c,
+            details: (c.details || []).map((d) => {
+              const sid = d.sectionId?._id || d.sectionId;
+              return String(sid) === String(sectionAssign.sectionId)
+                ? { ...d, studentCount: (d.studentCount || 0) + 1 }
+                : d;
+            }),
+          };
+        }),
+      );
+      setSectionAssign((prev) =>
+        prev ? { ...prev, studentCount: (prev.studentCount || 0) + 1 } : prev,
+      );
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to assign section");
+    } finally {
+      setAssigningId(null);
+    }
+  };
 
   const removeDetail = (index) => {
     if (form.details.length === 1) {
@@ -976,7 +1047,7 @@ export default function ClassPage() {
                 </div>
 
                 {/* Sections */}
-                {sectionRows.length > 1 && (
+                {sectionRows.length > 0 && (
                   <div className="space-y-1.5 pt-1">
                     {sectionRows.map((d, i) => (
                       <div
@@ -986,11 +1057,19 @@ export default function ClassPage() {
                         <span className="font-semibold truncate">
                           {d.sectionId?.name}
                         </span>
-                        <span className="text-[rgb(var(--text-muted))] truncate">
-                          {d.roomNumber || "Room —"} ·{" "}
-                          {d.teacherId?.fullName || "No Teacher"} ·{" "}
-                          {d.studentCount || 0} students
-                        </span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[rgb(var(--text-muted))] truncate">
+                            {d.roomNumber || "Room —"} · {d.teacherId?.fullName || "No Teacher"} · {d.studentCount || 0} students
+                          </span>
+                          <button
+                            type="button"
+                            title={`Assign students to ${d.sectionId?.name || "section"}`}
+                            onClick={() => openSectionAssign(cls, d)}
+                            className="shrink-0 p-1 rounded-md text-[rgb(var(--text-muted))] hover:text-[rgb(var(--primary))] hover:bg-[rgb(var(--surface))] transition"
+                          >
+                            <FaEllipsisV size={11} />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1042,6 +1121,81 @@ export default function ClassPage() {
         </div>
       )}
         </>
+      )}
+
+      {/* Assign unassigned students to a section */}
+      {sectionAssign && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/40" onClick={() => !assigningId && setSectionAssign(null)} />
+          <div className="relative bg-[rgb(var(--surface))] text-[rgb(var(--text))] rounded-2xl w-full max-w-xl max-h-[85vh] overflow-hidden shadow-xl flex flex-col">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold truncate">Assign Students to {sectionAssign.sectionName}</h2>
+                <p className="text-xs text-[rgb(var(--text-muted))] mt-0.5">
+                  {sectionAssign.className} · showing students with no section. Tick a student to assign.
+                </p>
+              </div>
+              <button onClick={() => !assigningId && setSectionAssign(null)} className="text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text))] p-1">
+                <FiX size={20} />
+              </button>
+            </div>
+
+            <div className="px-5 py-3 border-b border-gray-100 text-xs text-[rgb(var(--text-muted))] flex items-center justify-between gap-3">
+              <span>{unassignedStudents.filter((x) => !x.__assigned).length} unassigned</span>
+              <span>{sectionAssign.studentCount || 0}/{sectionAssign.capacity || "—"} in section</span>
+            </div>
+
+            <div className="overflow-y-auto flex-1 p-3">
+              {unassignedLoading ? (
+                <div className="flex justify-center py-10"><LoadingSpinner /></div>
+              ) : unassignedStudents.length === 0 ? (
+                <div className="py-10 text-center text-sm text-[rgb(var(--text-muted))]">
+                  No unassigned students found in this class.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {unassignedStudents.map((s) => {
+                    const name = `${s.firstName || ""} ${s.lastName || ""}`.trim() || "Unnamed";
+                    const busy = assigningId === s._id;
+                    const done = !!s.__assigned;
+                    return (
+                      <label
+                        key={s._id}
+                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border transition cursor-pointer ${done ? "bg-emerald-50/60 border-emerald-200 opacity-80" : "bg-[rgb(var(--bg))] border-gray-100 hover:border-indigo-200"} ${busy ? "opacity-60 pointer-events-none" : ""}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={done}
+                          disabled={done || busy}
+                          onChange={() => { if (!done && !busy) assignStudentToSection(s); }}
+                          className="w-4 h-4 rounded border-gray-300 accent-indigo-500 cursor-pointer"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium truncate">{name}</p>
+                          <p className="text-[11px] text-[rgb(var(--text-muted))] truncate">
+                            {s.studentId || "—"}{s.fatherName ? ` · Father: ${s.fatherName}` : ""}
+                          </p>
+                        </div>
+                        {busy && <span className="text-[11px] text-indigo-500 font-medium">Assigning…</span>}
+                        {done && <span className="text-[11px] text-emerald-600 font-medium">Assigned</span>}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3 border-t border-gray-100 flex justify-end">
+              <button
+                onClick={() => setSectionAssign(null)}
+                disabled={!!assigningId}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modals — only render for admin */}
