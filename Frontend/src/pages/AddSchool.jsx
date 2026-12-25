@@ -60,26 +60,63 @@ const AddSchool = () => {
     fetchSubscriptions();
   }, []);
 
+  const getFieldError = (name, value) => {
+    const v = typeof value === "string" ? value : String(value ?? "");
+    const trim = v.trim();
+    switch (name) {
+      case "school_name":
+        return trim ? "" : "School name is required";
+      case "slug":
+        return trim ? "" : "Slug is required";
+      case "subscription_plan":
+        return trim ? "" : "Subscription plan is required";
+      case "contact_email":
+        if (!trim) return "Contact email is required";
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trim)) return "Enter a valid contact email";
+        return "";
+      case "contact_phone":
+        return trim ? "" : "Contact phone is required";
+      case "admin_name":
+        return trim ? "" : "Admin name is required";
+      case "admin_email":
+        if (!trim) return "Admin email is required";
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trim)) return "Enter a valid admin email";
+        return "";
+      case "admin_password":
+        if (!isEdit && !trim) return "Admin password is required";
+        return "";
+      default:
+        return "";
+    }
+  };
+
   /* HANDLERS */
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     const nextValue = type === "checkbox" ? checked : value;
 
+    let nextForm;
     if (name === "school_name") {
-      const generatedSlug = value
+      const generatedSlug = String(nextValue)
         .toLowerCase()
         .replace(/[^a-z0-9]/g, "-")
         .replace(/-+/g, "-")
         .replace(/^-|-$/g, "");
 
-      setForm((prev) => ({
+      nextForm = { ...form, [name]: nextValue, slug: generatedSlug };
+      setForm(nextForm);
+      setFieldErrors((prev) => ({
         ...prev,
-        [name]: nextValue,
-        slug: generatedSlug,
+        school_name: getFieldError("school_name", nextValue, nextForm),
+        slug: getFieldError("slug", generatedSlug, nextForm),
       }));
-    } else {
-      setForm((prev) => ({ ...prev, [name]: nextValue }));
+      return;
     }
+
+    nextForm = { ...form, [name]: nextValue };
+    setForm(nextForm);
+    const msg = getFieldError(name, nextValue, nextForm);
+    setFieldErrors((prev) => ({ ...prev, [name]: msg }));
   };
 
   // toggle a module checkbox
@@ -120,20 +157,21 @@ const AddSchool = () => {
   };
 
   /* VALIDATE */
-  const validate = () => {
+  const validate = (next = form) => {
     const e = {};
-    if (!form.school_name.trim()) e.school_name = "School name is required";
-    if (!form.slug.trim())        e.slug = "Slug is required";
-    if (!form.subscription_plan)  e.subscription_plan = "Subscription plan is required";
-    if (!form.contact_email)      e.contact_email = "Contact email is required";
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(form.contact_email).trim()))
-      e.contact_email = "Enter a valid contact email";
-    if (!form.contact_phone)      e.contact_phone = "Contact phone is required";
-    if (!form.admin_name.trim())  e.admin_name = "Admin name is required";
-    if (!form.admin_email)        e.admin_email = "Admin email is required";
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(form.admin_email).trim()))
-      e.admin_email = "Enter a valid admin email";
-    if (!isEdit && !form.admin_password) e.admin_password = "Admin password is required";
+    [
+      "school_name",
+      "slug",
+      "subscription_plan",
+      "contact_email",
+      "contact_phone",
+      "admin_name",
+      "admin_email",
+      "admin_password",
+    ].forEach((name) => {
+      const msg = getFieldError(name, next[name], next);
+      if (msg) e[name] = msg;
+    });
     if (selectedModules.length === 0) e._form = "Select at least one module";
     return e;
   };

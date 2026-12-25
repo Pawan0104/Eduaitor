@@ -19,19 +19,42 @@ export default function ChangePassword() {
 
   const navigate = useNavigate();
 
-  const handleChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
-    if (fieldErrors[e.target.name]) {
-      setFieldErrors((p) => ({ ...p, [e.target.name]: "" }));
+  const validateField = (name, value, nextForm) => {
+    if (name === "newPassword") {
+      if (!value) return "Password is required.";
+      if (value.length < 6) return "Password must be at least 6 characters.";
+      return "";
     }
+    if (name === "confirmPassword") {
+      if (!value) return "Please confirm your password.";
+      if (value !== nextForm.newPassword) return "Passwords do not match.";
+      return "";
+    }
+    return "";
+  };
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    const nextForm = { ...form, [name]: value };
+    setForm(nextForm);
+    setFieldErrors((prev) => {
+      const next = { ...prev, [name]: validateField(name, value, nextForm) };
+      // keep confirmPassword in sync when newPassword changes
+      if (name === "newPassword" && nextForm.confirmPassword) {
+        next.confirmPassword = validateField("confirmPassword", nextForm.confirmPassword, nextForm);
+      }
+      return next;
+    });
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const e2 = {};
-    if (form.newPassword.length < 6) e2.newPassword = "Password must be at least 6 characters.";
-    if (form.newPassword !== form.confirmPassword) e2.confirmPassword = "Passwords do not match.";
-    if (Object.keys(e2).length) { setFieldErrors(e2); return; }
+    const e2 = {
+      newPassword: validateField("newPassword", form.newPassword, form),
+      confirmPassword: validateField("confirmPassword", form.confirmPassword, form),
+    };
+    Object.keys(e2).forEach((k) => { if (!e2[k]) delete e2[k]; });
+    if (Object.keys(e2).length) { setFieldErrors((prev) => ({ ...prev, ...e2 })); return; }
     setFieldErrors({});
 
     try {
