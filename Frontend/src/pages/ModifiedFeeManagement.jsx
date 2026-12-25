@@ -1762,12 +1762,32 @@ const proReceiptData = (receipt, meta) => {
       className: student.classId?.name || "",
       sectionName: student.sectionId?.name || "",
     },
-    lines: (receipt?.allocations || []).map((allocation) => ({
-      label: allocation.installmentId?.headName || "Fee",
-      detail: allocation.installmentId?.label || "",
-      amountPaise: Number(allocation.amountPaise || 0),
-      paidPaise: Number(allocation.amountPaise || 0),
-    })),
+    lines: (() => {
+      const allocations = receipt?.allocations || [];
+      const latePaid = allocations.reduce(
+        (sum, allocation) => sum + Number(allocation.lateFeePaise || 0),
+        0,
+      );
+      const rows = allocations.map((allocation) => {
+        const amount = Number(allocation.amountPaise || 0);
+        const late = Number(allocation.lateFeePaise || 0);
+        return {
+          label: allocation.installmentId?.headName || "Fee",
+          detail: allocation.installmentId?.label || "",
+          amountPaise: Math.max(0, amount - late),
+          paidPaise: Math.max(0, amount - late),
+        };
+      });
+      if (latePaid > 0) {
+        rows.push({
+          label: "Late Fee / Fine",
+          detail: "Late payment charge",
+          amountPaise: latePaid,
+          paidPaise: latePaid,
+        });
+      }
+      return rows;
+    })(),
     totals: {
       totalPaise: Number(tx.amountPaise || 0),
       discountPaise: Number(tx.discountPaise || 0),

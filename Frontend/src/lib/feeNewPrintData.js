@@ -24,6 +24,33 @@ export function buildReceiptPrintData(receipt = {}, meta = {}) {
   const allocations = Array.isArray(receipt.allocations)
     ? receipt.allocations
     : [];
+  const latePaidPaise = allocations.reduce(
+    (sum, allocation) => sum + Number(allocation.lateFeePaise || 0),
+    0,
+  );
+  const lines = allocations.map((allocation) => {
+    const amountPaise = Number(allocation.amountPaise || allocation.netPaise || 0);
+    const lateFeePaise = Number(allocation.lateFeePaise || 0);
+    return {
+      label: allocation.headName || "Fee",
+      detail: [
+        allocation.dueLabel,
+        allocation.dueDate ? printDateLabel(allocation.dueDate) : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      amountPaise: Math.max(0, amountPaise - lateFeePaise),
+      paidPaise: Math.max(0, amountPaise - lateFeePaise),
+    };
+  });
+  if (latePaidPaise > 0) {
+    lines.push({
+      label: "Late Fee / Fine",
+      detail: "Late payment charge",
+      amountPaise: latePaidPaise,
+      paidPaise: latePaidPaise,
+    });
+  }
   return {
     kind: "receipt",
     title:
@@ -42,17 +69,7 @@ export function buildReceiptPrintData(receipt = {}, meta = {}) {
       className: student?.classId?.name || "",
       sectionName: student?.sectionId?.name || "",
     },
-    lines: allocations.map((allocation) => ({
-      label: allocation.headName || "Fee",
-      detail: [
-        allocation.dueLabel,
-        allocation.dueDate ? printDateLabel(allocation.dueDate) : "",
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      amountPaise: Number(allocation.amountPaise || allocation.netPaise || 0),
-      paidPaise: Number(allocation.amountPaise || allocation.netPaise || 0),
-    })),
+    lines,
     totals: {
       totalPaise: Number(receipt.grossPaise ?? receipt.amountPaise ?? 0),
       discountPaise: Number(receipt.discountPaise || 0),
