@@ -20,6 +20,8 @@ const feeProTransportRouteSchema = new Schema(
     code: { type: String, required: true, trim: true, uppercase: true },
     description: { type: String, trim: true, default: "" },
     active: { type: Boolean, default: true },
+    /** Link to the operational Transport module route, when imported. */
+    legacyRouteId: { type: Schema.Types.ObjectId, default: null },
     createdBy: { type: Object, default: null },
     updatedBy: { type: Object, default: null },
   },
@@ -45,6 +47,8 @@ const feeProTransportStopSchema = new Schema(
     pickupTime: { type: String, trim: true, default: "" },
     dropTime: { type: String, trim: true, default: "" },
     active: { type: Boolean, default: true },
+    /** Link to the operational Transport module stop, when imported. */
+    legacyStopId: { type: Schema.Types.ObjectId, default: null },
     createdBy: { type: Object, default: null },
     updatedBy: { type: Object, default: null },
   },
@@ -132,9 +136,35 @@ feeProStudentTransportSchema.index(
   { unique: true, partialFilterExpression: { status: "active" } },
 );
 
+const feeProTransportBusSchema = new Schema(
+  {
+    schoolId,
+    routeId: {
+      type: Schema.Types.ObjectId,
+      ref: "FeeProTransportRoute",
+      required: true,
+      index: true,
+    },
+    busNumber: { type: String, required: true, trim: true, uppercase: true },
+    capacity: { type: Number, default: 0, min: 0 },
+    driverName: { type: String, trim: true, default: "" },
+    driverMobile: { type: String, trim: true, default: "" },
+    active: { type: Boolean, default: true },
+    /** Link to the operational Transport module bus, when imported. */
+    legacyBusId: { type: Schema.Types.ObjectId, default: null },
+    createdBy: { type: Object, default: null },
+    updatedBy: { type: Object, default: null },
+  },
+  { timestamps: true },
+);
+feeProTransportBusSchema.index({ schoolId: 1, busNumber: 1 }, { unique: true });
+
 export const FeeProTransportRoute =
   mongoose.models.FeeProTransportRoute ||
   mongoose.model("FeeProTransportRoute", feeProTransportRouteSchema);
+export const FeeProTransportBus =
+  mongoose.models.FeeProTransportBus ||
+  mongoose.model("FeeProTransportBus", feeProTransportBusSchema);
 export const FeeProTransportStop =
   mongoose.models.FeeProTransportStop ||
   mongoose.model("FeeProTransportStop", feeProTransportStopSchema);

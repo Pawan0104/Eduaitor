@@ -6,6 +6,9 @@
  */
 import mongoose from "mongoose";
 import Student from "../models/student.js";
+import { TransportRoute } from "../models/transport/route.js";
+import { TransportStop } from "../models/transport/stop.js";
+import { Bus } from "../models/transport/vehicle.js";
 import {
   FeeProAssignment,
   FeeProHead,
@@ -14,6 +17,7 @@ import {
 } from "../models/feeProModels.js";
 import {
   FeeProStudentTransport,
+  FeeProTransportBus,
   FeeProTransportRate,
   FeeProTransportRoute,
   FeeProTransportStop,
@@ -129,9 +133,16 @@ export async function listTransportRoutes(req, query = {}) {
   })
     .sort({ name: 1 })
     .lean();
+  const buses = await FeeProTransportBus.find({
+    schoolId,
+    routeId: { $in: routes.map((route) => route._id) },
+  })
+    .sort({ busNumber: 1 })
+    .lean();
   return routes.map((route) => ({
     ...route,
     stops: stops.filter((stop) => String(stop.routeId) === String(route._id)),
+    buses: buses.filter((bus) => String(bus.routeId) === String(route._id)),
   }));
 }
 
@@ -176,6 +187,191 @@ export async function updateTransportRoute(req, id, body = {}) {
   doc.updatedBy = actorFromReq(req);
   await doc.save();
   await audit(req, "transport_route_updated", "FeeProTransportRoute", doc._id, doc.name);
+  return doc;
+}
+
+/**
+ * Pull the school's predefined operational routes, stops and buses into the
+ * Transport Master. Only missing rows are created and stop fees stay as
+ * configured here (new stops start at zero for the admin to set).
+ */
+export async function importTransportFromModule(req) {
+  const schoolId = schoolIdFromReq(req);
+  const actor = actorFromReq(req);
+  const legacyRoutes = await TransportRoute.find({ schoolId })
+    .select(
+      "name routeName routeCode routeId status routeStatus stopSequences bus primaryVehicle",
+    )
+    .lean();
+  let routesCreated = 0;
+  let routesReactivated = 0;
+  let stopsCreated = 0;
+  let busesCreated = 0;
+
+  for (const legacy of legacyRoutes) {
+    const baseCode = String(
+      legacy.routeCode || legacy.routeId || `R${String(legacy._id).slice(-5)}`,
+    )
+      .toUpperCase()
+      .slice(0, 30);
+    let route = await FeeProTransportRoute.findOne({
+      schoolId,
+      legacyRouteId: legacy._id,
+    });
+    if (!route) {
+      let code = baseCode || "ROUTE";
+      if (await FeeProTransportRoute.findOne({ schoolId, code }).lean()) {
+        code = `${code}-${String(legacy._id).slice(-4)}`.slice(0, 30);
+      }
+      route = await FeeProTransportRoute.create({
+        schoolId,
+        name: legacy.routeName || legacy.name || code,
+        code,
+        description: "Imported from Transport module",
+        active: legacy.status !== "Suspended",
+        legacyRouteId: legacy._id,
+        createdBy: actor,
+      });
+      routesCreated += 1;
+    } else if (!route.active && legacy.status !== "Suspended") {
+      route.active = true;
+      await route.save();
+      routesReactivated += 1;
+    }
+
+    const sequences = Array.isArray(legacy.stopSequences)
+      ? legacy.stopSequences
+      : [];
+    const stopDocs = sequences.length
+      ? await TransportStop.find({
+          schoolId,
+          _id: { $in: sequences.map((item) => item.stop).filter(Boolean) },
+        })
+          .select("stopName pickupTime dropTime")
+          .lean()
+      : [];
+    for (const sequence of sequences) {
+      const stopDoc = stopDocs.find(
+        (item) => String(item._id) === String(sequence.stop),
+      );
+      if (!stopDoc) continue;
+      const exists = await FeeProTransportStop.findOne({
+        schoolId,
+        routeId: route._id,
+        name: stopDoc.stopName,
+      }).lean();
+      if (exists) continue;
+      await FeeProTransportStop.create({
+        schoolId,
+        routeId: route._id,
+        name: stopDoc.stopName,
+        monthlyFeePaise: 0,
+        pickupTime: sequence.pickupTime || stopDoc.pickupTime || "",
+        dropTime: sequence.dropTime || stopDoc.dropTime || "",
+        active: true,
+        legacyStopId: stopDoc._id,
+        createdBy: actor,
+      });
+      stopsCreated += 1;
+    }
+
+    const busIds = [legacy.bus, legacy.primaryVehicle].filter(Boolean);
+    const busDocs = busIds.length
+      ? await Bus.find({ schoolId, _id: { $in: busIds } })
+          .select("registrationNumber capacity")
+          .lean()
+      : [];
+    for (const busDoc of busDocs) {
+      const busNumber = String(busDoc.registrationNumber || "")
+        .trim()
+        .toUpperCase();
+      if (!busNumber) continue;
+      if (await FeeProTransportBus.findOne({ schoolId, busNumber }).lean()) {
+        continue;
+      }
+      await FeeProTransportBus.create({
+        schoolId,
+        routeId: route._id,
+        busNumber,
+        capacity: Number(busDoc.capacity) || 0,
+        active: true,
+        legacyBusId: busDoc._id,
+        createdBy: actor,
+      });
+      busesCreated += 1;
+    }
+  }
+
+  await audit(
+    req,
+    "transport_imported",
+    "FeeProTransportRoute",
+    null,
+    `${routesCreated} route(s), ${stopsCreated} stop(s), ${busesCreated} bus(es) imported`,
+  );
+  return {
+    legacyRoutes: legacyRoutes.length,
+    routesCreated,
+    routesReactivated,
+    stopsCreated,
+    busesCreated,
+  };
+}
+
+export async function createTransportBus(req, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const routeId = objectId(body.routeId, "routeId");
+  const route = await FeeProTransportRoute.findOne({ _id: routeId, schoolId });
+  if (!route) throw notFound("Transport route not found");
+  const busNumber = requiredString(body.busNumber, "Bus number", 40).toUpperCase();
+  if (await FeeProTransportBus.findOne({ schoolId, busNumber })) {
+    throw conflict("A bus with this number already exists");
+  }
+  const doc = await FeeProTransportBus.create({
+    schoolId,
+    routeId,
+    busNumber,
+    capacity: Math.max(0, Number(body.capacity) || 0),
+    driverName: optionalString(body.driverName, 120),
+    driverMobile: optionalString(body.driverMobile, 20),
+    active: body.active !== false,
+    createdBy: actorFromReq(req),
+  });
+  await audit(req, "transport_bus_created", "FeeProTransportBus", doc._id, `${route.name} · ${busNumber}`);
+  return doc;
+}
+
+export async function updateTransportBus(req, id, body = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeProTransportBus.findOne({
+    _id: objectId(id, "busId"),
+    schoolId,
+  });
+  if (!doc) throw notFound("Transport bus not found");
+  if (body.busNumber !== undefined) {
+    const busNumber = requiredString(body.busNumber, "Bus number", 40).toUpperCase();
+    const clash = await FeeProTransportBus.findOne({
+      schoolId,
+      busNumber,
+      _id: { $ne: doc._id },
+    }).lean();
+    if (clash) throw conflict("A bus with this number already exists");
+    doc.busNumber = busNumber;
+  }
+  if (body.routeId !== undefined) {
+    const routeId = objectId(body.routeId, "routeId");
+    if (!(await FeeProTransportRoute.findOne({ _id: routeId, schoolId }).lean())) {
+      throw notFound("Transport route not found");
+    }
+    doc.routeId = routeId;
+  }
+  if (body.capacity !== undefined) doc.capacity = Math.max(0, Number(body.capacity) || 0);
+  if (body.driverName !== undefined) doc.driverName = optionalString(body.driverName, 120);
+  if (body.driverMobile !== undefined) doc.driverMobile = optionalString(body.driverMobile, 20);
+  if (body.active !== undefined) doc.active = Boolean(body.active);
+  doc.updatedBy = actorFromReq(req);
+  await doc.save();
+  await audit(req, "transport_bus_updated", "FeeProTransportBus", doc._id, doc.busNumber);
   return doc;
 }
 

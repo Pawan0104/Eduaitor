@@ -39,8 +39,11 @@ import {
 import {
   transportAssign,
   transportAssignmentsList,
+  transportBusesCreate,
+  transportBusesUpdate,
   transportChange,
   transportDiscontinue,
+  transportImport,
   transportRatesList,
   transportRoutesCreate,
   transportRoutesList,
@@ -97,8 +100,11 @@ router.get("/reports", reportsGet);
 
 /* Transport Master + student transport assignment */
 router.get("/transport/routes", transportRoutesList);
+router.post("/transport/import", transportImport);
 router.post("/transport/routes", transportRoutesCreate);
 router.put("/transport/routes/:id", transportRoutesUpdate);
+router.post("/transport/buses", transportBusesCreate);
+router.put("/transport/buses/:id", transportBusesUpdate);
 router.post("/transport/stops", transportStopsCreate);
 router.put("/transport/stops/:id", transportStopsUpdate);
 router.get("/transport/stops/:id/rates", transportRatesList);

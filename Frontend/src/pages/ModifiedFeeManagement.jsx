@@ -1100,6 +1100,9 @@ function TransportMasterTab() {
   const [stopForms, setStopForms] = useState({});
   const [feeEdits, setFeeEdits] = useState({});
   const [history, setHistory] = useState(null);
+  const [editingRoute, setEditingRoute] = useState(null);
+  const [editingStop, setEditingStop] = useState(null);
+  const [busForms, setBusForms] = useState({});
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -1186,6 +1189,96 @@ function TransportMasterTab() {
     }
   };
 
+  const saveRouteEdit = async () => {
+    if (!editingRoute) return;
+    try {
+      await request("put", `/transport/routes/${editingRoute.id}`, {
+        data: {
+          name: editingRoute.name,
+          code: editingRoute.code,
+          description: editingRoute.description,
+        },
+      });
+      toast.success("Route updated");
+      setEditingRoute(null);
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  const saveStopEdit = async () => {
+    if (!editingStop) return;
+    try {
+      await request("put", `/transport/stops/${editingStop.stopId}`, {
+        data: {
+          name: editingStop.name,
+          monthlyFeePaise: toPaise(editingStop.feeRupees),
+          pickupTime: editingStop.pickupTime,
+          dropTime: editingStop.dropTime,
+        },
+      });
+      toast.success("Stop updated");
+      setEditingStop(null);
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  const busForm = (routeId) =>
+    busForms[routeId] || { busNumber: "", capacity: "", driverName: "", driverMobile: "" };
+  const setBusField = (routeId, patch) =>
+    setBusForms((current) => ({ ...current, [routeId]: { ...busForm(routeId), ...patch } }));
+  const createBus = async (route) => {
+    const routeId = idOf(route);
+    const form = busForm(routeId);
+    if (!form.busNumber.trim()) {
+      toast.error("Enter a bus number");
+      return;
+    }
+    try {
+      await request("post", "/transport/buses", {
+        data: {
+          routeId,
+          busNumber: form.busNumber,
+          capacity: Number(form.capacity) || 0,
+          driverName: form.driverName,
+          driverMobile: form.driverMobile,
+        },
+      });
+      toast.success("Bus added");
+      setBusForms((current) => ({
+        ...current,
+        [routeId]: { busNumber: "", capacity: "", driverName: "", driverMobile: "" },
+      }));
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+  const updateBus = async (bus, patch) => {
+    try {
+      await request("put", `/transport/buses/${idOf(bus)}`, { data: patch });
+      toast.success("Bus updated");
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  const importRoutes = async () => {
+    try {
+      const result = await request("post", "/transport/import");
+      toast.success(
+        `${result.routesCreated} route(s), ${result.stopsCreated} stop(s), ${result.busesCreated} bus(es) imported`,
+      );
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
   return (
     <div className="space-y-3">
       <Card title="Add transport route" description="Routes and stops are the single source of transport rates.">
@@ -1205,7 +1298,11 @@ function TransportMasterTab() {
         </form>
       </Card>
 
-      <Card title={`Routes & stops (${routes.length})`} description="Changing a stop fee appends rate history; existing assignments keep their frozen rate.">
+      <Card
+        title={`Routes & stops (${routes.length})`}
+        description="Changing a stop fee appends rate history; existing assignments keep their frozen rate."
+        actions={<Button onClick={importRoutes}>Import from Transport module</Button>}
+      >
         <div className="space-y-3">
           {routes.length === 0 && (
             <p className="text-[11px] text-[rgb(var(--text-muted))]">No transport routes yet.</p>
@@ -1223,10 +1320,37 @@ function TransportMasterTab() {
                       <span className="ml-2 text-[10px] text-[rgb(var(--text-muted))]">{route.description}</span>
                     )}
                   </div>
-                  <Button variant="ghost" onClick={() => updateRoute(route, { active: !route.active })}>
-                    {route.active ? "Deactivate route" : "Activate route"}
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      onClick={() =>
+                        setEditingRoute({
+                          id: routeId,
+                          name: route.name,
+                          code: route.code,
+                          description: route.description || "",
+                        })
+                      }
+                    >
+                      Edit route
+                    </Button>
+                    <Button variant="ghost" onClick={() => updateRoute(route, { active: !route.active })}>
+                      {route.active ? "Deactivate route" : "Activate route"}
+                    </Button>
+                  </div>
                 </div>
+
+                {editingRoute?.id === routeId && (
+                  <div className="grid gap-2 rounded-lg border border-amber-200 bg-amber-50/50 p-2 sm:grid-cols-4">
+                    <input className={fieldClass} placeholder="Route name" value={editingRoute.name} onChange={(e) => setEditingRoute({ ...editingRoute, name: e.target.value })} />
+                    <input className={fieldClass} placeholder="Route code" value={editingRoute.code} onChange={(e) => setEditingRoute({ ...editingRoute, code: e.target.value })} />
+                    <input className={fieldClass} placeholder="Description" value={editingRoute.description} onChange={(e) => setEditingRoute({ ...editingRoute, description: e.target.value })} />
+                    <div className="flex gap-1">
+                      <Button onClick={saveRouteEdit}>Save route</Button>
+                      <Button variant="ghost" onClick={() => setEditingRoute(null)}>Cancel</Button>
+                    </div>
+                  </div>
+                )}
 
                 <Table headers={["Stop", "Monthly fee", "Pickup", "Drop", "Status", "Actions"]} empty={!route.stops?.length ? "No stops on this route." : ""}>
                   {(route.stops || []).map((stop) => {
@@ -1260,6 +1384,21 @@ function TransportMasterTab() {
                         <td className="px-3 py-2">{stop.active ? "Active" : "Inactive"}</td>
                         <td className="px-3 py-2">
                           <div className="flex gap-1">
+                            <Button
+                              variant="ghost"
+                              onClick={() =>
+                                setEditingStop({
+                                  routeId,
+                                  stopId,
+                                  name: stop.name,
+                                  feeRupees: String(Number(stop.monthlyFeePaise || 0) / 100),
+                                  pickupTime: stop.pickupTime || "",
+                                  dropTime: stop.dropTime || "",
+                                })
+                              }
+                            >
+                              Edit
+                            </Button>
                             <Button variant="ghost" onClick={() => showHistory(stop)}>History</Button>
                             <Button variant="ghost" onClick={() => updateStop(stop, { active: !stop.active })}>
                               {stop.active ? "Deactivate" : "Activate"}
@@ -1277,6 +1416,48 @@ function TransportMasterTab() {
                   <input className={fieldClass} placeholder="Pickup time" value={form.pickupTime} onChange={(e) => setStopField(routeId, { pickupTime: e.target.value })} />
                   <input className={fieldClass} placeholder="Drop time" value={form.dropTime} onChange={(e) => setStopField(routeId, { dropTime: e.target.value })} />
                   <Button onClick={() => createStop(route)}>Add stop</Button>
+                </div>
+
+                {editingStop?.routeId === routeId && (
+                  <div className="grid gap-2 rounded-lg border border-amber-200 bg-amber-50/50 p-2 sm:grid-cols-5">
+                    <input className={fieldClass} placeholder="Stop name" value={editingStop.name} onChange={(e) => setEditingStop({ ...editingStop, name: e.target.value })} />
+                    <input className={fieldClass} placeholder="Monthly fee ₹" inputMode="decimal" value={editingStop.feeRupees} onChange={(e) => setEditingStop({ ...editingStop, feeRupees: e.target.value })} />
+                    <input className={fieldClass} placeholder="Pickup time" value={editingStop.pickupTime} onChange={(e) => setEditingStop({ ...editingStop, pickupTime: e.target.value })} />
+                    <input className={fieldClass} placeholder="Drop time" value={editingStop.dropTime} onChange={(e) => setEditingStop({ ...editingStop, dropTime: e.target.value })} />
+                    <div className="flex gap-1">
+                      <Button onClick={saveStopEdit}>Save stop</Button>
+                      <Button variant="ghost" onClick={() => setEditingStop(null)}>Cancel</Button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2 rounded-lg border border-[rgb(var(--border))] p-2">
+                  <div className="text-[11px] font-bold text-[rgb(var(--text))]">
+                    Buses ({route.buses?.length || 0})
+                  </div>
+                  <Table headers={["Bus", "Capacity", "Driver", "Mobile", "Status", "Actions"]} empty={!route.buses?.length ? "No buses on this route." : ""}>
+                    {(route.buses || []).map((bus) => (
+                      <tr key={idOf(bus)}>
+                        <td className="px-3 py-2 font-semibold">{bus.busNumber}</td>
+                        <td className="px-3 py-2">{bus.capacity || "—"}</td>
+                        <td className="px-3 py-2">{bus.driverName || "—"}</td>
+                        <td className="px-3 py-2">{bus.driverMobile || "—"}</td>
+                        <td className="px-3 py-2">{bus.active ? "Active" : "Inactive"}</td>
+                        <td className="px-3 py-2">
+                          <Button variant="ghost" onClick={() => updateBus(bus, { active: !bus.active })}>
+                            {bus.active ? "Deactivate" : "Activate"}
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </Table>
+                  <div className="grid gap-2 sm:grid-cols-5">
+                    <input className={fieldClass} placeholder="Bus number" value={busForm(routeId).busNumber} onChange={(e) => setBusField(routeId, { busNumber: e.target.value })} />
+                    <input className={fieldClass} placeholder="Capacity" inputMode="numeric" value={busForm(routeId).capacity} onChange={(e) => setBusField(routeId, { capacity: e.target.value })} />
+                    <input className={fieldClass} placeholder="Driver name" value={busForm(routeId).driverName} onChange={(e) => setBusField(routeId, { driverName: e.target.value })} />
+                    <input className={fieldClass} placeholder="Driver mobile" value={busForm(routeId).driverMobile} onChange={(e) => setBusField(routeId, { driverMobile: e.target.value })} />
+                    <Button onClick={() => createBus(route)}>Add bus</Button>
+                  </div>
                 </div>
               </div>
             );

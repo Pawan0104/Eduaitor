@@ -5,14 +5,17 @@ import {
   TransportError,
   assignStudentTransport,
   changeStudentTransport,
+  createTransportBus,
   createTransportRoute,
   createTransportStop,
   discontinueStudentTransport,
   getStudentTransport,
+  importTransportFromModule,
   listTransportAssignments,
   listTransportRateHistory,
   listTransportRoutes,
   updateTransportRoute,
+  updateTransportBus,
   updateTransportStop,
 } from "../services/feeProTransportService.js";
 
@@ -35,8 +38,11 @@ const ok = (res, data, message = "Success", status = 200) =>
   res.status(status).json({ success: true, message, data });
 
 export const transportRoutesList = asyncHandler(async (req, res) => ok(res, await listTransportRoutes(req, req.query)));
+export const transportImport = asyncHandler(async (req, res) => ok(res, await importTransportFromModule(req), "Transport data imported"));
 export const transportRoutesCreate = asyncHandler(async (req, res) => ok(res, await createTransportRoute(req, req.body), "Transport route created", 201));
 export const transportRoutesUpdate = asyncHandler(async (req, res) => ok(res, await updateTransportRoute(req, req.params.id, req.body), "Transport route updated"));
+export const transportBusesCreate = asyncHandler(async (req, res) => ok(res, await createTransportBus(req, req.body), "Transport bus created", 201));
+export const transportBusesUpdate = asyncHandler(async (req, res) => ok(res, await updateTransportBus(req, req.params.id, req.body), "Transport bus updated"));
 export const transportStopsCreate = asyncHandler(async (req, res) => ok(res, await createTransportStop(req, req.body), "Transport stop created", 201));
 export const transportStopsUpdate = asyncHandler(async (req, res) => ok(res, await updateTransportStop(req, req.params.id, req.body), "Transport stop updated"));
 export const transportRatesList = asyncHandler(async (req, res) => ok(res, await listTransportRateHistory(req, req.params.id)));
