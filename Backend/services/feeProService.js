@@ -6,6 +6,7 @@ import mongoose from "mongoose";
 import Student from "../models/student.js";
 import Class from "../models/class.js";
 import Section from "../models/section.js";
+import School from "../models/school.js";
 import {
   FeeProAllocation,
   FeeProAssignment,
@@ -206,13 +207,16 @@ const addLedger = async (rows, session = null) => {
 export async function getMeta(req) {
   const schoolId = schoolIdFromReq(req);
   const year = academicYearFromReq(req);
-  const [heads, classes, structures, sections] = await Promise.all([
+  const [heads, classes, structures, sections, schoolDoc] = await Promise.all([
     FeeProHead.find({ schoolId, active: true }).sort({ name: 1 }).lean(),
     Class.find({ schoolId }).sort({ name: 1 }).select("name details").lean(),
     FeeProStructure.find({ schoolId, academicYear: year, status: "Published" })
       .sort({ createdAt: -1 })
       .lean(),
     Section.find({ schoolId }).sort({ name: 1 }).select("name").lean(),
+    School.findById(schoolId)
+      .select("school_name address contact_email contact_phone school_logo")
+      .lean(),
   ]);
   // Sections are school-wide documents; their class links live in
   // Class.details[].sectionId, so expose the resolved class mapping.
@@ -241,7 +245,21 @@ export async function getMeta(req) {
     .populate("classId", "name")
     .populate("sectionId", "name")
     .lean();
-  return { academicYear: year, heads, classes, sections: mappedSections, structures, students };
+  return {
+    academicYear: year,
+    heads,
+    classes,
+    sections: mappedSections,
+    structures,
+    students,
+    school: {
+      name: schoolDoc?.school_name || "",
+      address: schoolDoc?.address || "",
+      email: schoolDoc?.contact_email || "",
+      phone: schoolDoc?.contact_phone || "",
+      logo: schoolDoc?.school_logo || "",
+    },
+  };
 }
 
 export async function getDashboard(req) {

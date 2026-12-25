@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import api from "../config/axios";
+import FeeNewPrint from "../components/FeeNewPrint";
 
 /**
  * Independent Fee Management workspace ("Fee Pro").
@@ -14,6 +15,9 @@ const TABS = [
   { key: "structures", label: "Fee Structures" },
   { key: "assign", label: "Assign Fees" },
   { key: "collect", label: "Collect Fee" },
+  { key: "payment-history", label: "Payment History" },
+  { key: "dues-list", label: "Dues" },
+  { key: "defaulters", label: "Defaulters" },
   { key: "transport-master", label: "Transport Master" },
   { key: "transport-assign", label: "Assign Transport" },
   { key: "ledger", label: "Student Ledger" },
@@ -1046,6 +1050,232 @@ function CollectTab({ meta }) {
   );
 }
 
+/* ── Payment history / dues / defaulters ─────────────────────── */
+const studentById = (meta, id) =>
+  (meta.students || []).find((student) => idOf(student) === idOf(id));
+const studentText = (meta, id) => {
+  const student = studentById(meta, id);
+  return student ? studentName(student) : String(id || "Student");
+};
+
+const proReceiptData = (receipt, meta) => {
+  const tx = receipt?.transaction || {};
+  const student = receipt?.student || {};
+  return {
+    kind: "receipt",
+    title:
+      String(tx.status || "").toLowerCase() === "cancelled"
+        ? "Cancelled Fee Receipt"
+        : "Fee Receipt",
+    school: meta.school || {},
+    documentNo: tx.receiptNo || "",
+    date: tx.paymentDate,
+    session: tx.academicYear || meta.academicYear || "",
+    student: {
+      name:
+        `${student.firstName || ""} ${student.lastName || ""}`.trim() ||
+        String(tx.studentId || ""),
+      admissionNumber: student.studentId || "",
+      className: student.classId?.name || "",
+      sectionName: student.sectionId?.name || "",
+    },
+    lines: (receipt?.allocations || []).map((allocation) => ({
+      label: allocation.installmentId?.headName || "Fee",
+      detail: allocation.installmentId?.label || "",
+      amountPaise: Number(allocation.amountPaise || 0),
+      paidPaise: Number(allocation.amountPaise || 0),
+    })),
+    totals: {
+      totalPaise: Number(tx.amountPaise || 0),
+      discountPaise: Number(tx.discountPaise || 0),
+      paidPaise: Number(tx.amountPaise || 0),
+    },
+    payment: {
+      mode: tx.mode || "",
+      reference: tx.referenceNo || tx.utr || "",
+      remarks: tx.remarks || "",
+      collectedBy: tx.collectedBy?.name || "",
+    },
+  };
+};
+
+const proInvoiceData = (student, rows, meta, title) => {
+  const doc = student && typeof student === "object" ? student : null;
+  const lines = (rows || []).map((row) => ({
+    label: row.headName || "Fee",
+    detail: [row.label, row.dueDate ? shortDate(row.dueDate) : ""]
+      .filter(Boolean)
+      .join(" · "),
+    amountPaise:
+      Number(row.amountPaise || 0) - Number(row.concessionPaise || 0),
+    paidPaise: Number(row.paidPaise || 0),
+    outstandingPaise: Number(row.outstandingPaise || 0),
+  }));
+  return {
+    kind: "invoice",
+    title,
+    school: meta.school || {},
+    documentNo: "",
+    date: new Date(),
+    session: meta.academicYear || "",
+    student: {
+      name: doc ? studentName(doc) : String(student || "Student"),
+      admissionNumber: doc?.studentId || "",
+      className: doc?.classId?.name || "",
+      sectionName: doc?.sectionId?.name || "",
+    },
+    lines,
+    totals: {
+      totalPaise: lines.reduce((sum, line) => sum + line.amountPaise, 0),
+      discountPaise: 0,
+      paidPaise: lines.reduce((sum, line) => sum + line.paidPaise, 0),
+      outstandingPaise: lines.reduce(
+        (sum, line) => sum + line.outstandingPaise,
+        0,
+      ),
+    },
+    payment: null,
+  };
+};
+
+function PaymentHistoryTab({ meta }) {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [printData, setPrintData] = useState(null);
+  useEffect(() => {
+    request("get", "/transactions")
+      .then(setRows)
+      .catch((error) => toast.error(error.message))
+      .finally(() => setLoading(false));
+  }, []);
+  const print = async (row) => {
+    try {
+      setPrintData(proReceiptData(await request("get", `/receipts/${idOf(row)}`), meta));
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+  return (
+    <div className="space-y-3">
+      <Card title="Payment history" description="Every settled receipt; reprint any receipt.">
+        <Table headers={["Receipt", "Date", "Student", "Mode", "Amount", "Status", "Print"]} empty={loading ? "Loading…" : "No payments yet."}>
+          {rows.map((row) => (
+            <tr key={idOf(row)}>
+              <td className="px-3 py-2 font-mono">{row.receiptNo}</td>
+              <td className="px-3 py-2">{shortDate(row.paymentDate)}</td>
+              <td className="px-3 py-2">{studentText(meta, row.studentId)}</td>
+              <td className="px-3 py-2">{row.mode}</td>
+              <td className="px-3 py-2 font-semibold">{inr(row.amountPaise)}</td>
+              <td className="px-3 py-2 capitalize">{row.status}</td>
+              <td className="px-3 py-2"><Button variant="ghost" onClick={() => print(row)}>Print</Button></td>
+            </tr>
+          ))}
+        </Table>
+      </Card>
+      <FeeNewPrint data={printData} onClose={() => setPrintData(null)} />
+    </div>
+  );
+}
+
+function DuesListTab({ meta }) {
+  const [rows, setRows] = useState([]);
+  const [status, setStatus] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [printData, setPrintData] = useState(null);
+  useEffect(() => {
+    request("get", "/installments", { params: status ? { status } : {} })
+      .then(setRows)
+      .catch((error) => toast.error(error.message))
+      .finally(() => setLoading(false));
+  }, [status]);
+  return (
+    <div className="space-y-3">
+      <Card
+        title="Dues"
+        description="Installment dues with outstanding balances."
+        actions={
+          <select className={`${fieldClass} w-auto`} value={status} onChange={(event) => { setLoading(true); setStatus(event.target.value); }}>
+            <option value="">All statuses</option>
+            <option value="pending">Pending</option>
+            <option value="partial">Partial</option>
+            <option value="overdue">Overdue</option>
+            <option value="paid">Paid</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+        }
+      >
+        <Table headers={["Student", "Head / Label", "Due date", "Amount", "Paid", "Outstanding", "Status", "Invoice"]} empty={loading ? "Loading…" : "No dues match this filter."}>
+          {rows.map((row) => (
+            <tr key={idOf(row)}>
+              <td className="px-3 py-2 font-semibold">{studentText(meta, row.studentId)}</td>
+              <td className="px-3 py-2">{row.headName} · {row.label}</td>
+              <td className="px-3 py-2">{shortDate(row.dueDate)}</td>
+              <td className="px-3 py-2">{inr(row.amountPaise)}</td>
+              <td className="px-3 py-2">{inr(row.paidPaise)}</td>
+              <td className="px-3 py-2 font-semibold">{inr(row.outstandingPaise)}</td>
+              <td className="px-3 py-2 capitalize">{row.status}</td>
+              <td className="px-3 py-2">
+                <Button variant="ghost" onClick={() => setPrintData(proInvoiceData(studentById(meta, row.studentId) || row.studentId, [row], meta, "Fee Invoice"))}>
+                  Print
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </Card>
+      <FeeNewPrint data={printData} onClose={() => setPrintData(null)} />
+    </div>
+  );
+}
+
+function DefaultersTab({ meta }) {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [printData, setPrintData] = useState(null);
+  useEffect(() => {
+    request("get", "/installments")
+      .then((all) => setRows(all.filter((row) => Number(row.outstandingPaise) > 0)))
+      .catch((error) => toast.error(error.message))
+      .finally(() => setLoading(false));
+  }, []);
+  const grouped = useMemo(() => {
+    const map = new Map();
+    for (const row of rows) {
+      const key = String(row.studentId);
+      const current = map.get(key) || {
+        studentId: key,
+        rows: [],
+        totalPaise: 0,
+      };
+      current.rows.push(row);
+      current.totalPaise += Number(row.outstandingPaise || 0);
+      map.set(key, current);
+    }
+    return [...map.values()].sort((a, b) => b.totalPaise - a.totalPaise);
+  }, [rows]);
+  return (
+    <div className="space-y-3">
+      <Card title={`Defaulters (${grouped.length})`} description="Students with outstanding installment balances.">
+        <Table headers={["Student", "Pending dues", "Outstanding", "Invoice"]} empty={loading ? "Loading…" : "No defaulters."}>
+          {grouped.map((group) => (
+            <tr key={group.studentId}>
+              <td className="px-3 py-2 font-semibold">{studentText(meta, group.studentId)}</td>
+              <td className="px-3 py-2">{group.rows.length}</td>
+              <td className="px-3 py-2 font-semibold">{inr(group.totalPaise)}</td>
+              <td className="px-3 py-2">
+                <Button variant="ghost" onClick={() => setPrintData(proInvoiceData(studentById(meta, group.studentId) || group.studentId, group.rows, meta, "Fee Invoice / Due Statement"))}>
+                  Print
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </Card>
+      <FeeNewPrint data={printData} onClose={() => setPrintData(null)} />
+    </div>
+  );
+}
+
 /* ── Ledger ───────────────────────────────────────────────────── */
 function LedgerTab({ meta }) {
   const [studentId, setStudentId] = useState("");
@@ -1844,6 +2074,9 @@ export default function ModifiedFeeManagement() {
             {tab === "structures" && <StructuresTab meta={meta} />}
             {tab === "assign" && <AssignTab />}
             {tab === "collect" && <CollectTab meta={meta} />}
+            {tab === "payment-history" && <PaymentHistoryTab meta={meta} />}
+            {tab === "dues-list" && <DuesListTab meta={meta} />}
+            {tab === "defaulters" && <DefaultersTab meta={meta} />}
             {tab === "transport-master" && <TransportMasterTab />}
             {tab === "transport-assign" && <TransportAssignTab meta={meta} />}
             {tab === "ledger" && <LedgerTab meta={meta} />}
