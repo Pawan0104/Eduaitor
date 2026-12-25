@@ -242,46 +242,130 @@ function Table({ headers, children, empty }) {
 }
 
 /* ── Dashboard ─────────────────────────────────────────────────── */
-function DashboardTab() {
+function DashboardTab({ meta }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [detail, setDetail] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
   useEffect(() => {
     request("get", "/dashboard")
       .then(setData)
       .catch((error) => toast.error(error.message))
       .finally(() => setLoading(false));
   }, []);
+
+  const openDetail = async (key, label) => {
+    setDetailLoading(true);
+    setDetail({ title: label, columns: [], rows: [] });
+    try {
+      const now = new Date();
+      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+
+      if (["expected", "outstanding", "pending", "upcoming", "overdue"].includes(key)) {
+        const rows = await request("get", "/installments");
+        let filtered = rows.filter((row) => row.status !== "cancelled");
+        if (["outstanding", "pending"].includes(key)) {
+          filtered = filtered.filter((row) => Number(row.outstandingPaise) > 0);
+        }
+        if (key === "upcoming") {
+          filtered = filtered.filter((row) => Number(row.outstandingPaise) > 0 && new Date(row.dueDate) >= now);
+        }
+        if (key === "overdue") {
+          filtered = filtered.filter((row) => Number(row.outstandingPaise) > 0 && new Date(row.dueDate) < now);
+        }
+        setDetail({
+          title: label,
+          columns: [
+            ["student", "Student"],
+            ["headName", "Head"],
+            ["label", "Installment"],
+            ["dueDate", "Due date"],
+            ["amountPaise", "Amount"],
+            ["outstandingPaise", "Outstanding"],
+            ["status", "Status"],
+          ],
+          rows: filtered.map((row) => ({
+            ...row,
+            student: studentText(meta, row.studentId),
+          })),
+        });
+      } else {
+        const rows = await request("get", "/transactions");
+        let filtered = rows;
+        if (key === "today") {
+          filtered = rows.filter((row) => new Date(row.paymentDate) >= todayStart);
+        }
+        if (key === "monthly") {
+          filtered = rows.filter((row) => new Date(row.paymentDate) >= monthStart);
+        }
+        setDetail({
+          title: label,
+          columns: [
+            ["receiptNo", "Receipt"],
+            ["paymentDate", "Date"],
+            ["student", "Student"],
+            ["mode", "Mode"],
+            ["amountPaise", "Amount"],
+            ["status", "Status"],
+          ],
+          rows: filtered.map((row) => ({
+            ...row,
+            student: studentText(meta, row.studentId),
+          })),
+        });
+      }
+    } catch (error) {
+      toast.error(error.message);
+      setDetail(null);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
   if (loading) return <p className="text-xs text-[rgb(var(--text-muted))]">Loading dashboard…</p>;
   if (!data) return <p className="text-xs text-[rgb(var(--text-muted))]">No fee data for this session.</p>;
   const cards = [
-    ["Total expected", data.totalExpectedPaise],
-    ["Total collected", data.totalCollectedPaise],
-    ["Total outstanding", data.totalOutstandingPaise],
-    ["Today's collection", data.todayCollectionPaise],
-    ["Monthly collection", data.monthlyCollectionPaise],
+    ["expected", "Total expected", data.totalExpectedPaise],
+    ["collected", "Total collected", data.totalCollectedPaise],
+    ["outstanding", "Total outstanding", data.totalOutstandingPaise],
+    ["today", "Today's collection", data.todayCollectionPaise],
+    ["monthly", "Monthly collection", data.monthlyCollectionPaise],
+  ];
+  const countCards = [
+    ["pending", "Students with pending fees", data.studentsWithPendingFees],
+    ["upcoming", "Upcoming installments", data.upcomingInstallments],
+    ["overdue", "Overdue installments", data.overdueInstallments],
   ];
   return (
     <div className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-        {cards.map(([label, value]) => (
-          <div key={label} className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))] p-3">
+        {cards.map(([key, label, value]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => openDetail(key, label)}
+            className="cursor-pointer rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))] p-3 text-left transition hover:border-indigo-300 hover:shadow-sm"
+          >
             <div className="text-[10px] font-bold uppercase tracking-wider text-[rgb(var(--text-muted))]">
               {label}
             </div>
             <div className="mt-1 text-sm font-bold text-[rgb(var(--text))]">{inr(value)}</div>
-          </div>
+          </button>
         ))}
       </div>
       <div className="grid gap-2 sm:grid-cols-3">
-        {[
-          ["Students with pending fees", data.studentsWithPendingFees],
-          ["Upcoming installments", data.upcomingInstallments],
-          ["Overdue installments", data.overdueInstallments],
-        ].map(([label, value]) => (
-          <div key={label} className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3">
+        {countCards.map(([key, label, value]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => openDetail(key, label)}
+            className="cursor-pointer rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-left transition hover:border-indigo-300 hover:shadow-sm"
+          >
             <div className="text-[10px] font-bold uppercase tracking-wider text-[rgb(var(--text-muted))]">{label}</div>
             <div className="mt-1 text-lg font-bold text-[rgb(var(--text))]">{value}</div>
-          </div>
+          </button>
         ))}
       </div>
       <Card title="Recent fee transactions">
@@ -299,6 +383,46 @@ function DashboardTab() {
           ))}
         </Table>
       </Card>
+
+      {detail && (
+        <div
+          className="fixed inset-0 z-[9000] flex items-start justify-center overflow-y-auto bg-black/50 p-4"
+          onClick={() => setDetail(null)}
+        >
+          <div
+            className="mt-8 w-full max-w-5xl rounded-2xl bg-[rgb(var(--surface))] p-4 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[rgb(var(--border))] pb-2">
+              <h3 className="text-sm font-bold text-[rgb(var(--text))]">{detail.title}</h3>
+              <button type="button" onClick={() => setDetail(null)} className="cursor-pointer rounded-lg border border-[rgb(var(--border))] px-2 py-1 text-[11px] font-bold text-[rgb(var(--text-muted))] hover:bg-[rgb(var(--bg))]">
+                ✕
+              </button>
+            </div>
+            <div className="mt-3 max-h-[65vh] overflow-y-auto">
+              {detailLoading ? (
+                <p className="py-6 text-center text-[11px] text-[rgb(var(--text-muted))]">Loading…</p>
+              ) : (
+                <Table headers={detail.columns.map(([, label]) => label)} empty="No records for this card.">
+                  {detail.rows.map((row, index) => (
+                    <tr key={String(row._id || row.installmentId || index)}>
+                      {detail.columns.map(([key]) => (
+                        <td key={key} className="px-3 py-2">
+                          {/_paise$/i.test(key) || key === "amountPaise"
+                            ? inr(row[key])
+                            : key === "dueDate" || key === "paymentDate"
+                              ? shortDate(row[key])
+                              : String(row[key] ?? "—")}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </Table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -308,6 +432,8 @@ function HeadsTab() {
   const [rows, setRows] = useState([]);
   const [form, setForm] = useState({ name: "", collectionType: "Recurring", compulsory: true });
   const [busy, setBusy] = useState(false);
+  const [editingHead, setEditingHead] = useState(null);
+  const [viewingHead, setViewingHead] = useState(null);
   const load = useCallback(async () => {
     try {
       setRows(await request("get", "/heads"));
@@ -352,6 +478,25 @@ function HeadsTab() {
     }
   };
 
+  const saveEditHead = async () => {
+    if (!editingHead) return;
+    try {
+      await request("put", `/heads/${editingHead.id}`, {
+        data: {
+          name: editingHead.name,
+          collectionType: editingHead.collectionType,
+          compulsory: editingHead.compulsory,
+          active: editingHead.active,
+        },
+      });
+      toast.success("Fee head updated");
+      setEditingHead(null);
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
   return (
     <div className="space-y-3">
       <Card title="Create fee head" description="Heads belong to this school only.">
@@ -386,6 +531,8 @@ function HeadsTab() {
               </td>
               <td className="px-3 py-2">
                 <div className="flex gap-1">
+                  <Button variant="ghost" onClick={() => setViewingHead(row)}>View</Button>
+                  <Button variant="ghost" onClick={() => setEditingHead({ id: idOf(row), name: row.name, collectionType: row.collectionType || "Recurring", compulsory: row.compulsory !== false, active: row.active !== false })}>Edit</Button>
                   <Button variant="ghost" onClick={() => toggle(row)}>{row.active ? "Deactivate" : "Activate"}</Button>
                   <Button variant="danger" onClick={() => remove(row)}>Delete</Button>
                 </div>
@@ -394,6 +541,65 @@ function HeadsTab() {
           ))}
         </Table>
       </Card>
+
+      {viewingHead && (
+        <div className="fixed inset-0 z-[9000] flex items-start justify-center overflow-y-auto bg-black/50 p-4" onClick={() => setViewingHead(null)}>
+          <div className="mt-8 w-full max-w-lg rounded-2xl bg-[rgb(var(--surface))] p-4 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-2 border-b border-[rgb(var(--border))] pb-2">
+              <h3 className="text-sm font-bold text-[rgb(var(--text))]">{viewingHead.name}</h3>
+              <button type="button" onClick={() => setViewingHead(null)} className="cursor-pointer rounded-lg border border-[rgb(var(--border))] px-2 py-1 text-[11px] font-bold text-[rgb(var(--text-muted))] hover:bg-[rgb(var(--bg))]">✕</button>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-[rgb(var(--text))]">
+              <div><span className="font-semibold">Code:</span> {viewingHead.code || "—"}</div>
+              <div><span className="font-semibold">Category:</span> {viewingHead.category || "—"}</div>
+              <div><span className="font-semibold">Service:</span> {viewingHead.serviceType || "none"}</div>
+              <div><span className="font-semibold">Type:</span> {viewingHead.collectionType || "Recurring"}</div>
+              <div><span className="font-semibold">Compulsory:</span> {viewingHead.compulsory === false ? "No" : "Yes"}</div>
+              <div><span className="font-semibold">Status:</span> {viewingHead.active === false ? "Inactive" : "Active"}</div>
+              <div><span className="font-semibold">Created:</span> {shortDate(viewingHead.createdAt)}</div>
+              <div><span className="font-semibold">Updated:</span> {shortDate(viewingHead.updatedAt)}</div>
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              <Button onClick={() => { setEditingHead({ id: idOf(viewingHead), name: viewingHead.name, collectionType: viewingHead.collectionType || "Recurring", compulsory: viewingHead.compulsory !== false, active: viewingHead.active !== false }); setViewingHead(null); }}>Edit</Button>
+              <Button variant="ghost" onClick={() => setViewingHead(null)}>Close</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editingHead && (
+        <div className="fixed inset-0 z-[9000] flex items-start justify-center overflow-y-auto bg-black/50 p-4" onClick={() => setEditingHead(null)}>
+          <div className="mt-8 w-full max-w-lg rounded-2xl bg-[rgb(var(--surface))] p-4 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-2 border-b border-[rgb(var(--border))] pb-2">
+              <h3 className="text-sm font-bold text-[rgb(var(--text))]">Edit fee head</h3>
+              <button type="button" onClick={() => setEditingHead(null)} className="cursor-pointer rounded-lg border border-[rgb(var(--border))] px-2 py-1 text-[11px] font-bold text-[rgb(var(--text-muted))] hover:bg-[rgb(var(--bg))]">✕</button>
+            </div>
+            <div className="mt-3 space-y-2">
+              <Field label="Name">
+                <input className={fieldClass} value={editingHead.name} onChange={(event) => setEditingHead({ ...editingHead, name: event.target.value })} />
+              </Field>
+              <Field label="Type">
+                <select className={fieldClass} value={editingHead.collectionType} onChange={(event) => setEditingHead({ ...editingHead, collectionType: event.target.value })}>
+                  <option value="Recurring">Recurring</option>
+                  <option value="One Time">One Time</option>
+                </select>
+              </Field>
+              <label className="flex items-center gap-2 text-[11px] text-[rgb(var(--text))]">
+                <input type="checkbox" checked={editingHead.compulsory} onChange={(event) => setEditingHead({ ...editingHead, compulsory: event.target.checked })} />
+                Compulsory head
+              </label>
+              <label className="flex items-center gap-2 text-[11px] text-[rgb(var(--text))]">
+                <input type="checkbox" checked={editingHead.active} onChange={(event) => setEditingHead({ ...editingHead, active: event.target.checked })} />
+                Active
+              </label>
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setEditingHead(null)}>Cancel</Button>
+              <Button onClick={saveEditHead}>Save changes</Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -582,15 +788,26 @@ function StructuresTab({ meta }) {
     }
   };
 
-  const openEdit = (row) => {
-    if (row.status !== "Draft") {
-      toast.error("Only draft structures can be edited. Reactivate or revise it first.");
+  const openEdit = async (row) => {
+    let target = row;
+    if (row.status === "Published") {
+      toast.error("Published fee structures are frozen. Archive it first to edit.");
       return;
     }
+    if (row.status === "Archived") {
+      if (!window.confirm("Reactivate this archived structure as a draft to edit it?")) return;
+      try {
+        target = await request("post", `/structures/${idOf(row)}/reactivate`);
+        await load();
+      } catch (error) {
+        toast.error(error.message);
+        return;
+      }
+    }
     setEditStructure({
-      id: idOf(row),
-      name: row.name,
-      lines: (row.lines || []).map((line) => ({
+      id: idOf(target),
+      name: target.name,
+      lines: (target.lines || []).map((line) => ({
         headId: idOf(line.headId),
         amountRupees: String(Number(line.amountPaise || 0) / 100),
         frequency: line.frequency || "yearly",
@@ -815,7 +1032,7 @@ function StructuresTab({ meta }) {
               <td className="px-3 py-2">
                 <div className="flex gap-1">
                   <Button variant="ghost" onClick={() => setViewStructure(row)}>View</Button>
-                  {row.status === "Draft" && <Button variant="ghost" onClick={() => openEdit(row)}>Edit</Button>}
+                  <Button variant="ghost" onClick={() => openEdit(row)}>Edit</Button>
                   {row.status === "Draft" && <Button onClick={() => action(row, "publish")}>Publish</Button>}
                   {row.status === "Published" && <Button variant="danger" onClick={() => action(row, "archive")}>Archive</Button>}
                   {row.status === "Archived" && <Button onClick={() => action(row, "reactivate")}>Reactivate</Button>}
@@ -941,20 +1158,34 @@ function StructuresTab({ meta }) {
 }
 
 /* ── Assign ───────────────────────────────────────────────────── */
-function AssignTab() {
+function AssignTab({ meta }) {
   const [structures, setStructures] = useState([]);
+  const [allStructures, setAllStructures] = useState([]);
+  const [assignments, setAssignments] = useState([]);
   const [structureId, setStructureId] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
+
+  const reloadAssignments = useCallback(async () => {
+    const rows = await request("get", "/assignments");
+    setAssignments(rows);
+    return rows;
+  }, []);
+
   useEffect(() => {
-    request("get", "/structures", { params: { status: "Published" } })
-      .then((rows) => {
-        setStructures(rows);
-        if (rows[0]) setStructureId(idOf(rows[0]));
+    Promise.all([request("get", "/structures"), request("get", "/assignments")])
+      .then(([rows, assigned]) => {
+        setAllStructures(rows);
+        setStructures(rows.filter((row) => row.status === "Published"));
+        setAssignments(assigned);
+        const first = rows.find((row) => row.status === "Published");
+        if (first) setStructureId(idOf(first));
       })
       .catch((error) => toast.error(error.message));
   }, []);
   const selected = structures.find((row) => idOf(row) === structureId);
+  const structureName = (id) =>
+    allStructures.find((row) => idOf(row) === idOf(id))?.name || "Fee structure";
   const assign = async () => {
     if (!structureId) return toast.error("Select a structure");
     if (!window.confirm(`Assign "${selected?.name}" to all matching students?`)) return;
@@ -963,6 +1194,7 @@ function AssignTab() {
       const body = await request("post", "/assignments/assign", { data: { structureId } });
       setResult(body);
       toast.success(`${body.assigned} student(s) assigned`);
+      await reloadAssignments();
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -991,6 +1223,27 @@ function AssignTab() {
           </p>
         )}
       </Card>
+
+      <Card
+        title={`Already assigned fees (${assignments.length})`}
+        description="Existing student fee assignments for this academic session."
+      >
+        <Table
+          headers={["Student", "Structure", "Payable", "Status", "Assigned"]}
+          empty="No fees assigned yet."
+        >
+          {assignments.map((row) => (
+            <tr key={idOf(row)}>
+              <td className="px-3 py-2 font-semibold">{studentText(meta, row.studentId)}</td>
+              <td className="px-3 py-2">{structureName(row.structureId)}</td>
+              <td className="px-3 py-2">{inr(row.payablePaise ?? row.totalPaise)}</td>
+              <td className="px-3 py-2 capitalize">{row.status}</td>
+              <td className="px-3 py-2">{shortDate(row.createdAt)}</td>
+            </tr>
+          ))}
+        </Table>
+      </Card>
+
       {result && (
         <Card title="Assignment result" description={`${result.assigned} assigned of ${result.total}`}>
           <Table headers={["Student", "Status", "Assignment"]}>
@@ -1134,9 +1387,20 @@ function CollectTab({ meta }) {
           </div>
         )}
         {student && (
-          <p className="mt-2 text-[11px] text-[rgb(var(--text))]">
-            Selected: <strong>{studentName(student)}</strong> · {student.studentId || "—"} · {student.classId?.name || "—"} {student.sectionId?.name ? `· Sec ${student.sectionId.name}` : ""}
-          </p>
+          <div className="mt-2 grid gap-1.5 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))] p-2.5 text-[11px] text-[rgb(var(--text))] sm:grid-cols-3">
+            <div><span className="font-semibold">Student:</span> {studentName(student)}</div>
+            <div><span className="font-semibold">Admission No:</span> {student.studentId || "—"}</div>
+            <div><span className="font-semibold">Roll No:</span> {student.rollNo || "—"}</div>
+            <div><span className="font-semibold">Class:</span> {student.classId?.name || "—"}{student.sectionId?.name ? ` · ${student.sectionId.name}` : ""}</div>
+            <div><span className="font-semibold">Father:</span> {student.fatherName || "—"}</div>
+            <div><span className="font-semibold">Mother:</span> {student.motherName || "—"}</div>
+            <div><span className="font-semibold">Father mobile:</span> {student.fatherMobile || "—"}</div>
+            <div><span className="font-semibold">Mother mobile:</span> {student.motherMobile || "—"}</div>
+            <div><span className="font-semibold">Guardian mobile:</span> {student.guardianMobile || "—"}</div>
+            <div><span className="font-semibold">Type:</span> {student.studentType || "—"}</div>
+            <div><span className="font-semibold">Hostel:</span> {student.hostelOpted ? "Yes" : "No"}</div>
+            <div><span className="font-semibold">Transport:</span> {student.transportOpted ? "Yes" : "No"}</div>
+          </div>
         )}
       </Card>
 
@@ -1307,16 +1571,71 @@ const proInvoiceData = (student, rows, meta, title) => {
   };
 };
 
+const inPeriod = (value, period, from, to) => {
+  if (period === "all") return true;
+  if (!value) return false;
+  const now = new Date();
+  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const dayEnd = new Date(dayStart.getTime() + 86400000 - 1);
+  const weekStart = new Date(dayStart);
+  weekStart.setDate(dayStart.getDate() - ((dayStart.getDay() + 6) % 7));
+  const weekEnd = new Date(weekStart.getTime() + 7 * 86400000 - 1);
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+  const time = new Date(value).getTime();
+  if (period === "today") return time >= dayStart.getTime() && time <= dayEnd.getTime();
+  if (period === "week") return time >= weekStart.getTime() && time <= weekEnd.getTime();
+  if (period === "month") return time >= monthStart.getTime() && time <= monthEnd.getTime();
+  if (period === "custom") {
+    if (from && time < new Date(from).getTime()) return false;
+    if (to && time > new Date(to).setHours(23, 59, 59, 999)) return false;
+    return true;
+  }
+  return true;
+};
+
+const PERIOD_OPTIONS = [
+  ["all", "All dates"],
+  ["today", "Today"],
+  ["week", "This week"],
+  ["month", "This month"],
+  ["custom", "Custom range"],
+];
+
 function PaymentHistoryTab({ meta }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [printData, setPrintData] = useState(null);
+  const [sortKey, setSortKey] = useState("paymentDate");
+  const [sortDir, setSortDir] = useState("desc");
+  const [period, setPeriod] = useState("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+
   useEffect(() => {
     request("get", "/transactions")
       .then(setRows)
       .catch((error) => toast.error(error.message))
       .finally(() => setLoading(false));
   }, []);
+
+  const visible = useMemo(() => {
+    const list = rows.filter((row) => inPeriod(row.paymentDate, period, from, to));
+    const direction = sortDir === "asc" ? 1 : -1;
+    return [...list].sort((a, b) => {
+      if (sortKey === "student") {
+        return studentText(meta, a.studentId).localeCompare(studentText(meta, b.studentId)) * direction;
+      }
+      if (sortKey === "amountPaise") {
+        return (Number(a.amountPaise || 0) - Number(b.amountPaise || 0)) * direction;
+      }
+      if (sortKey === "paymentDate") {
+        return (new Date(a.paymentDate) - new Date(b.paymentDate)) * direction;
+      }
+      return String(a[sortKey] || "").localeCompare(String(b[sortKey] || "")) * direction;
+    });
+  }, [rows, period, from, to, sortKey, sortDir, meta]);
+
   const print = async (row) => {
     try {
       setPrintData(proReceiptData(await request("get", `/receipts/${idOf(row)}`), meta));
@@ -1326,9 +1645,38 @@ function PaymentHistoryTab({ meta }) {
   };
   return (
     <div className="space-y-3">
-      <Card title="Payment history" description="Every settled receipt; reprint any receipt.">
-        <Table headers={["Receipt", "Date", "Student", "Mode", "Amount", "Status", "Print"]} empty={loading ? "Loading…" : "No payments yet."}>
-          {rows.map((row) => (
+      <Card
+        title="Payment history"
+        description="Every settled receipt; reprint any receipt."
+        actions={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select className={`${fieldClass} w-auto`} value={sortKey} onChange={(event) => setSortKey(event.target.value)}>
+              <option value="paymentDate">Sort: Date</option>
+              <option value="receiptNo">Sort: Receipt</option>
+              <option value="student">Sort: Student</option>
+              <option value="mode">Sort: Mode</option>
+              <option value="amountPaise">Sort: Amount</option>
+              <option value="status">Sort: Status</option>
+            </select>
+            <Button variant="ghost" onClick={() => setSortDir((current) => (current === "asc" ? "desc" : "asc"))}>
+              {sortDir === "asc" ? "↑ Asc" : "↓ Desc"}
+            </Button>
+            <select className={`${fieldClass} w-auto`} value={period} onChange={(event) => setPeriod(event.target.value)}>
+              {PERIOD_OPTIONS.map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+            {period === "custom" && (
+              <>
+                <input type="date" className={`${fieldClass} w-auto`} value={from} onChange={(event) => setFrom(event.target.value)} />
+                <input type="date" className={`${fieldClass} w-auto`} value={to} onChange={(event) => setTo(event.target.value)} />
+              </>
+            )}
+          </div>
+        }
+      >
+        <Table headers={["Receipt", "Date", "Student", "Mode", "Amount", "Status", "Print"]} empty={loading ? "Loading…" : "No payments match these filters."}>
+          {visible.map((row) => (
             <tr key={idOf(row)}>
               <td className="px-3 py-2 font-mono">{row.receiptNo}</td>
               <td className="px-3 py-2">{shortDate(row.paymentDate)}</td>
@@ -1365,6 +1713,8 @@ function DuesListTab({ meta }) {
   const [classId, setClassId] = useState("");
   const [loading, setLoading] = useState(true);
   const [printData, setPrintData] = useState(null);
+  const [sortKey, setSortKey] = useState("dueDate");
+  const [sortDir, setSortDir] = useState("asc");
 
   useEffect(() => {
     request("get", "/installments", { params: status ? { status } : {} })
@@ -1383,7 +1733,7 @@ function DuesListTab({ meta }) {
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
     const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
     const next30 = new Date(dayStart.getTime() + 30 * 24 * 60 * 60 * 1000);
-    return rows.filter((row) => {
+    const filteredRows = rows.filter((row) => {
       if (classId && idOf(row.classId) !== classId) return false;
       if (!row.dueDate) return period === "all";
       const time = new Date(row.dueDate).getTime();
@@ -1399,7 +1749,20 @@ function DuesListTab({ meta }) {
       }
       return true;
     });
-  }, [rows, period, from, to, classId]);
+    const direction = sortDir === "asc" ? 1 : -1;
+    return [...filteredRows].sort((a, b) => {
+      if (sortKey === "student") {
+        return studentText(meta, a.studentId).localeCompare(studentText(meta, b.studentId)) * direction;
+      }
+      if (["amountPaise", "paidPaise", "outstandingPaise"].includes(sortKey)) {
+        return (Number(a[sortKey] || 0) - Number(b[sortKey] || 0)) * direction;
+      }
+      if (sortKey === "dueDate") {
+        return (new Date(a.dueDate) - new Date(b.dueDate)) * direction;
+      }
+      return String(a[sortKey] || "").localeCompare(String(b[sortKey] || "")) * direction;
+    });
+  }, [rows, period, from, to, classId, sortKey, sortDir, meta]);
 
   const totalOutstanding = filtered.reduce(
     (sum, row) => sum + Number(row.outstandingPaise || 0),
@@ -1411,39 +1774,47 @@ function DuesListTab({ meta }) {
       <Card
         title="Dues"
         description="Installment dues with outstanding balances."
-        actions={
-          <div className="flex flex-wrap items-center gap-1.5">
-            <select className={`${fieldClass} w-auto`} value={status} onChange={(event) => { setLoading(true); setStatus(event.target.value); }}>
-              <option value="">All statuses</option>
-              <option value="pending">Pending</option>
-              <option value="partial">Partial</option>
-              <option value="overdue">Overdue</option>
-              <option value="paid">Paid</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-            <select className={`${fieldClass} w-auto`} value={period} onChange={(event) => setPeriod(event.target.value)}>
-              {DUE_PERIODS.map(([value, label]) => (
-                <option key={value} value={value}>{label}</option>
-              ))}
-            </select>
-            {period === "custom" && (
-              <>
-                <input type="date" className={`${fieldClass} w-auto`} value={from} onChange={(event) => setFrom(event.target.value)} />
-                <input type="date" className={`${fieldClass} w-auto`} value={to} onChange={(event) => setTo(event.target.value)} />
-              </>
-            )}
-            <select className={`${fieldClass} w-auto`} value={classId} onChange={(event) => setClassId(event.target.value)}>
-              <option value="">All classes</option>
-              {(meta.classes || []).map((item) => (
-                <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
-              ))}
-            </select>
-            <Button variant="ghost" onClick={() => { setStatus(""); setPeriod("all"); setFrom(""); setTo(""); setClassId(""); }}>
-              Clear
-            </Button>
-          </div>
-        }
       >
+        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+          <select className={`${fieldClass} w-auto`} value={status} onChange={(event) => { setLoading(true); setStatus(event.target.value); }}>
+            <option value="">All statuses</option>
+            <option value="pending">Pending</option>
+            <option value="partial">Partial</option>
+            <option value="overdue">Overdue</option>
+            <option value="paid">Paid</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+          <select className={`${fieldClass} w-auto`} value={period} onChange={(event) => setPeriod(event.target.value)}>
+            {DUE_PERIODS.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+          {period === "custom" && (
+            <>
+              <input type="date" className={`${fieldClass} w-auto`} value={from} onChange={(event) => setFrom(event.target.value)} />
+              <input type="date" className={`${fieldClass} w-auto`} value={to} onChange={(event) => setTo(event.target.value)} />
+            </>
+          )}
+          <select className={`${fieldClass} w-auto`} value={classId} onChange={(event) => setClassId(event.target.value)}>
+            <option value="">All classes</option>
+            {(meta.classes || []).map((item) => (
+              <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
+            ))}
+          </select>
+          <select className={`${fieldClass} w-auto`} value={sortKey} onChange={(event) => setSortKey(event.target.value)}>
+            <option value="dueDate">Sort: Due date</option>
+            <option value="student">Sort: Student</option>
+            <option value="amountPaise">Sort: Amount</option>
+            <option value="outstandingPaise">Sort: Outstanding</option>
+            <option value="status">Sort: Status</option>
+          </select>
+          <Button variant="ghost" onClick={() => setSortDir((current) => (current === "asc" ? "desc" : "asc"))}>
+            {sortDir === "asc" ? "↑ Asc" : "↓ Desc"}
+          </Button>
+          <Button variant="ghost" onClick={() => { setStatus(""); setPeriod("all"); setFrom(""); setTo(""); setClassId(""); setSortKey("dueDate"); setSortDir("asc"); }}>
+            Clear
+          </Button>
+        </div>
         <p className="mb-2 text-[11px] text-[rgb(var(--text-muted))]">
           {filtered.length} due(s) · Outstanding{" "}
           <strong className="text-[rgb(var(--text))]">{inr(totalOutstanding)}</strong>
@@ -1477,6 +1848,7 @@ function DefaultersTab({ meta }) {
   const [loading, setLoading] = useState(true);
   const [printData, setPrintData] = useState(null);
   const [detailGroup, setDetailGroup] = useState(null);
+  const [sortBy, setSortBy] = useState("outstanding_desc");
   useEffect(() => {
     request("get", "/installments")
       .then((all) => setRows(all.filter((row) => Number(row.outstandingPaise) > 0)))
@@ -1496,11 +1868,32 @@ function DefaultersTab({ meta }) {
       current.totalPaise += Number(row.outstandingPaise || 0);
       map.set(key, current);
     }
-    return [...map.values()].sort((a, b) => b.totalPaise - a.totalPaise);
-  }, [rows]);
+    const list = [...map.values()];
+    const name = (group) => studentText(meta, group.studentId);
+    if (sortBy === "name_asc") list.sort((a, b) => name(a).localeCompare(name(b)));
+    else if (sortBy === "name_desc") list.sort((a, b) => name(b).localeCompare(name(a)));
+    else if (sortBy === "outstanding_asc") list.sort((a, b) => a.totalPaise - b.totalPaise);
+    else if (sortBy === "dues_desc") list.sort((a, b) => b.rows.length - a.rows.length);
+    else if (sortBy === "dues_asc") list.sort((a, b) => a.rows.length - b.rows.length);
+    else list.sort((a, b) => b.totalPaise - a.totalPaise);
+    return list;
+  }, [rows, sortBy, meta]);
   return (
     <div className="space-y-3">
-      <Card title={`Defaulters (${grouped.length})`} description="Students with outstanding installment balances. Click a row for full due details.">
+      <Card
+        title={`Defaulters (${grouped.length})`}
+        description="Students with outstanding installment balances. Click a row for full due details."
+        actions={
+          <select className={`${fieldClass} w-auto`} value={sortBy} onChange={(event) => setSortBy(event.target.value)}>
+            <option value="outstanding_desc">Outstanding: high to low</option>
+            <option value="outstanding_asc">Outstanding: low to high</option>
+            <option value="dues_desc">Pending dues: high to low</option>
+            <option value="dues_asc">Pending dues: low to high</option>
+            <option value="name_asc">Name: A to Z</option>
+            <option value="name_desc">Name: Z to A</option>
+          </select>
+        }
+      >
         <Table headers={["Student", "Pending dues", "Outstanding", "Invoice"]} empty={loading ? "Loading…" : "No defaulters."}>
           {grouped.map((group) => (
             <tr
@@ -2273,6 +2666,29 @@ function ReportsTab({ meta }) {
   }, [type]);
   const rows = report?.rows || [];
   const columns = rows.length ? Object.keys(rows[0]).filter((key) => key !== "_id" && key !== "__v" && key !== "schoolId") : [];
+  const columnLabels = {
+    studentId: "Student",
+    studentName: "Student",
+    paymentDate: "Payment date",
+    receiptNo: "Receipt no.",
+    mode: "Payment mode",
+    amountPaise: "Amount",
+    advancePaise: "Advance",
+    referenceNo: "Reference",
+    headName: "Fee head",
+    dueDate: "Due date",
+    status: "Status",
+    count: "Count",
+    month: "Month",
+    className: "Class",
+    periodKeys: "Periods",
+  };
+  const columnLabel = (key) =>
+    columnLabels[key] ||
+    key
+      .replace(/([A-Z])/g, " $1")
+      .replace(/^./, (character) => character.toUpperCase())
+      .trim();
   return (
     <div className="space-y-3">
       <Card title="Fee reports" description="All figures come from fee-pro records for the selected academic session.">
@@ -2306,12 +2722,16 @@ function ReportsTab({ meta }) {
         </div>
       </Card>
       <Card title={REPORT_TYPES.find(([value]) => value === type)?.[1] || "Report"} description={report ? `${rows.length} row(s)${report.totalPaise !== undefined ? ` · total ${inr(report.totalPaise)}` : ""}` : ""}>
-        <Table headers={columns.map((key) => key)} empty={!rows.length ? "No rows for this report." : ""}>
+        <Table headers={columns.map((key) => columnLabel(key))} empty={!rows.length ? "No rows for this report." : ""}>
           {rows.map((row, index) => (
             <tr key={index}>
               {columns.map((key) => (
                 <td key={key} className="px-3 py-2">
-                  {/_paise$/i.test(key) || key === "amountPaise" ? inr(row[key]) : String(row[key] ?? "—")}
+                  {key === "studentId"
+                    ? studentText(meta, row[key])
+                    : /_paise$/i.test(key) || key === "amountPaise"
+                      ? inr(row[key])
+                      : String(row[key] ?? "—")}
                 </td>
               ))}
             </tr>
@@ -2366,10 +2786,10 @@ export default function ModifiedFeeManagement() {
           <p className="text-xs text-[rgb(var(--text-muted))]">Loading fee setup…</p>
         ) : (
           <>
-            {tab === "dashboard" && <DashboardTab />}
+            {tab === "dashboard" && <DashboardTab meta={meta} />}
             {tab === "heads" && <HeadsTab />}
             {tab === "structures" && <StructuresTab meta={meta} />}
-            {tab === "assign" && <AssignTab />}
+            {tab === "assign" && <AssignTab meta={meta} />}
             {tab === "collect" && <CollectTab meta={meta} />}
             {tab === "payment-history" && <PaymentHistoryTab meta={meta} />}
             {tab === "dues-list" && <DuesListTab meta={meta} />}

@@ -241,7 +241,9 @@ export async function getMeta(req) {
   });
   const students = await Student.find({ schoolId, isActive: { $ne: false } })
     .sort({ firstName: 1 })
-    .select("firstName lastName studentId classId sectionId fatherMobile")
+    .select(
+      "firstName lastName studentId rollNo classId sectionId fatherName motherName fatherMobile motherMobile guardianName guardianMobile category studentType hostelOpted dayBoardingOpted transportOpted isActive",
+    )
     .populate("classId", "name")
     .populate("sectionId", "name")
     .lean();

@@ -120,8 +120,189 @@ const sessionStart = (year) => {
 };
 
 /* ── Transport master ──────────────────────────────────────────────── */
+
+/** Mirror a Fee Pro route into the operational Transport module. */
+const pushRouteToTransport = async (route) => {
+  if (!route) return null;
+  let legacy = route.legacyRouteId
+    ? await TransportRoute.findOne({ _id: route.legacyRouteId, schoolId: route.schoolId })
+    : await TransportRoute.findOne({ schoolId: route.schoolId, routeCode: route.code });
+  if (!legacy) {
+    legacy = await TransportRoute.create({
+      schoolId: route.schoolId,
+      name: route.name,
+      routeName: route.name,
+      routeCode: route.code,
+      status: route.active ? "Active" : "Suspended",
+    });
+  } else {
+    legacy.name = route.name;
+    legacy.routeName = route.name;
+    legacy.routeCode = route.code;
+    legacy.status = route.active ? "Active" : "Suspended";
+    await legacy.save();
+  }
+  if (!route.legacyRouteId) {
+    route.legacyRouteId = legacy._id;
+    await route.save();
+  }
+  return legacy;
+};
+
+/** Mirror a Fee Pro stop into the operational route's stop sequence. */
+const pushStopToTransport = async (stop, route) => {
+  if (!stop || !route) return null;
+  const legacyRoute = route.legacyRouteId
+    ? await TransportRoute.findById(route.legacyRouteId)
+    : await pushRouteToTransport(route);
+  if (!legacyRoute) return null;
+
+  let legacyStop = stop.legacyStopId
+    ? await TransportStop.findOne({ _id: stop.legacyStopId, schoolId: stop.schoolId })
+    : null;
+  if (!legacyStop) {
+    legacyStop = await TransportStop.create({
+      schoolId: stop.schoolId,
+      stopName: stop.name,
+      pickupTime: stop.pickupTime || "",
+      dropTime: stop.dropTime || "",
+      status: stop.active ? "Active" : "Inactive",
+    });
+    stop.legacyStopId = legacyStop._id;
+    await stop.save();
+  } else {
+    legacyStop.stopName = stop.name;
+    legacyStop.pickupTime = stop.pickupTime || "";
+    legacyStop.dropTime = stop.dropTime || "";
+    legacyStop.status = stop.active ? "Active" : "Inactive";
+    await legacyStop.save();
+  }
+
+  const sequences = Array.isArray(legacyRoute.stopSequences)
+    ? legacyRoute.stopSequences
+    : [];
+  const existing = sequences.find(
+    (item) => String(item.stop) === String(legacyStop._id),
+  );
+  if (existing) {
+    existing.pickupTime = stop.pickupTime || "";
+    existing.dropTime = stop.dropTime || "";
+  } else {
+    sequences.push({
+      stop: legacyStop._id,
+      sequence: sequences.length,
+      pickupTime: stop.pickupTime || "",
+      dropTime: stop.dropTime || "",
+    });
+  }
+  legacyRoute.stopSequences = sequences;
+  await legacyRoute.save();
+  return legacyStop;
+};
+
+/**
+ * Pull operational Transport changes into Fee Pro before listing.
+ * Monthly fees are never pulled: Fee Pro stays the single rate source.
+ */
+const syncTransportFromOperational = async (schoolId) => {
+  const legacyRoutes = await TransportRoute.find({ schoolId })
+    .select("name routeName routeCode status stopSequences")
+    .lean();
+  if (!legacyRoutes.length) return;
+
+  for (const legacy of legacyRoutes) {
+    let route = await FeeProTransportRoute.findOne({
+      schoolId,
+      legacyRouteId: legacy._id,
+    });
+    if (!route) {
+      const codeBase = String(
+        legacy.routeCode || `R${String(legacy._id).slice(-5)}`,
+      )
+        .toUpperCase()
+        .slice(0, 30);
+      let code = codeBase;
+      if (await FeeProTransportRoute.findOne({ schoolId, code }).lean()) {
+        code = `${codeBase}-${String(legacy._id).slice(-4)}`.slice(0, 30);
+      }
+      route = await FeeProTransportRoute.create({
+        schoolId,
+        name: legacy.routeName || legacy.name || code,
+        code,
+        description: "Synced from Transport module",
+        active: legacy.status !== "Suspended",
+        legacyRouteId: legacy._id,
+      });
+    } else {
+      const name = legacy.routeName || legacy.name || route.name;
+      const active = legacy.status !== "Suspended";
+      if (route.name !== name || route.active !== active) {
+        route.name = name;
+        route.active = active;
+        await route.save();
+      }
+    }
+
+    const sequences = Array.isArray(legacy.stopSequences)
+      ? legacy.stopSequences
+      : [];
+    if (!sequences.length) continue;
+    const legacyStops = await TransportStop.find({
+      schoolId,
+      _id: { $in: sequences.map((item) => item.stop).filter(Boolean) },
+    })
+      .select("stopName pickupTime dropTime status")
+      .lean();
+    for (const sequence of sequences) {
+      const legacyStop = legacyStops.find(
+        (item) => String(item._id) === String(sequence.stop),
+      );
+      if (!legacyStop) continue;
+      let stop = await FeeProTransportStop.findOne({
+        schoolId,
+        routeId: route._id,
+        $or: [{ legacyStopId: legacyStop._id }, { name: legacyStop.stopName }],
+      });
+      if (!stop) {
+        stop = await FeeProTransportStop.create({
+          schoolId,
+          routeId: route._id,
+          name: legacyStop.stopName,
+          monthlyFeePaise: 0,
+          pickupTime: sequence.pickupTime || legacyStop.pickupTime || "",
+          dropTime: sequence.dropTime || legacyStop.dropTime || "",
+          active: legacyStop.status !== "Inactive",
+          legacyStopId: legacyStop._id,
+        });
+        continue;
+      }
+      const nameClash =
+        stop.name !== legacyStop.stopName &&
+        (await FeeProTransportStop.findOne({
+          schoolId,
+          routeId: route._id,
+          name: legacyStop.stopName,
+          _id: { $ne: stop._id },
+        }).lean());
+      if (!nameClash) stop.name = legacyStop.stopName;
+      stop.pickupTime = sequence.pickupTime || legacyStop.pickupTime || "";
+      stop.dropTime = sequence.dropTime || legacyStop.dropTime || "";
+      stop.active = legacyStop.status !== "Inactive";
+      stop.legacyStopId = stop.legacyStopId || legacyStop._id;
+      await stop.save();
+    }
+  }
+};
+
 export async function listTransportRoutes(req, query = {}) {
   const schoolId = schoolIdFromReq(req);
+  // Two-way requirement: entries/changes made in Transport & GPS Fleet appear
+  // here too. Rates stay Fee Pro-owned.
+  try {
+    await syncTransportFromOperational(schoolId);
+  } catch (error) {
+    console.error("[fee-pro-transport] sync from transport failed:", error?.message);
+  }
   const routeFilter = { schoolId };
   if (query.active !== undefined) routeFilter.active = toBool(query.active);
   const routes = await FeeProTransportRoute.find(routeFilter)
@@ -161,6 +342,7 @@ export async function createTransportRoute(req, body = {}) {
     createdBy: actorFromReq(req),
   });
   await audit(req, "transport_route_created", "FeeProTransportRoute", doc._id, doc.name);
+  await pushRouteToTransport(doc);
   return doc;
 }
 
@@ -187,6 +369,7 @@ export async function updateTransportRoute(req, id, body = {}) {
   doc.updatedBy = actorFromReq(req);
   await doc.save();
   await audit(req, "transport_route_updated", "FeeProTransportRoute", doc._id, doc.name);
+  await pushRouteToTransport(doc);
   return doc;
 }
 
@@ -405,6 +588,7 @@ export async function createTransportStop(req, body = {}) {
     reason: "Initial rate",
   });
   await audit(req, "transport_stop_created", "FeeProTransportStop", doc._id, `${route.name} · ${name}`);
+  await pushStopToTransport(doc, route);
   return doc;
 }
 
@@ -439,6 +623,8 @@ export async function updateTransportStop(req, id, body = {}) {
   doc.updatedBy = actorFromReq(req);
   await doc.save();
   await audit(req, "transport_stop_updated", "FeeProTransportStop", doc._id, doc.name);
+  const route = await FeeProTransportRoute.findById(doc.routeId).lean();
+  await pushStopToTransport(doc, route);
   return doc;
 }
 
