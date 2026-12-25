@@ -1523,7 +1523,7 @@ export async function setAdmissionFeeSetting(req, body = {}) {
 export async function getStructureForClass(req, query = {}) {
   const schoolId = schoolIdFromReq(req);
   const year = academicYearFromReq(req);
-  const classId = objectId(query.classId, "classId");
+  const classId = optionalObjectId(query.classId, "classId");
   const sectionId = optionalObjectId(query.sectionId, "sectionId");
   const studentId = optionalObjectId(query.studentId, "studentId");
   const base = { schoolId, academicYear: year, status: "Published" };
@@ -1538,7 +1538,7 @@ export async function getStructureForClass(req, query = {}) {
       .sort({ version: -1 })
       .lean();
   }
-  if (!structure && sectionId) {
+  if (!structure && sectionId && classId) {
     structure = await FeeProStructure.findOne({
       ...base,
       targetType: "section",
@@ -1548,20 +1548,11 @@ export async function getStructureForClass(req, query = {}) {
       .sort({ version: -1 })
       .lean();
   }
-  if (!structure) {
+  if (!structure && classId) {
     structure = await FeeProStructure.findOne({
       ...base,
       targetType: "class",
-      classIds: classId,
-    })
-      .sort({ version: -1 })
-      .lean();
-  }
-  if (!structure) {
-    structure = await FeeProStructure.findOne({
-      ...base,
-      targetType: "class",
-      classId,
+      $or: [{ classIds: classId }, { classId }],
     })
       .sort({ version: -1 })
       .lean();

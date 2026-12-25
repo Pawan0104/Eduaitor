@@ -1158,8 +1158,8 @@ export const createStudent = async (req, res) => {
       .lean();
     if (feeSource?.feeSettings?.useModifiedFeeForAdmission) {
       getStructureForClass(req, {
-        classId: student.classId,
-        sectionId: student.sectionId,
+        classId: student.classId?._id || student.classId,
+        sectionId: student.sectionId?._id || student.sectionId,
         studentId: student._id,
       })
         .then(async ({ structure }) => {
@@ -2116,8 +2116,8 @@ export const updateStudent = async (req, res) => {
       .lean();
     if (updateFeeSource?.feeSettings?.useModifiedFeeForAdmission) {
       getStructureForClass(req, {
-        classId: updatedStudent.classId,
-        sectionId: updatedStudent.sectionId,
+        classId: updatedStudent.classId?._id || updatedStudent.classId,
+        sectionId: updatedStudent.sectionId?._id || updatedStudent.sectionId,
         studentId: updatedStudent._id,
       })
         .then(async ({ structure }) => {

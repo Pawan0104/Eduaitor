@@ -53,6 +53,8 @@ export const feeNewApi = {
   getMeta: () => get("/meta"),
   updatePaymentModes: (paymentModes) =>
     put("/settings/payment-modes", { paymentModes }),
+  getLateFeePolicy: () => get("/late-fee-policy"),
+  updateLateFeePolicy: (payload) => put("/late-fee-policy", payload),
   seedDemoData: () => post("/demo/seed"),
 
   listCategories: () => get("/categories"),
