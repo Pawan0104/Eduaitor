@@ -14,6 +14,7 @@ import {
   concessionsList,
   concessionsReview,
   dashboard,
+  structuresDelete,
   headsCreate,
   headsDelete,
   headsList,
@@ -21,6 +22,7 @@ import {
   installmentsList,
   ledgerList,
   meta,
+  structuresReactivate,
   receiptsGet,
   refundsCreate,
   refundsList,
@@ -56,6 +58,8 @@ router.post("/structures", structuresCreate);
 router.put("/structures/:id", structuresUpdate);
 router.post("/structures/:id/publish", structuresPublish);
 router.post("/structures/:id/archive", structuresArchive);
+router.post("/structures/:id/reactivate", structuresReactivate);
+router.delete("/structures/:id", structuresDelete);
 
 router.post("/assignments/assign", assignmentsAssign);
 router.get("/assignments", assignmentsList);

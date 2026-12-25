@@ -208,19 +208,40 @@ export async function getMeta(req) {
   const year = academicYearFromReq(req);
   const [heads, classes, structures, sections] = await Promise.all([
     FeeProHead.find({ schoolId, active: true }).sort({ name: 1 }).lean(),
-    Class.find({ schoolId }).sort({ name: 1 }).select("name sections").lean(),
+    Class.find({ schoolId }).sort({ name: 1 }).select("name details").lean(),
     FeeProStructure.find({ schoolId, academicYear: year, status: "Published" })
       .sort({ createdAt: -1 })
       .lean(),
-    Section.find({ schoolId }).sort({ name: 1 }).select("name classId").lean(),
+    Section.find({ schoolId }).sort({ name: 1 }).select("name").lean(),
   ]);
+  // Sections are school-wide documents; their class links live in
+  // Class.details[].sectionId, so expose the resolved class mapping.
+  const sectionClassMap = new Map();
+  for (const klass of classes) {
+    for (const detail of klass.details || []) {
+      const sectionId = String(detail.sectionId?._id || detail.sectionId || "");
+      if (!sectionId) continue;
+      if (!sectionClassMap.has(sectionId)) sectionClassMap.set(sectionId, []);
+      sectionClassMap
+        .get(sectionId)
+        .push({ classId: String(klass._id), className: klass.name });
+    }
+  }
+  const mappedSections = sections.map((section) => {
+    const links = sectionClassMap.get(String(section._id)) || [];
+    return {
+      ...section,
+      classIds: links.map((link) => link.classId),
+      classNames: links.map((link) => link.className),
+    };
+  });
   const students = await Student.find({ schoolId, isActive: { $ne: false } })
     .sort({ firstName: 1 })
     .select("firstName lastName studentId classId sectionId fatherMobile")
     .populate("classId", "name")
     .populate("sectionId", "name")
     .lean();
-  return { academicYear: year, heads, classes, sections, structures, students };
+  return { academicYear: year, heads, classes, sections: mappedSections, structures, students };
 }
 
 export async function getDashboard(req) {
@@ -552,6 +573,37 @@ export async function archiveStructure(req, id) {
   await closeAssignmentsForStructure(req, doc._id, "Fee structure archived");
   await audit(req, "structure_archived", "FeeProStructure", doc._id, doc.name);
   return doc;
+}
+
+/** Bring an archived structure back as an editable draft. */
+export async function reactivateStructure(req, id) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeProStructure.findOne({ _id: objectId(id, "structureId"), schoolId });
+  if (!doc) throw notFound("Fee structure not found");
+  if (doc.status !== "Archived") {
+    throw conflict("Only archived fee structures can be reactivated");
+  }
+  doc.status = "Draft";
+  await doc.save();
+  await audit(req, "structure_reactivated", "FeeProStructure", doc._id, doc.name);
+  return doc;
+}
+
+/** Hard delete is only allowed for unused drafts/archived structures. */
+export async function deleteStructure(req, id) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeProStructure.findOne({ _id: objectId(id, "structureId"), schoolId });
+  if (!doc) throw notFound("Fee structure not found");
+  if (doc.status === "Published") {
+    throw conflict("Published fee structures cannot be deleted. Archive it first.");
+  }
+  const assignmentCount = await FeeProAssignment.countDocuments({ schoolId, structureId: doc._id });
+  if (assignmentCount > 0) {
+    throw conflict("This fee structure has student assignments. Archive it instead of deleting.");
+  }
+  await doc.deleteOne();
+  await audit(req, "structure_deleted", "FeeProStructure", doc._id, doc.name);
+  return { deleted: true };
 }
 
 /* ── Assignment + installments ──────────────────────────────────────── */

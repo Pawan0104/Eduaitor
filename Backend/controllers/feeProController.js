@@ -13,6 +13,7 @@ import {
   createRefund,
   createStructure,
   deleteHead,
+  deleteStructure,
   getDashboard,
   getLedger,
   getMeta,
@@ -27,6 +28,7 @@ import {
   listStructures,
   listTransactions,
   publishStructure,
+  reactivateStructure,
   reviewConcession,
   reviewRefund,
   updateHead,
@@ -64,6 +66,8 @@ export const structuresCreate = asyncHandler(async (req, res) => ok(res, await c
 export const structuresUpdate = asyncHandler(async (req, res) => ok(res, await updateStructure(req, req.params.id, req.body || {}), "Fee structure updated"));
 export const structuresPublish = asyncHandler(async (req, res) => ok(res, await publishStructure(req, req.params.id), "Fee structure published"));
 export const structuresArchive = asyncHandler(async (req, res) => ok(res, await archiveStructure(req, req.params.id), "Fee structure archived"));
+export const structuresReactivate = asyncHandler(async (req, res) => ok(res, await reactivateStructure(req, req.params.id), "Fee structure reactivated as draft"));
+export const structuresDelete = asyncHandler(async (req, res) => ok(res, await deleteStructure(req, req.params.id), "Fee structure deleted"));
 
 export const assignmentsAssign = asyncHandler(async (req, res) => ok(res, await assignStudents(req, req.body || {}), "Fees assigned"));
 export const assignmentsList = asyncHandler(async (req, res) => ok(res, await listAssignments(req, req.query)));

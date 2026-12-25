@@ -338,20 +338,27 @@ function StructuresTab({ meta }) {
 
   const totalPaise = form.lines.reduce((sum, line) => sum + toPaise(line.amountRupees), 0);
   const selectedClassSet = new Set(form.classIds);
-  const classSections = sections.filter(
-    (section) => !form.classIds.length || selectedClassSet.has(idOf(section.classId)),
-  );
+  const classSections = sections.filter((section) => {
+    if (!form.classIds.length) return true;
+    const ids = Array.isArray(section.classIds)
+      ? section.classIds.map(String)
+      : section.classId
+        ? [String(section.classId)]
+        : [];
+    return ids.some((id) => selectedClassSet.has(id));
+  });
   const filteredStudents = useMemo(() => {
     const term = studentQuery.trim().toLowerCase();
-    const list = term
-      ? students.filter((row) =>
-          [studentName(row), row.studentId, row.fatherMobile, row.classId?.name]
-            .filter(Boolean)
-            .some((value) => String(value).toLowerCase().includes(term)),
-        )
-      : students;
+    const classSet = new Set(form.classIds);
+    const list = students.filter((row) => {
+      if (classSet.size && !classSet.has(idOf(row.classId))) return false;
+      if (!term) return true;
+      return [studentName(row), row.studentId, row.fatherMobile, row.classId?.name]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(term));
+    });
     return list.slice(0, 300);
-  }, [students, studentQuery]);
+  }, [students, studentQuery, form.classIds]);
   const multiSelectValues = (event) =>
     [...event.target.selectedOptions].map((option) => option.value);
 
@@ -457,9 +464,26 @@ function StructuresTab({ meta }) {
   };
 
   const action = async (row, kind) => {
+    if (kind === "delete") {
+      if (!window.confirm(`Delete fee structure "${row.name}"? This cannot be undone.`)) return;
+      try {
+        await request("delete", `/structures/${idOf(row)}`);
+        toast.success("Fee structure deleted");
+        await load();
+      } catch (error) {
+        toast.error(error.message);
+      }
+      return;
+    }
     try {
       await request("post", `/structures/${idOf(row)}/${kind}`);
-      toast.success(kind === "publish" ? "Structure published" : "Structure archived");
+      toast.success(
+        kind === "publish"
+          ? "Structure published"
+          : kind === "archive"
+            ? "Structure archived"
+            : "Structure reactivated as draft",
+      );
       await load();
     } catch (error) {
       toast.error(error.message);
@@ -526,7 +550,13 @@ function StructuresTab({ meta }) {
                       classIds,
                       sectionIds: form.sectionIds.filter((id) => {
                         const section = sections.find((row) => idOf(row) === id);
-                        return !classIds.length || classIds.includes(idOf(section?.classId));
+                        if (!classIds.length) return true;
+                        const ids = Array.isArray(section?.classIds)
+                          ? section.classIds.map(String)
+                          : section?.classId
+                            ? [String(section.classId)]
+                            : [];
+                        return ids.some((sid) => classIds.includes(sid));
                       }),
                     });
                   }}
@@ -546,7 +576,12 @@ function StructuresTab({ meta }) {
                 >
                   {classSections.map((item) => (
                     <option key={idOf(item)} value={idOf(item)}>
-                      {classes.find((row) => idOf(row) === idOf(item.classId))?.name || "Class"} – {item.name}
+                      {item.name}
+                      {item.classNames?.length > 1
+                        ? ` · shared by ${item.classNames.length} classes`
+                        : item.classNames?.length === 1
+                          ? ` · ${item.classNames[0]}`
+                          : ""}
                     </option>
                   ))}
                 </select>
@@ -555,25 +590,40 @@ function StructuresTab({ meta }) {
           )}
 
           {form.targetType === "student" && (
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Field label="Search students">
-                <input className={fieldClass} value={studentQuery} onChange={(e) => setStudentQuery(e.target.value)} placeholder="Name, admission no, mobile…" />
-              </Field>
-              <Field label={`Students (${form.studentIds.length} selected)`}>
+            <div className="space-y-2">
+              <Field label="Filter classes (optional)">
                 <select
                   multiple
-                  size={6}
+                  size={5}
                   className={fieldClass}
-                  value={form.studentIds}
-                  onChange={(e) => setForm({ ...form, studentIds: multiSelectValues(e) })}
+                  value={form.classIds}
+                  onChange={(e) => setForm({ ...form, classIds: multiSelectValues(e) })}
                 >
-                  {filteredStudents.map((item) => (
-                    <option key={idOf(item)} value={idOf(item)}>
-                      {studentName(item)} ({item.studentId || "—"}) · {item.classId?.name || "—"}
-                    </option>
+                  {classes.map((item) => (
+                    <option key={idOf(item)} value={idOf(item)}>{item.name}</option>
                   ))}
                 </select>
               </Field>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Field label="Search students">
+                  <input className={fieldClass} value={studentQuery} onChange={(e) => setStudentQuery(e.target.value)} placeholder="Name, admission no, mobile…" />
+                </Field>
+                <Field label={`Students (${form.studentIds.length} selected)`}>
+                  <select
+                    multiple
+                    size={6}
+                    className={fieldClass}
+                    value={form.studentIds}
+                    onChange={(e) => setForm({ ...form, studentIds: multiSelectValues(e) })}
+                  >
+                    {filteredStudents.map((item) => (
+                      <option key={idOf(item)} value={idOf(item)}>
+                        {studentName(item)} ({item.studentId || "—"}) · {item.classId?.name || "—"}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
             </div>
           )}
 
@@ -639,6 +689,8 @@ function StructuresTab({ meta }) {
                 <div className="flex gap-1">
                   {row.status === "Draft" && <Button onClick={() => action(row, "publish")}>Publish</Button>}
                   {row.status === "Published" && <Button variant="danger" onClick={() => action(row, "archive")}>Archive</Button>}
+                  {row.status === "Archived" && <Button onClick={() => action(row, "reactivate")}>Reactivate</Button>}
+                  {row.status !== "Published" && <Button variant="danger" onClick={() => action(row, "delete")}>Delete</Button>}
                 </div>
               </td>
             </tr>
