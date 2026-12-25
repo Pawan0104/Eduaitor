@@ -103,7 +103,7 @@ const AddSchool = () => {
     }
   };
 
-  /* HANDLERS */
+    /* HANDLERS */
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     const nextValue = type === "checkbox" ? checked : value;
@@ -120,16 +120,21 @@ const AddSchool = () => {
       setForm(nextForm);
       setFieldErrors((prev) => ({
         ...prev,
-        school_name: getFieldError("school_name", nextValue, nextForm),
-        slug: getFieldError("slug", generatedSlug, nextForm),
+        school_name: getFieldError("school_name", nextValue),
+        slug: getFieldError("slug", generatedSlug),
       }));
       return;
     }
 
     nextForm = { ...form, [name]: nextValue };
     setForm(nextForm);
-    const msg = getFieldError(name, nextValue, nextForm);
-    setFieldErrors((prev) => ({ ...prev, [name]: msg }));
+    setFieldErrors((prev) => ({ ...prev, [name]: getFieldError(name, nextValue) }));
+  };
+
+  const handleBlur = (e) => {
+    const { name, value } = e.target || {};
+    if (!name) return;
+    setFieldErrors((prev) => ({ ...prev, [name]: getFieldError(name, value) }));
   };
 
   // toggle a module checkbox
@@ -331,7 +336,7 @@ const AddSchool = () => {
                 name="school_name"
                 placeholder="e.g. Oakridge International School"
                 value={form.school_name}
-                onChange={handleChange}
+                onChange={handleChange} onBlur={handleBlur}
                 error={fieldErrors.school_name}
                 required
               />
@@ -342,7 +347,7 @@ const AddSchool = () => {
                 name="slug"
                 placeholder="e.g. oakridge-intl"
                 value={form.slug}
-                onChange={handleChange}
+                onChange={handleChange} onBlur={handleBlur}
                 error={fieldErrors.slug}
                 required
               />
@@ -355,7 +360,7 @@ const AddSchool = () => {
                 <select
                   name="subscription_plan"
                   value={form.subscription_plan}
-                  onChange={handleChange}
+                  onChange={handleChange} onBlur={handleBlur}
                   className={`w-full border rounded-lg px-3 py-2 text-sm bg-[rgb(var(--surface))] text-[rgb(var(--text))] focus:outline-none focus:ring-2 transition ${fieldErrors.subscription_plan ? "border-red-400 ring-1 ring-red-200" : "border-gray-300"}`}
                 >
                   <option value="">Select Plan (optional)</option>
@@ -374,14 +379,14 @@ const AddSchool = () => {
                 label="Start Date"
                 name="start_date"
                 value={form.start_date}
-                onChange={handleChange}
+                onChange={handleChange} onBlur={handleBlur}
               />
               <Input
                 type="date"
                 label="End Date"
                 name="end_date"
                 value={form.end_date}
-                onChange={handleChange}
+                onChange={handleChange} onBlur={handleBlur}
               />
 
               {/* CONTACT */}
@@ -391,7 +396,7 @@ const AddSchool = () => {
                 name="contact_email"
                 placeholder="contact@school.edu"
                 value={form.contact_email}
-                onChange={handleChange}
+                onChange={handleChange} onBlur={handleBlur}
                 error={fieldErrors.contact_email}
                 required
               />
@@ -400,7 +405,7 @@ const AddSchool = () => {
                 name="contact_phone"
                 placeholder="+91 98765 43210"
                 value={form.contact_phone}
-                onChange={handleChange}
+                onChange={handleChange} onBlur={handleBlur}
                 error={fieldErrors.contact_phone}
                 required
               />
@@ -414,7 +419,7 @@ const AddSchool = () => {
                   name="address"
                   placeholder="123 Education Lane, Learning City"
                   value={form.address}
-                  onChange={handleChange}
+                  onChange={handleChange} onBlur={handleBlur}
                   className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm min-h-[90px] focus:outline-none focus:ring-2 transition"
                 />
               </div>
@@ -543,7 +548,7 @@ const AddSchool = () => {
                 name="admin_name"
                 placeholder="Full Name"
                 value={form.admin_name}
-                onChange={handleChange}
+                onChange={handleChange} onBlur={handleBlur}
                 error={fieldErrors.admin_name}
                 required
               />
@@ -553,7 +558,7 @@ const AddSchool = () => {
                 name="admin_email"
                 placeholder="admin@school.edu"
                 value={form.admin_email}
-                onChange={handleChange}
+                onChange={handleChange} onBlur={handleBlur}
                 error={fieldErrors.admin_email}
                 required
               />
@@ -563,7 +568,7 @@ const AddSchool = () => {
                 name="admin_password"
                 placeholder="••••••••"
                 value={form.admin_password}
-                onChange={handleChange}
+                onChange={handleChange} onBlur={handleBlur}
                 error={fieldErrors.admin_password}
                 required
               />
@@ -575,7 +580,7 @@ const AddSchool = () => {
                 <select
                   name="status"
                   value={form.status}
-                  onChange={handleChange}
+                  onChange={handleChange} onBlur={handleBlur}
                   className="w-full border border-gray-300 rounded-lg px-3
                     bg-[rgb(var(--surface))] text-[rgb(var(--text))]
                     py-2 text-sm focus:outline-none focus:ring-2 transition"
@@ -591,7 +596,7 @@ const AddSchool = () => {
                     type="checkbox"
                     name="entranceExamEnabled"
                     checked={form.entranceExamEnabled}
-                    onChange={handleChange}
+                    onChange={handleChange} onBlur={handleBlur}
                     className="mt-0.5 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                   />
                   <span>
@@ -655,7 +660,7 @@ const AddSchool = () => {
   );
 };
 
-const Input = ({ label, type = "text", placeholder, required = false, error, ...props }) => (
+const Input = ({ label, type = "text", placeholder, required = false, error, onBlur, ...props }) => (
   <div>
     <label className="text-sm font-medium text-[rgb(var(--text))] mb-1 block">
       {label} {required && <span className="text-red-500">*</span>}
@@ -663,7 +668,9 @@ const Input = ({ label, type = "text", placeholder, required = false, error, ...
     <input
       type={type}
       placeholder={placeholder}
+      onBlur={onBlur}
       {...props}
+      aria-invalid={Boolean(error)}
       className={`w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 transition ${error ? "border-red-400 ring-1 ring-red-200" : "border-gray-300"}`}
     />
     {error && <p className="mt-1 text-xs text-red-500">{error}</p>}
