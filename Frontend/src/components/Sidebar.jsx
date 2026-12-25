@@ -120,6 +120,7 @@ const MENU_ICONS = {
   "Fee History": Receipt,
   "Fee Management": Wallet,
   "Fee Management (New)": Wallet,
+  "Modified Fee Management": Wallet,
   "Fee MIS Overview": ChartNoAxesCombined,
   "Fee Payment": Receipt,
   "Fee Reports": FileBarChart,
@@ -372,6 +373,7 @@ const ITEM_GROUP_KEYS = {
   // Finance & Office
   "Fee Management": "finance",
   "Fee Management (New)": "finance",
+  "Modified Fee Management": "finance",
   "Certificates & TC": "finance",
   "Student Documents": "finance",
   Fees: "finance",
@@ -643,6 +645,9 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     return subscribedModules.includes(moduleKey);
   };
 
+  // Parent/student portal: don't show locked modules at all.
+  const hideLockedForPortal = role === "student_admin";
+
   const hasLeaveRequest =
     !needsModuleCheck ||
     (activeRolePermissions
@@ -886,6 +891,12 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       module: "fees",
       group: "finance",
       testId: "sidebar-nav-module_fee_management",
+    },
+    {
+      name: "Modified Fee Management",
+      path: "/school/modified-fee-management?tab=overview",
+      module: "fees",
+      group: "finance",
     },
     {
       name: "School Commerce",
@@ -1318,6 +1329,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       module: "fees",
       children: [
         { name: "Fee Management", path: "/staff/fee-management-new?tab=overview" },
+        { name: "Modified Fee Management", path: "/staff/modified-fee-management?tab=overview" },
         { name: "Collect Fee", path: "/staff/fee-management-new?tab=collection&screen=collect" },
         { name: "Fee History", path: "/staff/fee-management-new?tab=collection&screen=payments" },
         { name: "Financial Reports", path: "/staff/fee-management-new?tab=reports" },
@@ -1577,6 +1589,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
   /** Renders one main menu item; submenus are collapsed until opened. */
   const renderMenuItem = (item, index) => {
     const isSubscribed = hasModule(item.module);
+    if (hideLockedForPortal && !isSubscribed) return null;
     const isParentActive = item.children?.some(
       (c) => location.pathname === routePathOnly(c.path),
     );
