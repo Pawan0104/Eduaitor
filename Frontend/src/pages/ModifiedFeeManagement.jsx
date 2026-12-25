@@ -475,7 +475,7 @@ function DashboardTab({ meta }) {
                             ) : (
                               "—"
                             )
-                          ) : /_paise$/i.test(key) || key === "amountPaise" ? (
+                          ) : /paise$/i.test(key) ? (
                             inr(row[key])
                           ) : key === "dueDate" || key === "paymentDate" || key === "oldestDue" ? (
                             shortDate(row[key])
@@ -2860,9 +2860,11 @@ function ReportsTab({ meta }) {
                 <td key={key} className="px-3 py-2">
                   {key === "studentId"
                     ? studentText(meta, row[key])
-                    : /_paise$/i.test(key) || key === "amountPaise"
+                    : /paise$/i.test(key)
                       ? inr(row[key])
-                      : String(row[key] ?? "—")}
+                      : key.toLowerCase().includes("date")
+                        ? shortDate(row[key])
+                        : String(row[key] ?? "—") || "—"}
                 </td>
               ))}
             </tr>
