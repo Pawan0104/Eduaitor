@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { FaLock, FaEye, FaEyeSlash } from "react-icons/fa";
 import axios from "axios";
 import { toast } from "react-toastify";
+import { applyApiError } from "../utils/formErrors";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -14,25 +15,24 @@ export default function ChangePassword() {
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
 
   const navigate = useNavigate();
-  const isMobile = window.innerWidth <= 768;
 
-  const handleChange = (e) =>
+  const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value });
+    if (fieldErrors[e.target.name]) {
+      setFieldErrors((p) => ({ ...p, [e.target.name]: "" }));
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-
-    if (form.newPassword.length < 6) {
-      toast.error("Password must be at least 6 characters.");
-      return;
-    }
-
-    if (form.newPassword !== form.confirmPassword) {
-      toast.error("Passwords do not match.");
-      return;
-    }
+    const e2 = {};
+    if (form.newPassword.length < 6) e2.newPassword = "Password must be at least 6 characters.";
+    if (form.newPassword !== form.confirmPassword) e2.confirmPassword = "Passwords do not match.";
+    if (Object.keys(e2).length) { setFieldErrors(e2); return; }
+    setFieldErrors({});
 
     try {
       setLoading(true);
@@ -45,9 +45,10 @@ export default function ChangePassword() {
       toast.success("Password changed successfully! Please log in again.");
       navigate("/login");
     } catch (err) {
-      toast.error(
-        err?.response?.data?.message || "Failed to change password."
-      );
+      applyApiError(err, {
+        setFieldErrors,
+        fallback: "Failed to change password.",
+      });
     } finally {
       setLoading(false);
     }
@@ -70,43 +71,49 @@ export default function ChangePassword() {
 
         <form onSubmit={handleSubmit} className="space-y-5">
           {/* New Password */}
-          <div className="relative">
-            <FaLock className="absolute left-4 top-4 text-gray-400" />
-            <input
-              type={showNew ? "text" : "password"}
-              name="newPassword"
-              placeholder="New Password"
-              value={form.newPassword}
-              onChange={handleChange}
-              required
-              className="w-full pl-11 pr-10 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-400 outline-none"
-            />
-            <div
-              onClick={() => setShowNew(!showNew)}
-              className="absolute right-4 top-4 cursor-pointer text-gray-400"
-            >
-              {showNew ? <FaEyeSlash /> : <FaEye />}
+          <div>
+            <div className="relative">
+              <FaLock className="absolute left-4 top-4 text-gray-400" />
+              <input
+                type={showNew ? "text" : "password"}
+                name="newPassword"
+                placeholder="New Password"
+                value={form.newPassword}
+                onChange={handleChange}
+                required
+                className={`w-full pl-11 pr-10 py-3 rounded-xl border focus:ring-2 focus:ring-indigo-400 outline-none ${fieldErrors.newPassword ? "border-red-400" : "border-gray-200"}`}
+              />
+              <div
+                onClick={() => setShowNew(!showNew)}
+                className="absolute right-4 top-4 cursor-pointer text-gray-400"
+              >
+                {showNew ? <FaEyeSlash /> : <FaEye />}
+              </div>
             </div>
+            {fieldErrors.newPassword && <p className="mt-1 text-xs text-red-500">{fieldErrors.newPassword}</p>}
           </div>
 
           {/* Confirm Password */}
-          <div className="relative">
-            <FaLock className="absolute left-4 top-4 text-gray-400" />
-            <input
-              type={showConfirm ? "text" : "password"}
-              name="confirmPassword"
-              placeholder="Confirm New Password"
-              value={form.confirmPassword}
-              onChange={handleChange}
-              required
-              className="w-full pl-11 pr-10 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-400 outline-none"
-            />
-            <div
-              onClick={() => setShowConfirm(!showConfirm)}
-              className="absolute right-4 top-4 cursor-pointer text-gray-400"
-            >
-              {showConfirm ? <FaEyeSlash /> : <FaEye />}
+          <div>
+            <div className="relative">
+              <FaLock className="absolute left-4 top-4 text-gray-400" />
+              <input
+                type={showConfirm ? "text" : "password"}
+                name="confirmPassword"
+                placeholder="Confirm New Password"
+                value={form.confirmPassword}
+                onChange={handleChange}
+                required
+                className={`w-full pl-11 pr-10 py-3 rounded-xl border focus:ring-2 focus:ring-indigo-400 outline-none ${fieldErrors.confirmPassword ? "border-red-400" : "border-gray-200"}`}
+              />
+              <div
+                onClick={() => setShowConfirm(!showConfirm)}
+                className="absolute right-4 top-4 cursor-pointer text-gray-400"
+              >
+                {showConfirm ? <FaEyeSlash /> : <FaEye />}
+              </div>
             </div>
+            {fieldErrors.confirmPassword && <p className="mt-1 text-xs text-red-500">{fieldErrors.confirmPassword}</p>}
           </div>
 
           {/* Submit */}

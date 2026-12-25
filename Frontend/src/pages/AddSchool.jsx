@@ -6,6 +6,7 @@ import { MODULES, MODULE_KEYS } from "../constants/module.js";
 import api from "../config/axios";
 import LoadingSpinner from "../components/LoadingSpinner";
 import SchoolDataImport from "../components/SchoolDataImport";
+import { applyApiError } from "../utils/formErrors";
 
 const AddSchool = () => {
   const navigate = useNavigate();
@@ -120,20 +121,21 @@ const AddSchool = () => {
 
   /* VALIDATE */
   const validate = () => {
-    if (!form.school_name.trim()) return "School name is required";
-    if (!form.slug.trim())        return "Slug is required";
-    if (!form.subscription_plan)  return "Subscription plan is required";
-    if (!form.contact_email)      return "Contact email is required";
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(form.contact_email).trim()))
-      return "Enter a valid contact email";
-    if (!form.contact_phone)      return "Contact phone is required";
-    if (!form.admin_name.trim())  return "Admin name is required";
-    if (!form.admin_email)        return "Admin email is required";
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(form.admin_email).trim()))
-      return "Enter a valid admin email";
-    if (!isEdit && !form.admin_password) return "Admin password is required";
-    if (selectedModules.length === 0) return "Select at least one module";
-    return null;
+    const e = {};
+    if (!form.school_name.trim()) e.school_name = "School name is required";
+    if (!form.slug.trim())        e.slug = "Slug is required";
+    if (!form.subscription_plan)  e.subscription_plan = "Subscription plan is required";
+    if (!form.contact_email)      e.contact_email = "Contact email is required";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(form.contact_email).trim()))
+      e.contact_email = "Enter a valid contact email";
+    if (!form.contact_phone)      e.contact_phone = "Contact phone is required";
+    if (!form.admin_name.trim())  e.admin_name = "Admin name is required";
+    if (!form.admin_email)        e.admin_email = "Admin email is required";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(form.admin_email).trim()))
+      e.admin_email = "Enter a valid admin email";
+    if (!isEdit && !form.admin_password) e.admin_password = "Admin password is required";
+    if (selectedModules.length === 0) e._form = "Select at least one module";
+    return e;
   };
 
   /* LOAD SCHOOL FOR EDIT */
@@ -183,8 +185,12 @@ const AddSchool = () => {
   /* SUBMIT */
   const handleSubmit = async () => {
     setFieldErrors({});
-    const error = validate();
-    if (error) return toast.error(error);
+    const errors = validate();
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      if (errors._form) toast.error(errors._form);
+      return;
+    }
 
     try {
       setLoading(true);
@@ -226,11 +232,10 @@ const AddSchool = () => {
         navigate("/schools");
       }
     } catch (err) {
-      const data = err.response?.data;
-      const message =
-        data?.message || (isEdit ? "Error updating school" : "Error creating school");
-      if (data?.field) setFieldErrors({ [data.field]: message });
-      toast.error(message);
+      applyApiError(err, {
+        setFieldErrors,
+        fallback: isEdit ? "Error updating school" : "Error creating school",
+      });
     } finally {
       setLoading(false);
     }
