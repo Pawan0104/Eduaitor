@@ -1287,6 +1287,18 @@ export default function FeeManagementNew() {
     loadMeta();
   }, [loadMeta]);
 
+  // Background refresh: update dropdown data without toggling the full-page
+  // loading state, which used to unmount the open screen (and reset unsaved
+  // checkbox selections in Student Groups).
+  const refreshMeta = useCallback(async () => {
+    try {
+      const body = await feeNewApi.getMeta();
+      setMeta(normaliseMeta(body));
+    } catch {
+      // Keep the current meta when a silent refresh fails.
+    }
+  }, []);
+
   const session =
     sessionContext?.selectedName ||
     sessionContext?.activeName ||
@@ -1339,7 +1351,7 @@ export default function FeeManagementNew() {
       case "configuration":
         if (activeScreen === "heads") {
           return (
-            <FeeHeadsScreen meta={meta} refreshMeta={() => loadMeta(false)} />
+            <FeeHeadsScreen meta={meta} refreshMeta={refreshMeta} />
           );
         }
         if (activeScreen === "enrollments") {
@@ -1355,7 +1367,7 @@ export default function FeeManagementNew() {
             screen={activeScreen}
             meta={meta}
             session={session}
-            refreshMeta={() => loadMeta(false)}
+            refreshMeta={refreshMeta}
           />
         );
       case "student-fees":
@@ -1365,7 +1377,7 @@ export default function FeeManagementNew() {
           <FeeNewStudentGroups
             meta={meta}
             session={session}
-            refreshMeta={() => loadMeta(false)}
+            refreshMeta={refreshMeta}
           />
         );
       case "collection":
@@ -1376,7 +1388,7 @@ export default function FeeManagementNew() {
               screen={activeScreen}
               meta={meta}
               session={session}
-              onCollected={() => loadMeta(false)}
+              onCollected={refreshMeta}
             />
           </div>
         );
