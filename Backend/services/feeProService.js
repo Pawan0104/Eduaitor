@@ -21,6 +21,7 @@ import {
   FeeProLateFeePolicy,
   FeeProLedger,
   FeeProRefund,
+  FeeProSetting,
   FeeProStructure,
   FeeProTransaction,
 } from "../models/feeProModels.js";
@@ -185,6 +186,7 @@ const installmentOutstanding = (installment, asOf = new Date()) =>
         0,
         Number(installment.amountPaise || 0) -
           Number(installment.concessionPaise || 0) -
+          Number(installment.discountPaise || 0) -
           Number(installment.paidPaise || 0) +
           Number(installment.refundedPaise || 0),
       ) + lateFeeFor(installment, asOf);
@@ -804,12 +806,25 @@ export async function assignStudents(req, body = {}) {
       );
       return row;
     });
+    let discount = null;
+    if (Array.isArray(body.discountRuleIds) && body.discountRuleIds.length) {
+      try {
+        discount = await applyAdmissionDiscounts(
+          req,
+          assignment._id,
+          body.discountRuleIds,
+        );
+      } catch (discountError) {
+        discount = { error: discountError.message };
+      }
+    }
     results.push({
       studentId: student._id,
       name: studentLabel(student),
       admissionNumber: student.studentId || "",
       status: "assigned",
       assignmentId: assignment._id,
+      discount,
     });
   }
   await audit(req, "fees_assigned", "FeeProAssignment", null, `${results.filter((r) => r.status === "assigned").length} student(s) assigned`);
@@ -886,7 +901,34 @@ export async function collectFee(req, body = {}) {
   const paymentDate = body.paymentDate ? new Date(body.paymentDate) : new Date();
   if (Number.isNaN(paymentDate.getTime())) throw badRequest("Invalid payment date");
 
+  const discountRuleIds = Array.isArray(body.discountRuleIds)
+    ? body.discountRuleIds.map((value) => String(value)).filter(Boolean)
+    : [];
+  let ruleQuote = null;
+  if (discountRuleIds.length) {
+    ruleQuote = await quoteDiscounts(req, {
+      studentId,
+      applicationType: "payment",
+      ruleIds: discountRuleIds,
+      installmentIds: Array.isArray(body.installmentIds)
+        ? body.installmentIds
+        : undefined,
+    });
+    if ((ruleQuote.lines || []).some((line) => line.requiresApproval)) {
+      throw badRequest("One or more selected discounts need admin approval before collection");
+    }
+  }
+
   return withTransaction(async (session) => {
+    let ruleDiscountPaise = 0;
+    if (ruleQuote) {
+      const applied = await applyDiscountLines(req, ruleQuote, {
+        applicationType: "payment",
+        studentId,
+        session,
+      });
+      ruleDiscountPaise = applied.appliedPaise;
+    }
     const installments = await FeeProInstallment.find({
       schoolId,
       academicYear: year,
@@ -916,6 +958,7 @@ export async function collectFee(req, body = {}) {
         0,
         Number(installment.amountPaise || 0) -
           Number(installment.concessionPaise || 0) -
+          Number(installment.discountPaise || 0) -
           Number(installment.paidPaise || 0),
       );
       const baseApplied = Math.min(applied, baseOutstanding);
@@ -957,6 +1000,10 @@ export async function collectFee(req, body = {}) {
       studentId,
       receiptNo,
       amountPaise: requestedAmount,
+      discountPaise: ruleDiscountPaise,
+      discountNote: ruleQuote
+        ? [...new Set(ruleQuote.lines.map((line) => line.ruleName))].join(", ")
+        : "",
       advancePaise,
       mode,
       referenceNo,
@@ -1442,6 +1489,39 @@ export async function getReport(req, query = {}) {
   if (type === "advance") {
     const rows = await FeeProTransaction.find({ schoolId, academicYear: year, advancePaise: { $gt: 0 } }).lean();
     return { type, rows, totalPaise: rows.reduce((sum, row) => sum + Number(row.advancePaise || 0), 0) };
+  }
+
+  if (type === "discount") {
+    const applications = await FeeProDiscountApplication.find({ schoolId, academicYear: year }).lean();
+    const rules = await FeeProDiscountRule.find({
+      schoolId,
+      _id: { $in: applications.map((row) => row.ruleId) },
+    })
+      .select("name")
+      .lean();
+    const ruleName = new Map(rules.map((rule) => [String(rule._id), rule.name]));
+    const grouped = new Map();
+    for (const application of applications) {
+      const key = `${String(application.ruleId)}|${application.status}`;
+      const current = grouped.get(key) || {
+        ruleName: ruleName.get(String(application.ruleId)) || "Discount",
+        applicationType: application.applicationType,
+        status: application.status,
+        count: 0,
+        discountPaise: 0,
+      };
+      current.count += 1;
+      current.discountPaise += Number(application.discountPaise || 0);
+      grouped.set(key, current);
+    }
+    return {
+      type,
+      rows: [...grouped.values()],
+      totalPaise: applications.reduce(
+        (sum, application) => sum + Number(application.discountPaise || 0),
+        0,
+      ),
+    };
   }
 
   throw badRequest("Unknown report type");
@@ -1989,6 +2069,7 @@ export async function quoteDiscounts(req, body = {}) {
     .select("name serviceType")
     .lean();
   const headById = new Map(heads.map((head) => [String(head._id), head]));
+  const discountSetting = await FeeProSetting.findOne({ schoolId }).lean();
   const now = new Date();
   const lines = [];
   let totalEligiblePaise = 0;
@@ -2004,12 +2085,23 @@ export async function quoteDiscounts(req, body = {}) {
       0,
       Number(installment.amountPaise || 0) -
         Number(installment.concessionPaise || 0) -
+        Number(installment.discountPaise || 0) -
         Number(installment.paidPaise || 0) +
         Number(installment.refundedPaise || 0),
     );
     if (base <= 0) continue;
     const original = base;
     let applied = 0;
+    const fixedCap = Number(discountSetting?.maxCombinedDiscountPaise || 0);
+    const percentCap =
+      Number(discountSetting?.maxCombinedDiscountBasisPoints || 0) > 0
+        ? Math.round(
+            (original * Number(discountSetting.maxCombinedDiscountBasisPoints)) /
+              10000,
+          )
+        : 0;
+    const caps = [fixedCap, percentCap].filter((value) => value > 0);
+    const maxForInstallment = caps.length ? Math.min(...caps) : 0;
     for (const rule of rules) {
       if (base <= 0) break;
       if (rule.applicationLocation !== "both" && rule.applicationLocation !== applicationType) continue;
@@ -2046,6 +2138,9 @@ export async function quoteDiscounts(req, body = {}) {
           ? Math.round((base * Number(rule.percentageBasisPoints || 0)) / 10000)
           : Number(rule.fixedPaise || 0);
       if (Number(rule.maxDiscountPaise) > 0) amount = Math.min(amount, Number(rule.maxDiscountPaise));
+      if (maxForInstallment > 0) {
+        amount = Math.min(amount, Math.max(0, maxForInstallment - applied));
+      }
       amount = Math.min(amount, base);
       if (amount <= 0) continue;
 
@@ -2137,4 +2232,178 @@ export async function reviewDiscountApplication(req, id, body = {}) {
   await doc.save();
   await audit(req, action === "reject" ? "discount_rejected" : "discount_approved", "FeeProDiscountApplication", doc._id, doc.reason);
   return doc;
+}
+
+/* ── Discount application & settings ───────────────────────────── */
+export async function getDiscountSettings(req) {
+  const schoolId = schoolIdFromReq(req);
+  const doc = await FeeProSetting.findOne({ schoolId }).lean();
+  return {
+    maxCombinedDiscountPaise: Number(doc?.maxCombinedDiscountPaise || 0),
+    maxCombinedDiscountBasisPoints: Number(
+      doc?.maxCombinedDiscountBasisPoints || 0,
+    ),
+  };
+}
+
+export async function setDiscountSettings(req, body = {}) {
+  if (req?.user?.role !== "school_admin") {
+    throw forbidden("Only the school admin can change discount limits");
+  }
+  const schoolId = schoolIdFromReq(req);
+  const maxCombinedDiscountPaise = money(
+    body.maxCombinedDiscountPaise ?? 0,
+    "maximum combined discount",
+  );
+  const maxCombinedDiscountBasisPoints = Math.max(
+    0,
+    Math.min(10000, Math.round(Number(body.maxCombinedDiscountBasisPoints) || 0)),
+  );
+  const doc = await FeeProSetting.findOneAndUpdate(
+    { schoolId },
+    {
+      $set: {
+        maxCombinedDiscountPaise,
+        maxCombinedDiscountBasisPoints,
+        updatedBy: actorFromReq(req),
+      },
+    },
+    { new: true, upsert: true, setDefaultsOnInsert: true },
+  );
+  await audit(req, "discount_settings_updated", "FeeProSetting", doc._id, `${maxCombinedDiscountPaise} paise / ${maxCombinedDiscountBasisPoints} bp`);
+  return doc;
+}
+
+/**
+ * Persist a quote: apply auto-approved lines to the installments and record
+ * every line as an application (applied or pending approval).
+ */
+async function applyDiscountLines(req, quote, context = {}) {
+  const schoolId = schoolIdFromReq(req);
+  const lines = (quote?.lines || []).filter((line) => !line.requiresApproval);
+  const pending = (quote?.lines || []).filter((line) => line.requiresApproval);
+  const actor = actorFromReq(req);
+  const sessionOpts = context.session ? { session: context.session } : undefined;
+  let appliedPaise = 0;
+  const ledgerRows = [];
+
+  for (const line of lines) {
+    const current = await FeeProInstallment.findOne({
+      _id: line.installmentId,
+      schoolId,
+    });
+    if (!current) continue;
+    const updated = await FeeProInstallment.findOneAndUpdate(
+      { _id: current._id, schoolId, discountPaise: current.discountPaise },
+      { $inc: { discountPaise: line.discountPaise } },
+      { new: true, ...(context.session ? { session: context.session } : {}) },
+    );
+    if (!updated) throw conflict("Installment discount changed; refresh and retry");
+    updated.status = statusFor(updated);
+    await updated.save(sessionOpts);
+    appliedPaise += line.discountPaise;
+    ledgerRows.push({
+      schoolId,
+      academicYear: updated.academicYear,
+      studentId: updated.studentId,
+      entryDate: new Date(),
+      kind: "concession",
+      refType: "discount",
+      refId: line.ruleId,
+      creditPaise: line.discountPaise,
+      note: `Discount: ${line.ruleName}`,
+    });
+    await FeeProDiscountApplication.create(
+      [
+        {
+          schoolId,
+          academicYear: updated.academicYear,
+          ruleId: line.ruleId,
+          studentId: updated.studentId,
+          applicationType: context.applicationType,
+          installmentId: updated._id,
+          assignmentId: context.assignmentId || null,
+          transactionId: context.transactionId || null,
+          headId: line.headId,
+          headName: line.headName,
+          originalPaise: line.basePaise,
+          eligiblePaise: line.basePaise,
+          discountPaise: line.discountPaise,
+          finalPaise: line.finalPaise,
+          status: "applied",
+          reason: "Discount applied",
+          appliedBy: actor,
+          approvedBy: actor,
+          approvedAt: new Date(),
+        },
+      ],
+      sessionOpts,
+    );
+  }
+
+  for (const line of pending) {
+    await FeeProDiscountApplication.create(
+      [
+        {
+          schoolId,
+          academicYear: academicYearFromReq(req),
+          ruleId: line.ruleId,
+          studentId: line.installmentStudentId || context.studentId,
+          applicationType: context.applicationType,
+          installmentId: line.installmentId,
+          assignmentId: context.assignmentId || null,
+          headId: line.headId,
+          headName: line.headName,
+          originalPaise: line.basePaise,
+          eligiblePaise: line.basePaise,
+          discountPaise: line.discountPaise,
+          finalPaise: line.finalPaise,
+          status: "pending",
+          reason: "Requires admin approval",
+          appliedBy: actor,
+        },
+      ],
+      sessionOpts,
+    );
+  }
+
+  await addLedger(ledgerRows, context.session || null);
+  return {
+    appliedPaise,
+    appliedCount: lines.length,
+    pendingCount: pending.length,
+  };
+}
+
+export async function applyAdmissionDiscounts(req, assignmentId, ruleIds = []) {
+  if (!Array.isArray(ruleIds) || !ruleIds.length) return null;
+  const assignment = await FeeProAssignment.findOne({ _id: objectId(assignmentId, "assignmentId"), schoolId: schoolIdFromReq(req) }).lean();
+  if (!assignment) throw notFound("Fee assignment not found");
+  const installmentIds = (await FeeProInstallment.find({ assignmentId: assignment._id }).select("_id").lean()).map((row) => row._id);
+  const quote = await quoteDiscounts(req, {
+    studentId: assignment.studentId,
+    applicationType: "admission",
+    ruleIds,
+    installmentIds,
+  });
+  const result = await withTransaction((session) =>
+    applyDiscountLines(req, quote, {
+      applicationType: "admission",
+      assignmentId: assignment._id,
+      studentId: assignment.studentId,
+      session,
+    }),
+  );
+  if (result.appliedPaise > 0) {
+    const fresh = await FeeProAssignment.findById(assignment._id);
+    fresh.discountPaise = Number(fresh.discountPaise || 0) + result.appliedPaise;
+    fresh.payablePaise = Math.max(
+      0,
+      Number(fresh.totalPaise || 0) -
+        Number(fresh.concessionPaise || 0) -
+        Number(fresh.discountPaise || 0),
+    );
+    await fresh.save();
+  }
+  return result;
 }

@@ -23,6 +23,8 @@ import {
   discountRulesCreate,
   discountRulesList,
   discountRulesUpdate,
+  discountSettingsGet,
+  discountSettingsSet,
   structuresDelete,
   headsCreate,
   headsDelete,
@@ -121,6 +123,8 @@ router.get("/discount-rules", discountRulesList);
 router.post("/discount-rules", discountRulesCreate);
 router.put("/discount-rules/:id", discountRulesUpdate);
 router.post("/discounts/quote", discountQuote);
+router.get("/discount-settings", discountSettingsGet);
+router.put("/discount-settings", discountSettingsSet);
 router.get("/discount-applications", discountApplicationsList);
 router.post("/discount-applications", discountApplicationRequest);
 router.post("/discount-applications/:id/review", discountApplicationReview);

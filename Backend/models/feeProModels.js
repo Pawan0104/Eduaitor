@@ -153,6 +153,7 @@ const feeProAssignmentSchema = new Schema(
     lines: { type: [feeProLineSchema], default: [] },
     totalPaise: { type: Number, required: true, min: 0 },
     concessionPaise: { type: Number, default: 0, min: 0 },
+    discountPaise: { type: Number, default: 0, min: 0 },
     payablePaise: { type: Number, required: true, min: 0 },
     status: {
       type: String,
@@ -201,6 +202,7 @@ const feeProInstallmentSchema = new Schema(
     lateFeeMaxPaise: { type: Number, default: 0, min: 0 },
     amountPaise: { type: Number, required: true, min: 0 },
     concessionPaise: { type: Number, default: 0, min: 0 },
+    discountPaise: { type: Number, default: 0, min: 0 },
     paidPaise: { type: Number, default: 0, min: 0 },
     refundedPaise: { type: Number, default: 0, min: 0 },
     lateFeePaidPaise: { type: Number, default: 0, min: 0 },
@@ -236,6 +238,7 @@ const feeProTransactionSchema = new Schema(
     receiptNo: { type: String, required: true, trim: true },
     amountPaise: { type: Number, required: true, min: 0 },
     discountPaise: { type: Number, default: 0, min: 0 },
+    discountNote: { type: String, trim: true, default: "" },
     advancePaise: { type: Number, default: 0, min: 0 },
     mode: {
       type: String,
@@ -587,6 +590,17 @@ feeProDiscountApplicationSchema.index({
   applicationType: 1,
 });
 
+const feeProSettingSchema = new Schema(
+  {
+    schoolId: { ...schoolId, unique: true },
+    /** School-level cap for all discounts combined. 0 = no cap. */
+    maxCombinedDiscountPaise: { type: Number, default: 0, min: 0 },
+    maxCombinedDiscountBasisPoints: { type: Number, default: 0, min: 0, max: 10000 },
+    updatedBy: { type: Object, default: null },
+  },
+  { timestamps: true },
+);
+
 export const FeeProHead =
   mongoose.models.FeeProHead || mongoose.model("FeeProHead", feeProHeadSchema);
 export const FeeProDiscountRule =
@@ -595,6 +609,9 @@ export const FeeProDiscountRule =
 export const FeeProDiscountApplication =
   mongoose.models.FeeProDiscountApplication ||
   mongoose.model("FeeProDiscountApplication", feeProDiscountApplicationSchema);
+export const FeeProSetting =
+  mongoose.models.FeeProSetting ||
+  mongoose.model("FeeProSetting", feeProSettingSchema);
 export const FeeProLateFeePolicy =
   mongoose.models.FeeProLateFeePolicy ||
   mongoose.model("FeeProLateFeePolicy", feeProLateFeePolicySchema);

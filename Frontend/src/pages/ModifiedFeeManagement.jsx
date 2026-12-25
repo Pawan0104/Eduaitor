@@ -54,6 +54,7 @@ const REPORT_TYPES = [
   ["concession", "Concessions"],
   ["refund", "Refunds"],
   ["advance", "Advance Payments"],
+  ["discount", "Discount Report"],
   ["cashier", "Cashier Daily Closing"],
 ];
 
@@ -1355,6 +1356,8 @@ function AssignTab({ meta }) {
   const [allStructures, setAllStructures] = useState([]);
   const [assignments, setAssignments] = useState([]);
   const [structureId, setStructureId] = useState("");
+  const [discountRules, setDiscountRules] = useState([]);
+  const [discountRuleIds, setDiscountRuleIds] = useState([]);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
 
@@ -1365,11 +1368,22 @@ function AssignTab({ meta }) {
   }, []);
 
   useEffect(() => {
-    Promise.all([request("get", "/structures"), request("get", "/assignments")])
-      .then(([rows, assigned]) => {
+    Promise.all([
+      request("get", "/structures"),
+      request("get", "/assignments"),
+      request("get", "/discount-rules"),
+    ])
+      .then(([rows, assigned, rules]) => {
         setAllStructures(rows);
         setStructures(rows.filter((row) => row.status === "Published"));
         setAssignments(assigned);
+        setDiscountRules(
+          rules.filter(
+            (rule) =>
+              rule.active &&
+              ["admission", "both"].includes(rule.applicationLocation),
+          ),
+        );
         const first = rows.find((row) => row.status === "Published");
         if (first) setStructureId(idOf(first));
       })
@@ -1383,7 +1397,9 @@ function AssignTab({ meta }) {
     if (!window.confirm(`Assign "${selected?.name}" to all matching students?`)) return;
     setBusy(true);
     try {
-      const body = await request("post", "/assignments/assign", { data: { structureId } });
+      const body = await request("post", "/assignments/assign", {
+        data: { structureId, discountRuleIds },
+      });
       setResult(body);
       toast.success(`${body.assigned} student(s) assigned`);
       await reloadAssignments();
@@ -1445,6 +1461,18 @@ function AssignTab({ meta }) {
           </Field>
           <Button onClick={assign} disabled={busy}>{busy ? "Assigning…" : "Assign fees"}</Button>
         </div>
+        <div className="mt-2">
+          <MultiCheckDropdown
+            label="Apply admission discounts (optional)"
+            options={discountRules.map((rule) => ({
+              value: idOf(rule),
+              label: `${rule.name} (${rule.code})`,
+            }))}
+            value={discountRuleIds}
+            onChange={setDiscountRuleIds}
+            emptyText="No admission discount rules"
+          />
+        </div>
         {selected && (
           <p className="mt-2 text-[11px] text-[rgb(var(--text-muted))]">
             Target: {selected.targetType} · {selected.lines?.length || 0} fee head(s) · {inr(selected.totalPaise)}
@@ -1497,7 +1525,7 @@ function AssignTab({ meta }) {
 
       {result && (
         <Card title="Assignment result" description={`${result.assigned} assigned of ${result.total}`}>
-          <Table headers={["Student", "Status", "Assignment"]}>
+          <Table headers={["Student", "Status", "Assignment", "Discount"]}>
             {(result.results || []).map((row) => (
               <tr key={String(row.studentId)}>
                 <td className="px-3 py-2 font-semibold">
@@ -1511,6 +1539,13 @@ function AssignTab({ meta }) {
                 <td className="px-3 py-2 capitalize">{String(row.status || "").replace(/_/g, " ")}</td>
                 <td className="px-3 py-2 font-mono text-[10px]" title={row.assignmentId ? String(row.assignmentId) : ""}>
                   {row.assignmentId ? `#${String(row.assignmentId).slice(-8)}` : "—"}
+                </td>
+                <td className="px-3 py-2">
+                  {row.discount
+                    ? row.discount.error
+                      ? row.discount.error
+                      : `${inr(row.discount.appliedPaise)}${row.discount.pendingCount ? ` · ${row.discount.pendingCount} pending` : ""}`
+                    : "—"}
                 </td>
               </tr>
             ))}
@@ -1530,6 +1565,23 @@ function CollectTab({ meta }) {
   const [payment, setPayment] = useState({ amountRupees: "", mode: "Cash", referenceNo: "", remarks: "" });
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState(null);
+  const [discountRules, setDiscountRules] = useState([]);
+  const [discountRuleIds, setDiscountRuleIds] = useState([]);
+  const [discountQuote, setDiscountQuote] = useState(null);
+
+  useEffect(() => {
+    request("get", "/discount-rules")
+      .then((rows) =>
+        setDiscountRules(
+          rows.filter(
+            (rule) =>
+              rule.active &&
+              ["payment", "both"].includes(rule.applicationLocation),
+          ),
+        ),
+      )
+      .catch(() => {});
+  }, []);
 
   const students = meta.students || [];
   const matches = useMemo(() => {
@@ -1574,10 +1626,32 @@ function CollectTab({ meta }) {
       .reduce((sum, row) => sum + Number(row.outstandingPaise || 0), 0);
   }, [summary, selected]);
 
-  const toggle = (id) =>
+  const toggle = (id) => {
+    setDiscountQuote(null);
     setSelected((current) =>
       current.includes(id) ? current.filter((x) => x !== id) : [...current, id],
     );
+  };
+
+  const calculateDiscount = async () => {
+    if (!studentId) return toast.error("Select a student");
+    if (!selected.length) return toast.error("Select installments first");
+    if (!discountRuleIds.length) return toast.error("Select discount rules");
+    try {
+      const quote = await request("post", "/discounts/quote", {
+        data: {
+          studentId,
+          applicationType: "payment",
+          ruleIds: discountRuleIds,
+          installmentIds: selected,
+        },
+      });
+      setDiscountQuote(quote);
+      toast.success(`Discount ${inr(quote.totalDiscountPaise)} calculated`);
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
 
   const collect = async () => {
     const amountPaise = toPaise(payment.amountRupees);
@@ -1594,6 +1668,7 @@ function CollectTab({ meta }) {
           referenceNo: payment.referenceNo,
           remarks: payment.remarks,
           installmentIds: selected,
+          discountRuleIds,
           idempotencyKey:
             globalThis.crypto?.randomUUID?.() || `fp-${Date.now()}-${Math.random()}`,
         },
@@ -1714,6 +1789,35 @@ function CollectTab({ meta }) {
                 <input className={fieldClass} value={payment.remarks} onChange={(e) => setPayment({ ...payment, remarks: e.target.value })} placeholder="Optional" />
               </Field>
             </div>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <MultiCheckDropdown
+                label="Discount rules (optional)"
+                options={discountRules.map((rule) => ({
+                  value: idOf(rule),
+                  label: `${rule.name} (${rule.code})`,
+                }))}
+                value={discountRuleIds}
+                onChange={(ids) => {
+                  setDiscountRuleIds(ids);
+                  setDiscountQuote(null);
+                }}
+                emptyText="No payment discount rules"
+              />
+              <div className="flex flex-wrap items-end gap-2">
+                <Button variant="ghost" onClick={calculateDiscount}>Calculate discount</Button>
+                {discountQuote && (
+                  <Button variant="ghost" onClick={() => setPayment({ ...payment, amountRupees: String(discountQuote.totalFinalPaise / 100) })}>
+                    Use final {inr(discountQuote.totalFinalPaise)}
+                  </Button>
+                )}
+              </div>
+            </div>
+            {discountQuote && (
+              <p className="mt-1 text-[11px] text-[rgb(var(--text-muted))]">
+                Discount <strong className="text-[rgb(var(--text))]">{inr(discountQuote.totalDiscountPaise)}</strong> · Final payable{" "}
+                <strong className="text-[rgb(var(--text))]">{inr(discountQuote.totalFinalPaise)}</strong>
+              </p>
+            )}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <Button variant="ghost" onClick={() => setPayment((p) => ({ ...p, amountRupees: String(selectedOutstanding / 100) }))}>
                 Use selected outstanding
@@ -1797,7 +1901,9 @@ const proReceiptData = (receipt, meta) => {
     payment: {
       mode: tx.mode || "",
       reference: tx.referenceNo || tx.utr || "",
-      remarks: tx.remarks || "",
+      remarks: [tx.remarks, tx.discountNote ? `Discounts: ${tx.discountNote}` : ""]
+        .filter(Boolean)
+        .join(" · "),
       collectedBy: tx.collectedBy?.name || "",
     },
   };
@@ -3217,6 +3323,7 @@ function DiscountMasterTab({ meta }) {
   const [rules, setRules] = useState([]);
   const [applications, setApplications] = useState([]);
   const [form, setForm] = useState(EMPTY_DISCOUNT);
+  const [limits, setLimits] = useState({ maxRupees: "", maxPercent: "" });
   const [editingId, setEditingId] = useState("");
   const [quote, setQuote] = useState(null);
   const [quoteForm, setQuoteForm] = useState({
@@ -3240,7 +3347,33 @@ function DiscountMasterTab({ meta }) {
   }, []);
   useEffect(() => {
     load();
+    request("get", "/discount-settings")
+      .then((settings) =>
+        setLimits({
+          maxRupees: settings.maxCombinedDiscountPaise
+            ? String(settings.maxCombinedDiscountPaise / 100)
+            : "",
+          maxPercent: settings.maxCombinedDiscountBasisPoints
+            ? String(settings.maxCombinedDiscountBasisPoints / 100)
+            : "",
+        }),
+      )
+      .catch(() => {});
   }, [load]);
+
+  const saveLimits = async () => {
+    try {
+      await request("put", "/discount-settings", {
+        data: {
+          maxCombinedDiscountPaise: toPaise(limits.maxRupees),
+          maxCombinedDiscountBasisPoints: Math.round(Number(limits.maxPercent || 0) * 100),
+        },
+      });
+      toast.success("Discount limits saved");
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
 
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   const reset = () => {
@@ -3425,6 +3558,21 @@ function DiscountMasterTab({ meta }) {
               onChange={(headIds) => set("headIds", headIds)}
               emptyText="No fee heads"
             />
+          </Field>
+        </div>
+      </Card>
+
+      <Card
+        title="School discount limits"
+        description="Caps all discounts combined per installment (0 = no cap)."
+        actions={<Button onClick={saveLimits}>Save limits</Button>}
+      >
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Field label="Maximum combined discount (₹)">
+            <input className={fieldClass} inputMode="decimal" value={limits.maxRupees} onChange={(event) => setLimits({ ...limits, maxRupees: event.target.value })} placeholder="0 = no cap" />
+          </Field>
+          <Field label="Maximum combined discount (%)">
+            <input className={fieldClass} inputMode="decimal" value={limits.maxPercent} onChange={(event) => setLimits({ ...limits, maxPercent: event.target.value })} placeholder="0 = no cap" />
           </Field>
         </div>
       </Card>

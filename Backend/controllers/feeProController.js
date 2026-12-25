@@ -17,12 +17,14 @@ import {
   deleteHead,
   deleteStructure,
   getDashboard,
+  getDiscountSettings,
   getLedger,
   getLateFeePolicy,
   getMeta,
   getAdmissionFeeSetting,
   getStructureForClass,
   setAdmissionFeeSetting,
+  setDiscountSettings,
   setLateFeePolicy,
   getReceipt,
   getReport,
@@ -115,6 +117,8 @@ export const lateFeeAssessmentsList = asyncHandler(async (req, res) => ok(res, a
 export const lateFeeWaive = asyncHandler(async (req, res) => ok(res, await waiveLateFee(req, req.params.id, req.body || {}), "Late fee waived"));
 
 export const discountRulesList = asyncHandler(async (req, res) => ok(res, await listDiscountRules(req, req.query)));
+export const discountSettingsGet = asyncHandler(async (req, res) => ok(res, await getDiscountSettings(req)));
+export const discountSettingsSet = asyncHandler(async (req, res) => ok(res, await setDiscountSettings(req, req.body || {}), "Discount limits saved"));
 export const discountRulesCreate = asyncHandler(async (req, res) => ok(res, await createDiscountRule(req, req.body || {}), "Discount rule created", 201));
 export const discountRulesUpdate = asyncHandler(async (req, res) => ok(res, await updateDiscountRule(req, req.params.id, req.body || {}), "Discount rule updated"));
 export const discountQuote = asyncHandler(async (req, res) => ok(res, await quoteDiscounts(req, req.body || {})));
