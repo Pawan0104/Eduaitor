@@ -977,15 +977,6 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
   };
   const reminders = [];
 
-  if (counts.dueFollowUps > 0 && hasAdmissions) {
-    reminders.push({
-      id: "admission-follow-ups",
-      label: `${counts.dueFollowUps} Direct Admission Follow-ups`,
-      routeId: "registrations",
-      tone: "amber",
-    });
-  }
-
   if (hasFees && counts.feeDefaulters > 0) {
     reminders.push({
       id: "fee-defaulters",
@@ -1114,7 +1105,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
           </div>
         )}
 
-        {/* Pending reminders & lab alerts — only for modules this role can open */}
+        {/* Fee alerts stay on top; school-reminder and lab-alert chips were removed. */}
         {reminders.length > 0 && (
           <div
             data-testid="home-pending-reminders"
@@ -1122,7 +1113,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
           >
             <div className="flex items-center gap-2 font-bold text-slate-800">
               <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span>Pending School Reminders &amp; Lab Alerts:</span>
+              <span>Fee Alerts:</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {reminders.map((reminder) => (
@@ -1274,7 +1265,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
         ) : (
           <div
             data-testid="home-module-grid"
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
           >
             {filteredModules.map((module) => {
               const style = MODULE_VISUAL_STYLES[module.id] || {
@@ -1310,7 +1301,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
                 <div
                   key={module.id}
                   data-testid={`module-card-${module.id}`}
-                  className="bg-white border border-slate-200/90 hover:border-indigo-300 rounded-2xl p-5 flex flex-col items-center text-center transition-colors relative"
+                  className="bg-white border border-slate-200/90 hover:border-indigo-300 rounded-2xl p-4 flex flex-col items-center text-center transition-colors relative"
                 >
                   <button
                     type="button"
@@ -1319,27 +1310,27 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
                   >
                     <div className="relative inline-flex items-center justify-center mb-3">
                       <div
-                        className={`w-12 h-12 rounded-xl ${style.bg} ${style.fg} flex items-center justify-center transition-transform duration-150 group-hover:scale-105`}
+                        className={`w-14 h-14 rounded-xl ${style.bg} ${style.fg} flex items-center justify-center transition-transform duration-150 group-hover:scale-105`}
                       >
-                        <IconComp className="w-6 h-6" />
+                        <IconComp className="w-7 h-7" />
                       </div>
                       {typeof badgeCount === "number" && (
                         <span
-                          className={`absolute -top-2 -right-2.5 min-w-[22px] h-[22px] px-1.5 rounded-full ${
+                          className={`absolute -top-2 -right-2.5 min-w-[24px] h-6 px-1.5 rounded-full ${
                             style.badgeBg || "bg-[#4834b8]"
-                          } text-white text-[10px] font-bold font-mono tabular-nums flex items-center justify-center border-2 border-white`}
+                          } text-white text-[11px] font-bold font-mono tabular-nums flex items-center justify-center border-2 border-white`}
                         >
                           {badgeCount}
                         </span>
                       )}
                     </div>
 
-                    <div className="text-sm font-bold text-slate-900 group-hover:text-[#4834b8] transition-colors">
+                    <div className="text-[15px] font-bold text-slate-900 group-hover:text-[#4834b8] transition-colors">
                       {module.id === "homework"
                         ? "Student Work"
                         : module.shortLabel}
                     </div>
-                    <div className="text-[11.5px] text-slate-500 mt-1 line-clamp-1">
+                    <div className="text-xs text-slate-500 mt-1 line-clamp-1">
                       {module.id === "homework"
                         ? "Daily Classroom · Homework, Assignments & Projects"
                         : module.id === "exam_management"

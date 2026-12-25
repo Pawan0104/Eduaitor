@@ -40,6 +40,34 @@ export default function FeeNewReports({ meta }) {
   const [headId, setHeadId] = useState("");
   const [studentId, setStudentId] = useState("");
 
+  const localDate = (date) =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+  /** One-click principal reports: daily, weekly, monthly and defaulters. */
+  const applyPreset = (preset) => {
+    const today = new Date();
+    if (preset === "defaulters") {
+      setType("defaulters");
+      setFrom("");
+      setTo("");
+      return;
+    }
+    setType("daily");
+    if (preset === "daily") {
+      setFrom(localDate(today));
+      setTo(localDate(today));
+    } else if (preset === "weekly") {
+      const start = new Date(today);
+      start.setDate(start.getDate() - 6);
+      setFrom(localDate(start));
+      setTo(localDate(today));
+    } else {
+      const start = new Date(today.getFullYear(), today.getMonth(), 1);
+      setFrom(localDate(start));
+      setTo(localDate(today));
+    }
+  };
+
   const loader = useCallback(
     ({ page, limit }) =>
       feeNewApi.listReports({
@@ -79,6 +107,30 @@ export default function FeeNewReports({ meta }) {
         </FeeNewButton>
       }
     >
+      <div className="mb-3">
+        <div className="text-[11px] font-semibold text-slate-600 mb-1.5">Quick reports</div>
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            ["daily", "Daily"],
+            ["weekly", "Weekly"],
+            ["monthly", "Monthly"],
+            ["defaulters", "Defaulters"],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => applyPreset(key)}
+              className="px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer transition bg-indigo-50 text-[#4834b8] border border-indigo-200 hover:bg-indigo-100"
+            >
+              {label}
+            </button>
+          ))}
+          <span className="self-center text-[10px] text-slate-400">
+            Applies the dates and report type automatically; export CSV to share with classes or the accountant.
+          </span>
+        </div>
+      </div>
+
       <div className="mb-3">
         <div className="text-[11px] font-semibold text-slate-600 mb-1.5">Report type</div>
         <div className="flex flex-wrap gap-1.5">
