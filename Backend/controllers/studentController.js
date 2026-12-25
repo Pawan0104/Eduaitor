@@ -562,6 +562,18 @@ export const createStudent = async (req, res) => {
     delete safeBody.feeCustomAdjustments;
     const transportStopId = String(req.body?.transportStopId || "").trim();
     delete safeBody.transportStopId;
+    let admissionDiscountRuleIds = [];
+    try {
+      const rawDiscounts = req.body?.discountRuleIds;
+      const parsedDiscounts =
+        typeof rawDiscounts === "string" ? JSON.parse(rawDiscounts) : rawDiscounts;
+      admissionDiscountRuleIds = Array.isArray(parsedDiscounts)
+        ? parsedDiscounts.filter(Boolean).map(String).slice(0, 20)
+        : [];
+    } catch {
+      admissionDiscountRuleIds = [];
+    }
+    delete safeBody.discountRuleIds;
     normalizeStudentFeeFields(safeBody);
 
     const idErrors = sanitizeStudentObjectIds(safeBody);
@@ -1169,6 +1181,7 @@ export const createStudent = async (req, res) => {
             studentIds: [String(student._id)],
             customAdjustments: feeCustomAdjustments,
             skipServiceTypes: transportStopId ? ["transport"] : [],
+            discountRuleIds: admissionDiscountRuleIds,
           });
         })
         .catch((feeErr) => {

@@ -569,6 +569,7 @@ const feeProDiscountApplicationSchema = new Schema(
     originalPaise: { type: Number, default: 0, min: 0 },
     eligiblePaise: { type: Number, default: 0, min: 0 },
     discountPaise: { type: Number, default: 0, min: 0 },
+    lateFeeDiscountPaise: { type: Number, default: 0, min: 0 },
     finalPaise: { type: Number, default: 0, min: 0 },
     status: {
       type: String,

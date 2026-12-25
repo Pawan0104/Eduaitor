@@ -307,6 +307,7 @@ const emptyForm = {
   feeBatch: "New",
   transport: "",
   transportStopId: "",
+  discountRuleIds: [],
   useTransport: false,
   selectedOptionalFees: [],
   busFeeFrequency: "annually",
@@ -768,6 +769,7 @@ const StudentManagement = () => {
 
   const [feeStructure, setFeeStructure] = useState([]);
   const [feeSource, setFeeSource] = useState("existing");
+  const [admissionDiscountRules, setAdmissionDiscountRules] = useState([]);
   const [feeEditMode, setFeeEditMode] = useState(false);
   const [feeEdits, setFeeEdits] = useState({});
   const [transportRoutes, setTransportRoutes] = useState([]);
@@ -1269,6 +1271,26 @@ const StudentManagement = () => {
     setFeeEdits({});
     setFeeEditMode(false);
   }, [form.classId]);
+
+  // Admission-time discounts come from the Fee Pro Discount Master.
+  useEffect(() => {
+    if (feeSource !== "modified") {
+      setAdmissionDiscountRules([]);
+      return;
+    }
+    axios
+      .get(`${API}/fee-pro/discount-rules`, { withCredentials: true })
+      .then((res) =>
+        setAdmissionDiscountRules(
+          (res.data?.data || []).filter(
+            (rule) =>
+              rule.active &&
+              ["admission", "both"].includes(rule.applicationLocation),
+          ),
+        ),
+      )
+      .catch(() => setAdmissionDiscountRules([]));
+  }, [feeSource]);
 
   /* PREFILL FROM REGISTRATION (middle layer after lead) */
   useEffect(() => {
@@ -1831,6 +1853,7 @@ const StudentManagement = () => {
         optionalSubjectIds: [],
         transport: "",
         transportStopId: "",
+        discountRuleIds: [],
         useTransport: false,
         selectedOptionalFees: [],
         busFeeFrequency: "annually",
@@ -3812,6 +3835,61 @@ const StudentManagement = () => {
                               .
                             </p>
                           ) : null}
+                        </div>
+                      )}
+
+                      {feeSource === "modified" && (
+                        <div className="rounded-lg border border-[rgb(var(--border))] p-4">
+                          <div className="mb-2 flex items-center justify-between">
+                            <h3 className="font-semibold">Discount Details</h3>
+                            <span className="text-[11px] text-[rgb(var(--text-muted))]">Validated on the server when saved</span>
+                          </div>
+                          {admissionDiscountRules.length === 0 ? (
+                            <p className="text-xs text-[rgb(var(--text-muted))]">
+                              No admission discounts configured in Modified Fee Management.
+                            </p>
+                          ) : (
+                            <div className="grid gap-1.5 sm:grid-cols-2">
+                              {admissionDiscountRules.map((rule) => {
+                                const ruleId = String(rule._id);
+                                const checked = (form.discountRuleIds || [])
+                                  .map(String)
+                                  .includes(ruleId);
+                                return (
+                                  <label
+                                    key={ruleId}
+                                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+                                      checked
+                                        ? "border-[#4834b8] bg-indigo-50/60 text-[#4834b8]"
+                                        : "border-[rgb(var(--border))] text-[rgb(var(--text))]"
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      className="h-3.5 w-3.5 accent-indigo-500"
+                                      checked={checked}
+                                      onChange={() =>
+                                        setForm((prev) => ({
+                                          ...prev,
+                                          discountRuleIds: checked
+                                            ? (prev.discountRuleIds || []).filter(
+                                                (value) => String(value) !== ruleId,
+                                              )
+                                            : [...(prev.discountRuleIds || []), ruleId],
+                                        }))
+                                      }
+                                    />
+                                    <span className="truncate">{rule.name}</span>
+                                    <span className="ml-auto shrink-0 text-[10px]">
+                                      {rule.discountType === "fixed"
+                                        ? `₹${(Number(rule.fixedPaise || 0) / 100).toLocaleString("en-IN")}`
+                                        : `${Number(rule.percentageBasisPoints || 0) / 100}%`}
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       )}
 

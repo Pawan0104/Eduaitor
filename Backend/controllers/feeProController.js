@@ -21,6 +21,7 @@ import {
   getLedger,
   getLateFeePolicy,
   getMeta,
+  getParentFeeProSummary,
   getAdmissionFeeSetting,
   getStructureForClass,
   setAdmissionFeeSetting,
@@ -109,6 +110,7 @@ export const refundsList = asyncHandler(async (req, res) => ok(res, await listRe
 
 export const reportsGet = asyncHandler(async (req, res) => ok(res, await getReport(req, req.query)));
 export const advanceApply = asyncHandler(async (req, res) => ok(res, await applyAdvance(req, req.body || {}), "Advance applied"));
+export const parentFeeProSummaryGet = asyncHandler(async (req, res) => ok(res, await getParentFeeProSummary(req)));
 
 export const lateFeePolicyGet = asyncHandler(async (req, res) => ok(res, await getLateFeePolicy(req)));
 export const lateFeePolicySet = asyncHandler(async (req, res) => ok(res, await setLateFeePolicy(req, req.body || {}), "Late fee policy saved"));

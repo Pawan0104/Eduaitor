@@ -201,7 +201,7 @@ const statusFor = (installment, asOf = new Date()) => {
   return "pending";
 };
 
-const serializeInstallment = (doc, asOf = new Date()) => {
+export const serializeInstallment = (doc, asOf = new Date()) => {
   const plain = typeof doc.toObject === "function" ? doc.toObject() : { ...doc };
   return {
     ...plain,
@@ -1106,7 +1106,7 @@ export async function getReceipt(req, id) {
     schoolId,
   }).lean();
   if (!transaction) throw notFound("Receipt not found");
-  const [student, allocations] = await Promise.all([
+  const [student, allocations, discountApplications] = await Promise.all([
     Student.findOne({ _id: transaction.studentId, schoolId })
       .select("firstName lastName studentId classId sectionId")
       .populate("classId", "name")
@@ -1115,8 +1115,11 @@ export async function getReceipt(req, id) {
     FeeProAllocation.find({ schoolId, transactionId: transaction._id })
       .populate("installmentId", "headName label dueDate amountPaise concessionPaise paidPaise")
       .lean(),
+    FeeProDiscountApplication.find({ schoolId, transactionId: transaction._id })
+      .populate("ruleId", "name")
+      .lean(),
   ]);
-  return { transaction, student, allocations };
+  return { transaction, student, allocations, discountApplications };
 }
 
 export async function getLedger(req, query = {}) {
@@ -2092,6 +2095,7 @@ export async function quoteDiscounts(req, body = {}) {
     if (base <= 0) continue;
     const original = base;
     let applied = 0;
+    let lateRemaining = lateFeeFor(installment, now);
     const fixedCap = Number(discountSetting?.maxCombinedDiscountPaise || 0);
     const percentCap =
       Number(discountSetting?.maxCombinedDiscountBasisPoints || 0) > 0
@@ -2103,7 +2107,7 @@ export async function quoteDiscounts(req, body = {}) {
     const caps = [fixedCap, percentCap].filter((value) => value > 0);
     const maxForInstallment = caps.length ? Math.min(...caps) : 0;
     for (const rule of rules) {
-      if (base <= 0) break;
+      if (base <= 0 && lateRemaining <= 0) break;
       if (rule.applicationLocation !== "both" && rule.applicationLocation !== applicationType) continue;
       if (rule.academicYear && rule.academicYear !== year) continue;
       if (rule.validFrom && now < new Date(rule.validFrom)) continue;
@@ -2114,7 +2118,9 @@ export async function quoteDiscounts(req, body = {}) {
       if ((rule.studentIds || []).length && !rule.studentIds.some((id) => String(id) === String(student._id))) continue;
       if (head.serviceType === "transport" && !rule.transportEligible) continue;
       if (head.serviceType === "hostel" && !rule.hostelEligible) continue;
-      if (Number(rule.minFeePaise) > 0 && base < Number(rule.minFeePaise)) continue;
+      const lateEligible = rule.lateFeeEligible ? lateRemaining : 0;
+      const eligibleBase = base + lateEligible;
+      if (Number(rule.minFeePaise) > 0 && eligibleBase < Number(rule.minFeePaise)) continue;
 
       const usedQuery = {
         schoolId,
@@ -2135,14 +2141,20 @@ export async function quoteDiscounts(req, body = {}) {
 
       let amount =
         rule.discountType === "percentage"
-          ? Math.round((base * Number(rule.percentageBasisPoints || 0)) / 10000)
+          ? Math.round((eligibleBase * Number(rule.percentageBasisPoints || 0)) / 10000)
           : Number(rule.fixedPaise || 0);
       if (Number(rule.maxDiscountPaise) > 0) amount = Math.min(amount, Number(rule.maxDiscountPaise));
       if (maxForInstallment > 0) {
         amount = Math.min(amount, Math.max(0, maxForInstallment - applied));
       }
-      amount = Math.min(amount, base);
+      amount = Math.min(amount, eligibleBase);
       if (amount <= 0) continue;
+
+      const principalDiscountPaise = Math.min(amount, base);
+      const lateFeeDiscountPaise = Math.min(
+        amount - principalDiscountPaise,
+        lateRemaining,
+      );
 
       lines.push({
         installmentId: installment._id,
@@ -2152,13 +2164,16 @@ export async function quoteDiscounts(req, body = {}) {
         ruleName: rule.name,
         stackable: rule.stackable,
         requiresApproval: rule.requiresApproval,
-        basePaise: base,
-        discountPaise: amount,
-        finalPaise: base - amount,
+        basePaise: eligibleBase,
+        principalDiscountPaise,
+        lateFeeDiscountPaise,
+        discountPaise: principalDiscountPaise + lateFeeDiscountPaise,
+        finalPaise: Math.max(0, eligibleBase - amount),
       });
-      base -= amount;
-      applied += amount;
-      totalDiscountPaise += amount;
+      base -= principalDiscountPaise;
+      lateRemaining -= lateFeeDiscountPaise;
+      applied += principalDiscountPaise + lateFeeDiscountPaise;
+      totalDiscountPaise += principalDiscountPaise + lateFeeDiscountPaise;
     }
     totalEligiblePaise += original;
     totalFinalPaise += Math.max(0, base);
@@ -2224,14 +2239,113 @@ export async function reviewDiscountApplication(req, id, body = {}) {
   if (action === "reject") {
     doc.status = "rejected";
     doc.reason = optionalString(body.reason, 300) || doc.reason;
-  } else {
-    doc.status = "approved";
-    doc.approvedBy = actorFromReq(req);
-    doc.approvedAt = new Date();
+    await doc.save();
+    await audit(req, "discount_rejected", "FeeProDiscountApplication", doc._id, doc.reason);
+    return doc;
   }
-  await doc.save();
-  await audit(req, action === "reject" ? "discount_rejected" : "discount_approved", "FeeProDiscountApplication", doc._id, doc.reason);
-  return doc;
+
+  return withTransaction(async (session) => {
+    const application = await FeeProDiscountApplication.findOneAndUpdate(
+      { _id: doc._id, schoolId, status: "pending" },
+      {
+        $set: {
+          status: "approved",
+          approvedBy: actorFromReq(req),
+          approvedAt: new Date(),
+        },
+      },
+      { new: true, session },
+    );
+    if (!application) throw conflict("This discount application is already reviewed");
+
+    let appliedPaise = 0;
+    if (application.installmentId) {
+      const installment = await FeeProInstallment.findOne({
+        _id: application.installmentId,
+        schoolId,
+      }).session(session);
+      const principalLeft = installment
+        ? Math.max(
+            0,
+            Number(installment.amountPaise || 0) -
+              Number(installment.concessionPaise || 0) -
+              Number(installment.discountPaise || 0) -
+              Number(installment.paidPaise || 0) +
+              Number(installment.refundedPaise || 0),
+          )
+        : 0;
+      const lateLeft = installment ? lateFeeFor(installment) : 0;
+      const capacity = principalLeft + lateLeft;
+      if (installment && capacity > 0) {
+        const amount = Math.min(Number(application.discountPaise || 0), capacity);
+        const principalPart = Math.min(amount, principalLeft);
+        const latePart = amount - principalPart;
+        const updated = await FeeProInstallment.findOneAndUpdate(
+          {
+            _id: installment._id,
+            schoolId,
+            discountPaise: installment.discountPaise,
+            lateFeeWaivedPaise: installment.lateFeeWaivedPaise,
+          },
+          {
+            $inc: {
+              discountPaise: principalPart,
+              lateFeeWaivedPaise: latePart,
+            },
+          },
+          { new: true, session },
+        );
+        if (!updated) throw conflict("Installment changed; refresh and retry");
+        updated.status = statusFor(updated);
+        await updated.save({ session });
+        application.status = "applied";
+        application.discountPaise = amount;
+        application.lateFeeDiscountPaise = latePart;
+        appliedPaise = amount;
+        await FeeProLedger.create(
+          [
+            {
+              schoolId,
+              academicYear: application.academicYear,
+              studentId: application.studentId,
+              entryDate: new Date(),
+              kind: "concession",
+              refType: "discount",
+              refId: application.ruleId,
+              creditPaise: amount,
+              note: `Approved discount${application.reason ? `: ${application.reason}` : ""}`,
+            },
+          ],
+          { session },
+        );
+        if (application.assignmentId) {
+          const assignment = await FeeProAssignment.findById(
+            application.assignmentId,
+          ).session(session);
+          if (assignment) {
+            assignment.discountPaise =
+              Number(assignment.discountPaise || 0) + principalPart;
+            assignment.payablePaise = Math.max(
+              0,
+              Number(assignment.totalPaise || 0) -
+                Number(assignment.concessionPaise || 0) -
+                Number(assignment.discountPaise || 0),
+            );
+            await assignment.save({ session });
+          }
+        }
+      }
+    }
+    await application.save({ session });
+    await audit(
+      req,
+      "discount_approved",
+      "FeeProDiscountApplication",
+      application._id,
+      `${appliedPaise} paise applied`,
+    );
+    return application;
+  });
 }
 
 /* ── Discount application & settings ───────────────────────────── */
@@ -2294,8 +2408,13 @@ async function applyDiscountLines(req, quote, context = {}) {
     });
     if (!current) continue;
     const updated = await FeeProInstallment.findOneAndUpdate(
-      { _id: current._id, schoolId, discountPaise: current.discountPaise },
-      { $inc: { discountPaise: line.discountPaise } },
+      { _id: current._id, schoolId, discountPaise: current.discountPaise, lateFeeWaivedPaise: current.lateFeeWaivedPaise },
+      {
+        $inc: {
+          discountPaise: line.principalDiscountPaise ?? line.discountPaise,
+          lateFeeWaivedPaise: line.lateFeeDiscountPaise || 0,
+        },
+      },
       { new: true, ...(context.session ? { session: context.session } : {}) },
     );
     if (!updated) throw conflict("Installment discount changed; refresh and retry");
@@ -2329,6 +2448,7 @@ async function applyDiscountLines(req, quote, context = {}) {
           originalPaise: line.basePaise,
           eligiblePaise: line.basePaise,
           discountPaise: line.discountPaise,
+          lateFeeDiscountPaise: line.lateFeeDiscountPaise || 0,
           finalPaise: line.finalPaise,
           status: "applied",
           reason: "Discount applied",
@@ -2357,6 +2477,7 @@ async function applyDiscountLines(req, quote, context = {}) {
           originalPaise: line.basePaise,
           eligiblePaise: line.basePaise,
           discountPaise: line.discountPaise,
+          lateFeeDiscountPaise: line.lateFeeDiscountPaise || 0,
           finalPaise: line.finalPaise,
           status: "pending",
           reason: "Requires admin approval",
@@ -2406,4 +2527,116 @@ export async function applyAdmissionDiscounts(req, assignmentId, ruleIds = []) {
     await fresh.save();
   }
   return result;
+}
+
+/* ── Parent (read-only) ───────────────────────────────────────── */
+export async function getParentFeeProSummary(req) {
+  if (req?.user?.loginAs !== "parent") throw forbidden("Parent access only");
+  const schoolId = schoolIdFromReq(req);
+  const studentId = req.user?.student_id;
+  if (!studentId) throw badRequest("Parent student context is missing");
+  const student = await Student.findOne({ _id: studentId, schoolId })
+    .select("firstName lastName studentId classId sectionId")
+    .populate("classId", "name")
+    .populate("sectionId", "name")
+    .lean();
+  if (!student) throw notFound("Student not found");
+
+  const [installments, transactions, applications] = await Promise.all([
+    FeeProInstallment.find({ schoolId, studentId }).sort({ dueDate: 1 }).lean(),
+    FeeProTransaction.find({ schoolId, studentId, status: "settled" })
+      .sort({ paymentDate: -1 })
+      .limit(50)
+      .lean(),
+    FeeProDiscountApplication.find({ schoolId, studentId })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean(),
+  ]);
+
+  const rows = installments
+    .map((row) => serializeInstallment(row))
+    .filter((row) => row.status !== "cancelled");
+  const now = new Date();
+  const outstandingRows = rows.filter((row) => Number(row.outstandingPaise) > 0);
+  const rules = await FeeProDiscountRule.find({
+    schoolId,
+    _id: { $in: applications.map((application) => application.ruleId) },
+  })
+    .select("name")
+    .lean();
+  const ruleName = new Map(rules.map((rule) => [String(rule._id), rule.name]));
+  const shape = (row) => ({
+    id: row._id,
+    headName: row.headName,
+    label: row.label,
+    dueDate: row.dueDate,
+    amountPaise: Number(row.amountPaise || 0),
+    outstandingPaise: Number(row.outstandingPaise || 0),
+    lateFeePaise: Number(row.lateFeePaise || 0),
+    status: row.status,
+  });
+
+  return {
+    student: {
+      id: student._id,
+      name: `${student.firstName || ""} ${student.lastName || ""}`.trim(),
+      admissionNumber: student.studentId || "",
+      className: student.classId?.name || "",
+      sectionName: student.sectionId?.name || "",
+    },
+    summary: {
+      totalPayablePaise: rows.reduce(
+        (sum, row) =>
+          sum +
+          Number(row.amountPaise || 0) -
+          Number(row.concessionPaise || 0) -
+          Number(row.discountPaise || 0),
+        0,
+      ),
+      totalPaidPaise: rows.reduce(
+        (sum, row) =>
+          sum + Number(row.paidPaise || 0) + Number(row.lateFeePaidPaise || 0),
+        0,
+      ),
+      outstandingPaise: rows.reduce(
+        (sum, row) => sum + Number(row.outstandingPaise || 0),
+        0,
+      ),
+      lateFeePaise: rows.reduce(
+        (sum, row) => sum + Number(row.lateFeePaise || 0),
+        0,
+      ),
+      discountPaise: rows.reduce(
+        (sum, row) => sum + Number(row.discountPaise || 0),
+        0,
+      ),
+      overdueCount: outstandingRows.filter((row) => new Date(row.dueDate) < now).length,
+      upcomingCount: outstandingRows.filter((row) => new Date(row.dueDate) >= now).length,
+    },
+    overdue: outstandingRows
+      .filter((row) => new Date(row.dueDate) < now)
+      .slice(0, 10)
+      .map(shape),
+    upcoming: outstandingRows
+      .filter((row) => new Date(row.dueDate) >= now)
+      .slice(0, 10)
+      .map(shape),
+    receipts: transactions.map((row) => ({
+      id: row._id,
+      receiptNo: row.receiptNo,
+      paymentDate: row.paymentDate,
+      amountPaise: Number(row.amountPaise || 0),
+      discountPaise: Number(row.discountPaise || 0),
+      mode: row.mode,
+    })),
+    discounts: applications.map((row) => ({
+      id: row._id,
+      ruleName: ruleName.get(String(row.ruleId)) || "Discount",
+      discountPaise: Number(row.discountPaise || 0),
+      status: row.status,
+      applicationType: row.applicationType,
+      createdAt: row.createdAt,
+    })),
+  };
 }

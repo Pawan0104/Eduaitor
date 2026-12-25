@@ -1898,6 +1898,10 @@ const proReceiptData = (receipt, meta) => {
       discountPaise: Number(tx.discountPaise || 0),
       paidPaise: Number(tx.amountPaise || 0),
     },
+    discountLines: (receipt?.discountApplications || []).map((application) => ({
+      name: application.ruleId?.name || application.headName || "Discount",
+      amountPaise: Number(application.discountPaise || 0),
+    })),
     payment: {
       mode: tx.mode || "",
       reference: tx.referenceNo || tx.utr || "",

@@ -167,6 +167,18 @@ export default function FeeNewPrint({ data, onClose }) {
             )}
           </div>
 
+          {data.discountLines?.length > 0 && (
+            <div className="mt-2 text-[11px]">
+              <div className="font-semibold text-slate-700">Discounts applied</div>
+              {data.discountLines.map((line, index) => (
+                <div key={index} className="flex items-center justify-between gap-2 text-slate-600">
+                  <span>{line.name}</span>
+                  <span className="font-mono tabular-nums">− {formatPaise(line.amountPaise)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
           {data.payment?.reference && (
             <div className="mt-3 text-[11px]">
               <span className="font-semibold">Transaction reference:</span>{" "}
