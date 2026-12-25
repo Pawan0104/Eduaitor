@@ -33,12 +33,9 @@ export default function ClassesSubjects() {
   const [sectionMenuIndex, setSectionMenuIndex] = useState(null);
   const [rosterStudents, setRosterStudents] = useState([]);
   const [rosterUnassigned, setRosterUnassigned] = useState([]);
+  const [rosterMonitor, setRosterMonitor] = useState(null);
   const [assignPanelOpen, setAssignPanelOpen] = useState(false);
   const [assigningStudentId, setAssigningStudentId] = useState(null);
-  const [monitorOpen, setMonitorOpen] = useState(false);
-  const [monitorSection, setMonitorSection] = useState(null);
-  const [monitorStudents, setMonitorStudents] = useState([]);
-  const [monitorLoading, setMonitorLoading] = useState(false);
   const [rollNoOpen, setRollNoOpen] = useState(false);
   const [rollNoSection, setRollNoSection] = useState(null);
   const [rollNoStudents, setRollNoStudents] = useState([]);
@@ -136,6 +133,7 @@ export default function ClassesSubjects() {
     setRosterLoading(true);
     setRosterStudents([]);
     setRosterUnassigned([]);
+    setRosterMonitor(null);
     setAssignPanelOpen(openAssign);
     try {
       // Default API page size is 10, so a section could look empty even when
@@ -638,9 +636,7 @@ export default function ClassesSubjects() {
                               </button>
                               {sectionMenuIndex === i && (
                                 <div className="absolute right-0 mt-1 w-48 bg-white border border-slate-200 rounded-lg shadow-lg z-10 py-1">
-                                  <button type="button" onClick={() => { setSectionMenuIndex(null); loadRoster(d); }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">View Students</button>
                                   <button type="button" onClick={() => { setSectionMenuIndex(null); loadRoster(d, { openAssign: true }); }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">Add / Assign Students</button>
-                                  <button type="button" onClick={async () => { setSectionMenuIndex(null); setMonitorSection(d); setMonitorOpen(true); setMonitorLoading(true); setMonitorStudents([]); try { const res = await axios.get(`${API}/students`, { params: { classId: selectedClass._id, status: "all", limit: "all" }, withCredentials: true }); const all = res.data?.data || res.data || []; const secId = d.sectionId?._id || d.sectionId; const filtered = (Array.isArray(all) ? all : []).filter((st) => String(st.sectionId?._id || st.sectionId) === String(secId)); setMonitorStudents(filtered); } catch (err) { toast.error(err?.response?.data?.message || "Failed to load students."); } finally { setMonitorLoading(false); } }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">Assign Class Monitor</button>
                                   <button type="button" onClick={async () => { setSectionMenuIndex(null); setRollNoSection(d); setRollNoOpen(true); setRollNoLoading(true); setRollNoStudents([]); try { const res = await axios.get(`${API}/students`, { params: { classId: selectedClass._id, status: "all", limit: "all" }, withCredentials: true }); const all = res.data?.data || res.data || []; const secId = d.sectionId?._id || d.sectionId; const filtered = (Array.isArray(all) ? all : []).filter((st) => String(st.sectionId?._id || st.sectionId) === String(secId)); setRollNoStudents(filtered); } catch (err) { toast.error(err?.response?.data?.message || "Failed to load students."); } finally { setRollNoLoading(false); } }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">Auto-Assign Roll No.</button>
                                   <button type="button" onClick={() => { setSectionMenuIndex(null); setEditSectionClass(selectedClass); setEditSectionDetail(d); setEditSectionName(d.sectionName || ""); setEditSectionCapacity(d.capacity || 40); setEditSectionRoom(d.roomNumber || ""); setEditSectionOpen(true); }} className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">Edit Section Details</button>
                                   <button type="button" onClick={() => { setSectionMenuIndex(null); if (window.confirm(`Delete section ${d.sectionName}?`)) toast.info("Delete section coming soon."); }} className="w-full text-left px-3 py-2 text-xs text-rose-600 hover:bg-rose-50">Delete Section</button>
@@ -1191,7 +1187,11 @@ export default function ClassesSubjects() {
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Class Monitor</div>
-                  <div className="text-sm font-bold text-slate-900 mt-0.5 truncate">Not Selected</div>
+                  <div className="text-sm font-bold text-slate-900 mt-0.5 truncate">
+                    {rosterMonitor
+                      ? `${rosterMonitor.firstName || ""} ${rosterMonitor.lastName || ""}`.trim() || "Selected"
+                      : "Not Selected"}
+                  </div>
                 </div>
               </div>
             )}
@@ -1258,6 +1258,7 @@ export default function ClassesSubjects() {
                     <th className="text-left px-3 py-2 font-semibold">Name</th>
                     <th className="text-left px-3 py-2 font-semibold">Father</th>
                     <th className="text-left px-3 py-2 font-semibold">Mobile</th>
+                    <th className="text-left px-3 py-2 font-semibold">Class Monitor</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1270,54 +1271,30 @@ export default function ClassesSubjects() {
                       </td>
                       <td className="px-3 py-2 text-slate-600">{st.fatherName || "—"}</td>
                       <td className="px-3 py-2 text-slate-600">{st.fatherMobile || st.parentMobile || "—"}</td>
+                      <td className="px-3 py-2">
+                        {String(rosterMonitor?._id) === String(st._id) ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
+                            ✓ Monitor
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRosterMonitor(st);
+                              toast.success(
+                                `${`${st.firstName || ""} ${st.lastName || ""}`.trim() || "Student"} assigned as class monitor.`,
+                              );
+                            }}
+                            className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-[#4834b8] text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                          >
+                            Assign Monitor
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            )}
-          </div>
-        </div>
-      </div>
-    )}
-    {monitorOpen && (
-      <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl w-full max-w-2xl shadow-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">
-                Assign Class Monitor — Section {monitorSection?.sectionName}
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {selectedClass?.name} · Select a student to be the class monitor
-              </p>
-            </div>
-            <button type="button" onClick={() => setMonitorOpen(false)} className="text-slate-400 hover:text-slate-600">✕</button>
-          </div>
-          <div className="p-5 max-h-[60vh] overflow-y-auto">
-            {monitorLoading ? (
-              <p className="text-sm text-slate-400 text-center py-6">Loading…</p>
-            ) : monitorStudents.length === 0 ? (
-              <p className="text-sm text-slate-400 text-center py-6">No students in this section.</p>
-            ) : (
-              <div className="space-y-2">
-                {monitorStudents.map((st) => (
-                  <button
-                    key={st._id}
-                    type="button"
-                    onClick={() => {
-                      toast.success(`Assigned ${`${st.firstName || ""} ${st.lastName || ""}`.trim()} as class monitor.`);
-                      setMonitorOpen(false);
-                    }}
-                    className="w-full text-left flex items-center justify-between gap-3 p-3 rounded-lg border border-slate-200 hover:bg-indigo-50 hover:border-indigo-300 transition"
-                  >
-                    <div>
-                      <div className="text-sm font-medium text-slate-900">{`${st.firstName || ""} ${st.lastName || ""}`.trim() || "—"}</div>
-                      <div className="text-[11px] text-slate-500">Roll: {st.rollNo || "—"} · Adm: {st.studentId || "—"}</div>
-                    </div>
-                    <span className="text-xs font-semibold text-[#4834b8]">Select</span>
-                  </button>
-                ))}
-              </div>
             )}
           </div>
         </div>
