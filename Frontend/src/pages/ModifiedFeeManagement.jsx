@@ -24,6 +24,12 @@ const TABS = [
   { key: "reports", label: "Reports" },
 ];
 
+/** One accent per tab; cards inside a tab inherit it through --tab-accent. */
+const TAB_COLORS = [
+  "#4f46e5", "#7c3aed", "#0284c7", "#059669", "#d97706", "#e11d48",
+  "#0d9488", "#c026d3", "#2563eb", "#ea580c", "#0891b2", "#db2777",
+];
+
 const FREQUENCIES = [
   ["monthly", "Monthly (12)"],
   ["quarterly", "Quarterly (4)"],
@@ -83,7 +89,10 @@ async function request(method, path, { data, params } = {}) {
 /* ── Small UI primitives ─────────────────────────────────────────── */
 function Card({ title, description, actions, children }) {
   return (
-    <div className="rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
+    <div
+      className="rounded-2xl border border-[rgb(var(--border))] border-t-4 bg-[rgb(var(--surface))] p-4 shadow-sm"
+      style={{ borderTopColor: "var(--tab-accent, #6366f1)" }}
+    >
       {(title || actions) && (
         <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
           <div>
@@ -222,7 +231,7 @@ function Table({ headers, children, empty, sort, onSort }) {
   return (
     <div className="overflow-x-auto rounded-xl border border-[rgb(var(--border))]">
       <table className="w-full text-left text-[11px]">
-        <thead className="bg-[rgb(var(--bg))] text-[rgb(var(--text-muted))]">
+        <thead className="bg-indigo-50/70 text-indigo-700">
           <tr>
             {columns.map((column) => {
               const sortable = Boolean(column.key && onSort);
@@ -1326,6 +1335,39 @@ function AssignTab({ meta }) {
       setBusy(false);
     }
   };
+
+  const assignedStudentIds = useMemo(
+    () =>
+      new Set(
+        assignments
+          .filter((row) => row.status === "active")
+          .map((row) => String(row.studentId)),
+      ),
+    [assignments],
+  );
+  const unassignedStudents = useMemo(
+    () =>
+      (meta.students || []).filter(
+        (student) => !assignedStudentIds.has(String(student._id)),
+      ),
+    [meta.students, assignedStudentIds],
+  );
+  const assignOne = async (student) => {
+    if (!structureId) return toast.error("Select a structure");
+    try {
+      const body = await request("post", "/assignments/assign", {
+        data: { structureId, studentIds: [idOf(student)] },
+      });
+      toast.success(
+        body.assigned
+          ? `${studentName(student)} assigned`
+          : body.results?.[0]?.status || "Already assigned",
+      );
+      await reloadAssignments();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
   return (
     <div className="space-y-3">
       <Card title="Assign fees to students" description="Assigns the published structure to every matching active student and generates installments.">
@@ -1347,6 +1389,29 @@ function AssignTab({ meta }) {
             Target: {selected.targetType} · {selected.lines?.length || 0} fee head(s) · {inr(selected.totalPaise)}
           </p>
         )}
+      </Card>
+
+      <Card
+        title={`Students not yet assigned (${unassignedStudents.length})`}
+        description="Linked from the student directory; assign the selected structure directly."
+      >
+        <Table
+          headers={["Student", "Admission", "Class", "Action"]}
+          empty="Every student has a fee assignment."
+        >
+          {unassignedStudents.slice(0, 100).map((student) => (
+            <tr key={idOf(student)}>
+              <td className="px-3 py-2 font-semibold">{studentName(student)}</td>
+              <td className="px-3 py-2">{student.studentId || "—"}</td>
+              <td className="px-3 py-2">{student.classId?.name || "—"}</td>
+              <td className="px-3 py-2">
+                <Button variant="ghost" onClick={() => assignOne(student)}>
+                  Assign
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </Table>
       </Card>
 
       <Card
@@ -2890,6 +2955,8 @@ export default function ModifiedFeeManagement() {
   const [tab, setTab] = useState("dashboard");
   const [meta, setMeta] = useState({});
   const [loading, setLoading] = useState(true);
+  const activeIndex = Math.max(0, TABS.findIndex((item) => item.key === tab));
+  const accent = TAB_COLORS[activeIndex % TAB_COLORS.length];
 
   useEffect(() => {
     request("get", "/meta")
@@ -2901,48 +2968,68 @@ export default function ModifiedFeeManagement() {
   return (
     <div className="min-h-screen bg-[rgb(var(--bg))] p-4 sm:p-6">
       <div className="mx-auto max-w-6xl space-y-4">
-        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4">
-          <h1 className="text-lg font-bold text-slate-900">Modified Fee Management</h1>
-          <p className="mt-0.5 text-xs text-slate-600">
+        <div
+          className="rounded-2xl p-4 text-white shadow-sm"
+          style={{
+            background: `linear-gradient(120deg, ${accent} 0%, #7c3aed 55%, #0ea5e9 100%)`,
+          }}
+        >
+          <h1 className="text-lg font-bold">Modified Fee Management</h1>
+          <p className="mt-0.5 text-xs text-white/85">
             Independent fee workspace · session {meta.academicYear || "…"} · records are stored separately from the existing fee system.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-1.5 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-1.5">
-          {TABS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => setTab(item.key)}
-              className={`cursor-pointer rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
-                tab === item.key
-                  ? "bg-[rgb(var(--primary))] text-[rgb(var(--on-primary,255_255_255))]"
-                  : "text-[rgb(var(--text))] hover:bg-[rgb(var(--bg))]"
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+          {TABS.map((item, index) => {
+            const color = TAB_COLORS[index % TAB_COLORS.length];
+            const active = tab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setTab(item.key)}
+                style={
+                  active
+                    ? { backgroundColor: color, borderColor: color }
+                    : { color }
+                }
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-bold transition ${
+                  active
+                    ? "text-white shadow-sm"
+                    : "border-transparent hover:bg-[rgb(var(--bg))]"
+                }`}
+              >
+                <span
+                  className="inline-block h-2 w-2 rounded-full"
+                  style={{ backgroundColor: active ? "#ffffff" : color }}
+                />
+                {item.label}
+              </button>
+            );
+          })}
         </div>
 
-        {loading ? (
-          <p className="text-xs text-[rgb(var(--text-muted))]">Loading fee setup…</p>
-        ) : (
-          <>
-            {tab === "dashboard" && <DashboardTab meta={meta} />}
-            {tab === "heads" && <HeadsTab />}
-            {tab === "structures" && <StructuresTab meta={meta} />}
-            {tab === "assign" && <AssignTab meta={meta} />}
-            {tab === "collect" && <CollectTab meta={meta} />}
-            {tab === "payment-history" && <PaymentHistoryTab meta={meta} />}
-            {tab === "dues-list" && <DuesListTab meta={meta} />}
-            {tab === "defaulters" && <DefaultersTab meta={meta} />}
-            {tab === "transport-master" && <TransportMasterTab />}
-            {tab === "transport-assign" && <TransportAssignTab meta={meta} />}
-            {tab === "ledger" && <LedgerTab meta={meta} />}
-            {tab === "reports" && <ReportsTab meta={meta} />}
-          </>
-        )}
+        <div style={{ "--tab-accent": accent }}>
+          {loading ? (
+            <p className="text-xs text-[rgb(var(--text-muted))]">Loading fee setup…</p>
+          ) : (
+            <>
+              {tab === "dashboard" && <DashboardTab meta={meta} />}
+              {tab === "heads" && <HeadsTab />}
+              {tab === "structures" && <StructuresTab meta={meta} />}
+              {tab === "assign" && <AssignTab meta={meta} />}
+              {tab === "collect" && <CollectTab meta={meta} />}
+              {tab === "payment-history" && <PaymentHistoryTab meta={meta} />}
+              {tab === "dues-list" && <DuesListTab meta={meta} />}
+              {tab === "defaulters" && <DefaultersTab meta={meta} />}
+              {tab === "transport-master" && <TransportMasterTab />}
+              {tab === "transport-assign" && <TransportAssignTab meta={meta} />}
+              {tab === "ledger" && <LedgerTab meta={meta} />}
+              {tab === "reports" && <ReportsTab meta={meta} />}
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
