@@ -623,7 +623,11 @@ export async function findApplicablePublishedStructure({
  * Create/approve an assignment for the published mapping and generate dues.
  * Re-running is safe: due generation upserts by assignment/head/plan-line.
  */
-export async function applyPublishedFeeMapping(req, student) {
+export async function applyPublishedFeeMapping(
+  req,
+  student,
+  { customAdjustments = [] } = {},
+) {
   const schoolId = schoolIdFromReq(req);
   const year = academicYearFromReq(req);
   const structure = await findApplicablePublishedStructure({
@@ -659,7 +663,7 @@ export async function applyPublishedFeeMapping(req, student) {
       structureVersionId: structure._id,
       optionalHeadIds: [],
       discounts: [],
-      customAdjustments: [],
+      customAdjustments,
     });
   }
   if (assignment.approval?.status !== "approved") {
@@ -799,7 +803,9 @@ export async function assignStudentToGroup(req, studentId, body = {}) {
 
   if (settings.autoApplyFeeMapping) {
     try {
-      fee = await applyPublishedFeeMapping(req, recorded.student);
+      fee = await applyPublishedFeeMapping(req, recorded.student, {
+        customAdjustments: body.customAdjustments || [],
+      });
     } catch (error) {
       fee = {
         status: "failed",
@@ -1202,7 +1208,7 @@ export async function syncStudentServiceEnrollments(req, student = {}) {
 export async function autoAssignStudentAfterChange(
   req,
   student,
-  { source = "Student Profile" } = {},
+  { source = "Student Profile", customAdjustments = [] } = {},
 ) {
   if (!req?.user?.school_id || !student?._id) return null;
   try {
@@ -1214,6 +1220,7 @@ export async function autoAssignStudentAfterChange(
     const result = await assignStudentToGroup(req, student._id, {
       source,
       reason: "Automatic assignment after student profile change",
+      customAdjustments,
     });
     return result;
   } catch (error) {

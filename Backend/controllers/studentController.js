@@ -517,10 +517,44 @@ const assertSectionCapacity = async (schoolId, classId, sectionId, excludeStuden
 
 /* ================= CREATE STUDENT ================= */
 
+/** Validate per-student fee breakdown edits sent by the admission form. */
+const parseFeeCustomAdjustments = (value) => {
+  if (!value) return [];
+  let list = value;
+  if (typeof value === "string") {
+    try {
+      list = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 50).flatMap((entry) => {
+    const headId = String(entry?.headId || "").trim();
+    const amountPaise = Number(entry?.amountPaise);
+    if (!mongoose.Types.ObjectId.isValid(headId)) return [];
+    if (!Number.isSafeInteger(amountPaise) || amountPaise === 0) return [];
+    return [
+      {
+        headId,
+        amountPaise,
+        label: String(entry?.label || "Admission fee edit").slice(0, 120),
+        reason: String(
+          entry?.reason || "Admission fee breakdown edited",
+        ).slice(0, 300),
+      },
+    ];
+  });
+};
+
 export const createStudent = async (req, res) => {
   try {
     const schoolId = req.user?.school_id;
     const { ...safeBody } = req.body;
+    const feeCustomAdjustments = parseFeeCustomAdjustments(
+      req.body?.feeCustomAdjustments,
+    );
+    delete safeBody.feeCustomAdjustments;
     normalizeStudentFeeFields(safeBody);
 
     const idErrors = sanitizeStudentObjectIds(safeBody);
@@ -1111,11 +1145,12 @@ export const createStudent = async (req, res) => {
     }
 
     // Assign the fee student group + published fee mapping (non-blocking).
-    autoAssignStudentAfterChange(req, student, { source: "Admission" }).catch(
-      (groupErr) => {
-        console.error("student-group auto assignment after create failed:", groupErr);
-      },
-    );
+    autoAssignStudentAfterChange(req, student, {
+      source: "Admission",
+      customAdjustments: feeCustomAdjustments,
+    }).catch((groupErr) => {
+      console.error("student-group auto assignment after create failed:", groupErr);
+    });
 
     const schoolDoc = await School.findById(schoolId)
       .select("school_name")
@@ -1656,6 +1691,10 @@ export const updateStudent = async (req, res) => {
   try {
     const schoolId = req.user?.school_id;
     const { ...safeBody } = req.body;
+    const feeCustomAdjustments = parseFeeCustomAdjustments(
+      req.body?.feeCustomAdjustments,
+    );
+    delete safeBody.feeCustomAdjustments;
 
     if (!schoolId) {
       return res.status(400).json({
@@ -2031,6 +2070,7 @@ export const updateStudent = async (req, res) => {
     // Re-evaluate the fee student group after class / preference changes.
     autoAssignStudentAfterChange(req, updatedStudent, {
       source: "Student Profile",
+      customAdjustments: feeCustomAdjustments,
     }).catch((groupErr) => {
       console.error("student-group auto assignment after update failed:", groupErr);
     });

@@ -766,6 +766,8 @@ const StudentManagement = () => {
   const [sections, setSections] = useState([]);
 
   const [feeStructure, setFeeStructure] = useState([]);
+  const [feeEditMode, setFeeEditMode] = useState(false);
+  const [feeEdits, setFeeEdits] = useState({});
   const [transportRoutes, setTransportRoutes] = useState([]);
   const [freqFilter, setFreqFilter] = useState("annually");
 
@@ -978,6 +980,40 @@ const StudentManagement = () => {
     return calcAmount(amount);
   };
 
+  // Per-head edits made by staff who can already edit students. Only plain
+  // recurring heads map back to a Fee Management (New) structure line.
+  const isFeeEditable = (fee) =>
+    Boolean(fee?.headId) &&
+    !fee?.isOptional &&
+    !isBusFeeComponent(fee) &&
+    !["transport", "hostel"].includes(String(fee?.serviceType || "none"));
+
+  const editedFeeAmount = useCallback((fee) => {
+    const key = fee?.headId ? String(fee.headId) : "";
+    if (!key) return null;
+    const raw = feeEdits[key];
+    if (raw === undefined || raw === "") return null;
+    const amount = Number(raw);
+    return Number.isFinite(amount) && amount >= 0 ? amount : null;
+  }, [feeEdits]);
+
+  const buildFeeCustomAdjustments = () =>
+    feeStructure.flatMap((fee) => {
+      if (!isFeeEditable(fee)) return [];
+      const edited = editedFeeAmount(fee);
+      if (edited === null) return [];
+      const deltaPaise = Math.round((edited - (Number(fee.amount) || 0)) * 100);
+      if (!deltaPaise) return [];
+      return [
+        {
+          headId: String(fee.headId),
+          label: fee.name || "Fee head",
+          reason: "Admission fee breakdown edited",
+          amountPaise: deltaPaise,
+        },
+      ];
+    });
+
   const getIncludedAnnualTotal = useCallback(
     () =>
       feeStructure.reduce((sum, fee) => {
@@ -990,12 +1026,13 @@ const StudentManagement = () => {
             return sum + Number(calcBusFeeAmount(fee.amount));
           }
 
-          return sum + (Number(fee.amount) || 0);
+          const edited = editedFeeAmount(fee);
+          return sum + (edited !== null ? edited : Number(fee.amount) || 0);
         }
 
         return sum;
       }, 0),
-    [feeStructure, form, isBusFeeComponent, isOptionalFeeSelected, calcBusFeeAmount],
+    [feeStructure, form, isBusFeeComponent, isOptionalFeeSelected, calcBusFeeAmount, editedFeeAmount],
   );
 
   const normalizeFeeFrequency = (value) =>
@@ -1173,6 +1210,12 @@ const StudentManagement = () => {
     };
 
     fetchFeeStructure();
+  }, [form.classId]);
+
+  // Per-student fee edits belong to one class selection only.
+  useEffect(() => {
+    setFeeEdits({});
+    setFeeEditMode(false);
   }, [form.classId]);
 
   /* PREFILL FROM REGISTRATION (middle layer after lead) */
@@ -2556,6 +2599,11 @@ const StudentManagement = () => {
       });
 
       data.set("feeFrequency", freqFilter);
+      // Per-head edits from the admission fee breakdown (this student only).
+      const feeAdjustments = buildFeeCustomAdjustments();
+      if (feeAdjustments.length) {
+        data.set("feeCustomAdjustments", JSON.stringify(feeAdjustments));
+      }
       if (!isEdit) {
         data.set("isActive", "true");
       }
@@ -3555,7 +3603,19 @@ const StudentManagement = () => {
 
                       {feeStructure.length > 0 && (
                         <div className="rounded-lg border border-[rgb(var(--border))] p-4">
-                          <h3 className="mb-2 font-semibold">Fee Heads</h3>
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <h3 className="font-semibold">Fee Heads</h3>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFeeEditMode((current) => !current);
+                                if (feeEditMode) setFeeEdits({});
+                              }}
+                              className="text-xs font-semibold text-[#4834b8] hover:underline"
+                            >
+                              {feeEditMode ? "Cancel edits" : "Edit"}
+                            </button>
+                          </div>
 
                           {feeStructure.map((f, i) => (
                             <div
@@ -3573,9 +3633,43 @@ const StudentManagement = () => {
                                 )}
                               </span>
 
-                              <span>₹{getDisplayAmount(f)}</span>
+                              {feeEditMode && isFeeEditable(f) ? (
+                                <span className="flex items-center gap-1">
+                                  ₹
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    className="w-28 rounded border border-[rgb(var(--border))] px-1.5 py-0.5 text-right text-xs"
+                                    value={
+                                      feeEdits[String(f.headId)] ??
+                                      String(Number(f.amount) || 0)
+                                    }
+                                    onChange={(event) =>
+                                      setFeeEdits((current) => ({
+                                        ...current,
+                                        [String(f.headId)]: event.target.value,
+                                      }))
+                                    }
+                                  />
+                                </span>
+                              ) : (
+                                <span>
+                                  ₹
+                                  {editedFeeAmount(f) !== null
+                                    ? editedFeeAmount(f)
+                                    : getDisplayAmount(f)}
+                                </span>
+                              )}
                             </div>
                           ))}
+
+                          {feeEditMode && (
+                            <p className="mt-1 text-[11px] text-amber-700">
+                              Edits apply only to this student. The class fee
+                              structure is unchanged.
+                            </p>
+                          )}
 
                           <div className="mt-2 flex justify-between border-t border-[rgb(var(--border))] pt-2 font-bold">
                             <span>Annual Total</span>
@@ -3613,8 +3707,8 @@ const StudentManagement = () => {
 
                       <p className="text-xs text-[rgb(var(--text-muted))]">
                         Fees are taken from a published Fee Management (New)
-                        class/student-group/fee-group structure. They are shown
-                        here for reference and cannot be edited.
+                        class/student-group/fee-group structure. Editing a head
+                        above changes only this student's fee assignment.
                       </p>
                     </div>
                   )}

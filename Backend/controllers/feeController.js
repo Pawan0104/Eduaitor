@@ -67,6 +67,7 @@ export const getFeeStructures = async (req, res) => {
 
       if (newStructure) {
         const fees = (newStructure.lines || []).map((line) => ({
+          headId: line.headId,
           name: line.headName,
           amount: Number(line.amountPaise || 0) / 100,
           category:
