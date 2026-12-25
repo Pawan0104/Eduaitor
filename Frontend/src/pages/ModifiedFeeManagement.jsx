@@ -405,6 +405,8 @@ function StructuresTab({ meta }) {
   const [rows, setRows] = useState([]);
   const [busy, setBusy] = useState(false);
   const [studentQuery, setStudentQuery] = useState("");
+  const [viewStructure, setViewStructure] = useState(null);
+  const [editStructure, setEditStructure] = useState(null);
   const [form, setForm] = useState({
     name: "",
     targetType: "class",
@@ -574,6 +576,59 @@ function StructuresTab({ meta }) {
             ? "Structure archived"
             : "Structure reactivated as draft",
       );
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  const openEdit = (row) => {
+    if (row.status !== "Draft") {
+      toast.error("Only draft structures can be edited. Reactivate or revise it first.");
+      return;
+    }
+    setEditStructure({
+      id: idOf(row),
+      name: row.name,
+      lines: (row.lines || []).map((line) => ({
+        headId: idOf(line.headId),
+        amountRupees: String(Number(line.amountPaise || 0) / 100),
+        frequency: line.frequency || "yearly",
+      })),
+    });
+  };
+
+  const updateEditLine = (index, patch) =>
+    setEditStructure((current) =>
+      current
+        ? {
+            ...current,
+            lines: current.lines.map((line, i) =>
+              i === index ? { ...line, ...patch } : line,
+            ),
+          }
+        : current,
+    );
+
+  const saveEdit = async () => {
+    if (!editStructure) return;
+    const lines = editStructure.lines
+      .filter((line) => line.headId && toPaise(line.amountRupees) > 0)
+      .map((line) => ({
+        headId: line.headId,
+        amountPaise: toPaise(line.amountRupees),
+        frequency: line.frequency,
+      }));
+    if (!lines.length) {
+      toast.error("Add at least one fee head with an amount");
+      return;
+    }
+    try {
+      await request("put", `/structures/${editStructure.id}`, {
+        data: { name: editStructure.name, lines },
+      });
+      toast.success("Fee structure updated");
+      setEditStructure(null);
       await load();
     } catch (error) {
       toast.error(error.message);
@@ -759,6 +814,8 @@ function StructuresTab({ meta }) {
               </td>
               <td className="px-3 py-2">
                 <div className="flex gap-1">
+                  <Button variant="ghost" onClick={() => setViewStructure(row)}>View</Button>
+                  {row.status === "Draft" && <Button variant="ghost" onClick={() => openEdit(row)}>Edit</Button>}
                   {row.status === "Draft" && <Button onClick={() => action(row, "publish")}>Publish</Button>}
                   {row.status === "Published" && <Button variant="danger" onClick={() => action(row, "archive")}>Archive</Button>}
                   {row.status === "Archived" && <Button onClick={() => action(row, "reactivate")}>Reactivate</Button>}
@@ -769,6 +826,116 @@ function StructuresTab({ meta }) {
           ))}
         </Table>
       </Card>
+
+      {viewStructure && (
+        <div
+          className="fixed inset-0 z-[9000] flex items-start justify-center overflow-y-auto bg-black/50 p-4"
+          onClick={() => setViewStructure(null)}
+        >
+          <div
+            className="mt-8 w-full max-w-3xl rounded-2xl bg-[rgb(var(--surface))] p-4 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[rgb(var(--border))] pb-2">
+              <div>
+                <h3 className="text-sm font-bold text-[rgb(var(--text))]">{viewStructure.name}</h3>
+                <p className="text-[11px] text-[rgb(var(--text-muted))] capitalize">
+                  {viewStructure.targetType} · {viewStructure.academicYear} · v{viewStructure.version || 0} ·{" "}
+                  <span className="font-semibold">{viewStructure.status}</span>
+                </p>
+              </div>
+              <button type="button" onClick={() => setViewStructure(null)} className="cursor-pointer rounded-lg border border-[rgb(var(--border))] px-2 py-1 text-[11px] font-bold text-[rgb(var(--text-muted))] hover:bg-[rgb(var(--bg))]">
+                ✕
+              </button>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-[rgb(var(--text))]">
+              <div><span className="font-semibold">Total:</span> {inr(viewStructure.totalPaise)}</div>
+              <div><span className="font-semibold">Classes:</span> {viewStructure.classIds?.length || (viewStructure.classId ? 1 : 0)}</div>
+            </div>
+            <div className="mt-3">
+              <Table headers={["Fee head", "Amount", "Frequency", "Due day", "Late fee"]}>
+                {(viewStructure.lines || []).map((line, index) => (
+                  <tr key={index}>
+                    <td className="px-3 py-2 font-semibold">{line.headName}</td>
+                    <td className="px-3 py-2">{inr(line.amountPaise)}</td>
+                    <td className="px-3 py-2">{line.frequency}</td>
+                    <td className="px-3 py-2">{line.dueDay || "—"}</td>
+                    <td className="px-3 py-2">
+                      {!line.lateFeeType || line.lateFeeType === "none"
+                        ? "—"
+                        : `${line.lateFeeType} ${line.lateFeeValue || ""}`}
+                    </td>
+                  </tr>
+                ))}
+              </Table>
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              {viewStructure.status === "Draft" && (
+                <Button onClick={() => { openEdit(viewStructure); setViewStructure(null); }}>
+                  Edit
+                </Button>
+              )}
+              <Button variant="ghost" onClick={() => setViewStructure(null)}>Close</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editStructure && (
+        <div
+          className="fixed inset-0 z-[9000] flex items-start justify-center overflow-y-auto bg-black/50 p-4"
+          onClick={() => setEditStructure(null)}
+        >
+          <div
+            className="mt-8 w-full max-w-3xl rounded-2xl bg-[rgb(var(--surface))] p-4 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[rgb(var(--border))] pb-2">
+              <h3 className="text-sm font-bold text-[rgb(var(--text))]">Edit fee structure</h3>
+              <button type="button" onClick={() => setEditStructure(null)} className="cursor-pointer rounded-lg border border-[rgb(var(--border))] px-2 py-1 text-[11px] font-bold text-[rgb(var(--text-muted))] hover:bg-[rgb(var(--bg))]">
+                ✕
+              </button>
+            </div>
+            <div className="mt-3 space-y-2">
+              <Field label="Structure name">
+                <input className={fieldClass} value={editStructure.name} onChange={(event) => setEditStructure({ ...editStructure, name: event.target.value })} />
+              </Field>
+              {editStructure.lines.map((line, index) => (
+                <div key={index} className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]">
+                  <select className={fieldClass} value={line.headId} onChange={(event) => updateEditLine(index, { headId: event.target.value })}>
+                    <option value="">Select head</option>
+                    {heads.map((head) => (
+                      <option key={idOf(head)} value={idOf(head)}>{head.name}</option>
+                    ))}
+                  </select>
+                  <input className={fieldClass} inputMode="decimal" placeholder="Amount ₹" value={line.amountRupees} onChange={(event) => updateEditLine(index, { amountRupees: event.target.value })} />
+                  <select className={fieldClass} value={line.frequency} onChange={(event) => updateEditLine(index, { frequency: event.target.value })}>
+                    {FREQUENCIES.map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
+                  </select>
+                  <Button variant="danger" disabled={editStructure.lines.length === 1} onClick={() => setEditStructure((current) => ({ ...current, lines: current.lines.filter((_, i) => i !== index) }))}>
+                    Remove
+                  </Button>
+                </div>
+              ))}
+              <Button variant="ghost" onClick={() => setEditStructure((current) => ({ ...current, lines: [...current.lines, emptyLine()] }))}>
+                + Add fee head line
+              </Button>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[rgb(var(--border))] pt-2">
+              <span className="text-xs font-bold text-[rgb(var(--text))]">
+                Total:{" "}
+                {inr(editStructure.lines.reduce((sum, line) => sum + toPaise(line.amountRupees), 0))}
+              </span>
+              <div className="flex gap-2">
+                <Button variant="ghost" onClick={() => setEditStructure(null)}>Cancel</Button>
+                <Button onClick={saveEdit}>Save changes</Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
