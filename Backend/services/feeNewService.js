@@ -2747,6 +2747,29 @@ export async function cancelReceipt(req, id, body = {}) {
     );
     if (payment.status === "cancelled") throw conflict("Receipt already cancelled");
 
+    // A cancelled receipt must never leave paid allocations or refunds behind.
+    // Any receipt that touched a due has to be corrected with the refund /
+    // reversal flow instead of being flagged cancelled.
+    const [allocationCount, refundCount] = await Promise.all([
+      FeeNewPaymentAllocation.countDocuments(
+        { schoolId, paymentId: payment._id },
+        opts(session),
+      ),
+      FeeNewRefund.countDocuments(
+        { schoolId, paymentId: payment._id },
+        opts(session),
+      ),
+    ]);
+    if (
+      allocationCount > 0 ||
+      refundCount > 0 ||
+      Number(payment.refundedPaise || 0) > 0
+    ) {
+      throw conflict(
+        "This receipt has fee allocations or refunds. Post a refund/reversal instead; only receipts without allocations can be cancelled.",
+      );
+    }
+
     payment.status = "cancelled";
     payment.cancellation = {
       reason,

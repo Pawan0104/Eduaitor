@@ -2307,7 +2307,16 @@ function ReceiptsScreen({ meta }) {
               variant="danger"
               disabled={
                 String(detail?.status || "").toLowerCase() === "cancelled" ||
-                Boolean(detail?.cancellation?.cancelledAt)
+                Boolean(detail?.cancellation?.cancelledAt) ||
+                (detail?.allocations?.length || 0) > 0 ||
+                (detail?.refunds?.length || 0) > 0 ||
+                Number(detail?.refundedPaise || 0) > 0
+              }
+              title={
+                (detail?.allocations?.length || 0) > 0 ||
+                (detail?.refunds?.length || 0) > 0
+                  ? "This receipt has fee allocations or refunds. Use Refund / Reversal instead."
+                  : undefined
               }
               onClick={() => { setCancelTarget(detail); setReason(""); }}
             >
@@ -2322,7 +2331,7 @@ function ReceiptsScreen({ meta }) {
       <FeeNewConfirm
         open={Boolean(cancelTarget)}
         title="Cancel receipt?"
-        message="Cancellation requires a reason. This action is recorded in the audit trail."
+        message="Cancellation is only allowed for receipts without fee allocations or refunds. Use Refund / Reversal for collected fees. A reason is recorded in the audit trail."
         confirmLabel="Cancel Receipt"
         busy={busy}
         onClose={() => setCancelTarget(null)}
