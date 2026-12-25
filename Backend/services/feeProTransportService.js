@@ -216,7 +216,6 @@ const syncTransportFromOperational = async (schoolId) => {
   const legacyRoutes = await TransportRoute.find({ schoolId })
     .select("name routeName routeCode status stopSequences")
     .lean();
-  if (!legacyRoutes.length) return;
 
   for (const legacy of legacyRoutes) {
     let route = await FeeProTransportRoute.findOne({
@@ -298,6 +297,29 @@ const syncTransportFromOperational = async (schoolId) => {
       stop.active = legacyStop.status !== "Inactive";
       stop.legacyStopId = stop.legacyStopId || legacyStop._id;
       await stop.save();
+    }
+  }
+
+  // Push the other way too: Fee Pro routes/stops created here must exist in
+  // Transport & GPS Fleet (the admission form reads its route list).
+  const feeRoutes = await FeeProTransportRoute.find({ schoolId });
+  for (const feeRoute of feeRoutes) {
+    const legacyExists = feeRoute.legacyRouteId
+      ? await TransportRoute.exists({ _id: feeRoute.legacyRouteId, schoolId })
+      : null;
+    const legacyRoute = legacyExists
+      ? await TransportRoute.findById(feeRoute.legacyRouteId)
+      : await pushRouteToTransport(feeRoute);
+    if (!legacyRoute) continue;
+    const feeStops = await FeeProTransportStop.find({
+      schoolId,
+      routeId: feeRoute._id,
+    });
+    for (const feeStop of feeStops) {
+      const already = feeStop.legacyStopId
+        ? await TransportStop.exists({ _id: feeStop.legacyStopId, schoolId })
+        : null;
+      if (!already) await pushStopToTransport(feeStop, feeRoute);
     }
   }
 };

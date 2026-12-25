@@ -1129,6 +1129,15 @@ const StudentManagement = () => {
   useEffect(() => {
     const fetchTransportRoutes = async () => {
       try {
+        // Keep Transport & GPS Fleet in sync with Transport Master first, so
+        // routes created there are available to the admission form.
+        try {
+          await axios.get(`${API}/fee-pro/transport/routes`, {
+            withCredentials: true,
+          });
+        } catch {
+          // Admission still works with the existing transport list.
+        }
         const res = await axios.get(`${API}/transport/routes`, {
           withCredentials: true,
         });
@@ -3641,9 +3650,9 @@ const StudentManagement = () => {
                                 setFeeEditMode((current) => !current);
                                 if (feeEditMode) setFeeEdits({});
                               }}
-                              className="text-xs font-semibold text-[#4834b8] hover:underline"
+                              className="cursor-pointer rounded-lg border border-[#4834b8] px-2.5 py-1 text-[11px] font-bold text-[#4834b8] transition hover:bg-indigo-50"
                             >
-                              {feeEditMode ? "Cancel edits" : "Edit"}
+                              {feeEditMode ? "Cancel edits" : "Edit fees"}
                             </button>
                           </div>
 
