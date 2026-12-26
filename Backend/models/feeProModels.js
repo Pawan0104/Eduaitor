@@ -136,8 +136,14 @@ const feeProAssignmentSchema = new Schema(
     /** "transport" assignments are created by the Transport Master flow. */
     kind: {
       type: String,
-      enum: ["regular", "transport"],
+      enum: ["regular", "transport", "additional"],
       default: "regular",
+    },
+    /** Set for Additional Fee demands; one assignment per student per demand. */
+    additionalFeeId: {
+      type: Schema.Types.ObjectId,
+      ref: "FeeProAdditionalFee",
+      default: null,
     },
     /** Per-student deltas applied on top of the structure lines. */
     adjustments: [
@@ -165,8 +171,15 @@ const feeProAssignmentSchema = new Schema(
   { timestamps: true },
 );
 feeProAssignmentSchema.index(
-  { schoolId: 1, academicYear: 1, studentId: 1, structureId: 1, status: 1 },
-  { unique: true, partialFilterExpression: { status: "active" } },
+  {
+    schoolId: 1,
+    academicYear: 1,
+    studentId: 1,
+    structureId: 1,
+    additionalFeeId: 1,
+    status: 1,
+  },
+  { unique: true, name: "feepro_assignment_unique_active", partialFilterExpression: { status: "active" } },
 );
 
 /* ── Installments ─────────────────────────────────────────────────────── */
@@ -178,6 +191,12 @@ const feeProInstallmentSchema = new Schema(
       type: Schema.Types.ObjectId,
       ref: "FeeProAssignment",
       required: true,
+      index: true,
+    },
+    additionalFeeId: {
+      type: Schema.Types.ObjectId,
+      ref: "FeeProAdditionalFee",
+      default: null,
       index: true,
     },
     studentId: {
@@ -381,6 +400,93 @@ feeProRefundSchema.index(
   { unique: true },
 );
 
+/* ── Additional Fee demand (mid-session charge, separate from structures) ── */
+const feeProAdditionalFeeSchema = new Schema(
+  {
+    schoolId,
+    academicYear: { type: String, required: true, trim: true, index: true },
+    demandNo: { type: String, required: true, trim: true },
+    title: { type: String, required: true, trim: true, maxlength: 160 },
+    headId: { type: Schema.Types.ObjectId, ref: "FeeProHead", required: true },
+    headName: { type: String, required: true, trim: true },
+    description: { type: String, trim: true, default: "", maxlength: 1000 },
+    paymentInstructions: { type: String, trim: true, default: "", maxlength: 1000 },
+    internalNotes: { type: String, trim: true, default: "", maxlength: 1000 },
+    applicabilityType: {
+      type: String,
+      enum: ["compulsory", "optional", "conditional"],
+      default: "compulsory",
+    },
+    amountPaise: { type: Number, required: true, min: 1 },
+    dueDate: { type: Date, required: true },
+    applicableDate: { type: Date, default: null },
+    lateFeeType: {
+      type: String,
+      enum: ["none", "fixed", "percent", "per_day"],
+      default: "none",
+    },
+    lateFeeValue: { type: Number, default: 0, min: 0 },
+    lateFeeMaxPaise: { type: Number, default: 0, min: 0 },
+    graceDays: { type: Number, default: 0, min: 0 },
+    selection: {
+      scope: {
+        type: String,
+        enum: ["school", "classes", "sections", "students"],
+        default: "students",
+      },
+      classIds: [{ type: Schema.Types.ObjectId, ref: "Class" }],
+      sectionIds: [{ type: Schema.Types.ObjectId, ref: "Section" }],
+      studentIds: [{ type: Schema.Types.ObjectId, ref: "Student" }],
+      excludedStudentIds: [{ type: Schema.Types.ObjectId, ref: "Student" }],
+    },
+    /** Student list captured at publication; later class moves do not change it. */
+    snapshotStudentIds: [{ type: Schema.Types.ObjectId, ref: "Student" }],
+    snapshotExcludedIds: [{ type: Schema.Types.ObjectId, ref: "Student" }],
+    snapshotAt: { type: Date, default: null },
+    status: {
+      type: String,
+      enum: ["Draft", "Published", "Cancelled"],
+      default: "Draft",
+    },
+    publishedAt: { type: Date, default: null },
+    publishedBy: { type: Object, default: null },
+    cancelledAt: { type: Date, default: null },
+    cancelledBy: { type: Object, default: null },
+    cancelReason: { type: String, trim: true, default: "" },
+    createdBy: { type: Object, default: null },
+    updatedBy: { type: Object, default: null },
+  },
+  { timestamps: true },
+);
+feeProAdditionalFeeSchema.index({ schoolId: 1, academicYear: 1, demandNo: 1 }, { unique: true });
+
+/* Optional-fee participation: who was invited and who confirmed. */
+const feeProAdditionalParticipationSchema = new Schema(
+  {
+    schoolId,
+    academicYear: { type: String, required: true, trim: true },
+    additionalFeeId: {
+      type: Schema.Types.ObjectId,
+      ref: "FeeProAdditionalFee",
+      required: true,
+    },
+    studentId: { type: Schema.Types.ObjectId, ref: "Student", required: true },
+    status: {
+      type: String,
+      enum: ["invited", "confirmed", "declined"],
+      default: "invited",
+    },
+    source: { type: String, enum: ["staff"], default: "staff" },
+    confirmedBy: { type: Object, default: null },
+    confirmedAt: { type: Date, default: null },
+  },
+  { timestamps: true },
+);
+feeProAdditionalParticipationSchema.index(
+  { schoolId: 1, additionalFeeId: 1, studentId: 1 },
+  { unique: true },
+);
+
 /* ── Audit + receipt counter ─────────────────────────────────────────── */
 const feeProAuditSchema = new Schema(
   {
@@ -527,6 +633,8 @@ const feeProDiscountRuleSchema = new Schema(
     transportEligible: { type: Boolean, default: false },
     hostelEligible: { type: Boolean, default: false },
     lateFeeEligible: { type: Boolean, default: false },
+    /** Additional Fee demands are excluded from discounts unless opted in. */
+    additionalEligible: { type: Boolean, default: false },
     createdBy: { type: Object, default: null },
     updatedBy: { type: Object, default: null },
   },
@@ -648,3 +756,9 @@ export const FeeProAudit =
 export const FeeProCounter =
   mongoose.models.FeeProCounter ||
   mongoose.model("FeeProCounter", feeProCounterSchema);
+export const FeeProAdditionalFee =
+  mongoose.models.FeeProAdditionalFee ||
+  mongoose.model("FeeProAdditionalFee", feeProAdditionalFeeSchema);
+export const FeeProAdditionalParticipation =
+  mongoose.models.FeeProAdditionalParticipation ||
+  mongoose.model("FeeProAdditionalParticipation", feeProAdditionalParticipationSchema);

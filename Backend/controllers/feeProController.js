@@ -52,6 +52,19 @@ import {
   updateStructure,
   waiveLateFee,
 } from "../services/feeProService.js";
+import {
+  cancelAdditionalFee,
+  createAdditionalFee,
+  deleteAdditionalFee,
+  generateAdditionalFee,
+  getAdditionalFee,
+  getAdditionalFeeReport,
+  listAdditionalFees,
+  previewAdditionalFee,
+  publishAdditionalFee,
+  setAdditionalParticipation,
+  updateAdditionalFee,
+} from "../services/feeProAdditionalService.js";
 
 const asyncHandler = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch((error) => {
@@ -127,3 +140,15 @@ export const discountQuote = asyncHandler(async (req, res) => ok(res, await quot
 export const discountApplicationsList = asyncHandler(async (req, res) => ok(res, await listDiscountApplications(req, req.query)));
 export const discountApplicationRequest = asyncHandler(async (req, res) => ok(res, await requestDiscountApplication(req, req.body || {}), "Discount requested", 201));
 export const discountApplicationReview = asyncHandler(async (req, res) => ok(res, await reviewDiscountApplication(req, req.params.id, req.body || {}), "Discount application reviewed"));
+
+export const additionalFeesList = asyncHandler(async (req, res) => ok(res, await listAdditionalFees(req, req.query || {})));
+export const additionalFeesCreate = asyncHandler(async (req, res) => ok(res, await createAdditionalFee(req, req.body || {}), "Additional fee saved as draft", 201));
+export const additionalFeesGet = asyncHandler(async (req, res) => ok(res, await getAdditionalFee(req, req.params.id)));
+export const additionalFeesUpdate = asyncHandler(async (req, res) => ok(res, await updateAdditionalFee(req, req.params.id, req.body || {}), "Draft updated"));
+export const additionalFeesDelete = asyncHandler(async (req, res) => ok(res, await deleteAdditionalFee(req, req.params.id), "Draft deleted"));
+export const additionalFeesPreview = asyncHandler(async (req, res) => ok(res, await previewAdditionalFee(req, req.params.id)));
+export const additionalFeesPublish = asyncHandler(async (req, res) => ok(res, await publishAdditionalFee(req, req.params.id), "Additional fee published"));
+export const additionalFeesGenerate = asyncHandler(async (req, res) => ok(res, await generateAdditionalFee(req, req.params.id), "Demands generated"));
+export const additionalFeesParticipation = asyncHandler(async (req, res) => ok(res, await setAdditionalParticipation(req, req.params.id, req.body || {}), "Participation recorded"));
+export const additionalFeesCancel = asyncHandler(async (req, res) => ok(res, await cancelAdditionalFee(req, req.params.id, req.body || {}), "Additional fee cancelled"));
+export const additionalFeesReport = asyncHandler(async (req, res) => ok(res, await getAdditionalFeeReport(req, req.query || {})));

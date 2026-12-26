@@ -23,6 +23,7 @@ const TABS = [
   { key: "discounts", label: "Discount Master" },
   { key: "transport-master", label: "Transport Master" },
   { key: "transport-assign", label: "Assign Transport" },
+  { key: "additional-fee", label: "Additional Fee" },
   { key: "ledger", label: "Student Ledger" },
   { key: "reports", label: "Reports" },
 ];
@@ -3319,6 +3320,7 @@ const EMPTY_DISCOUNT = {
   requiresApproval: false,
   transportEligible: false,
   hostelEligible: false,
+  additionalEligible: false,
   headIds: [],
   active: true,
 };
@@ -3405,6 +3407,7 @@ function DiscountMasterTab({ meta }) {
       requiresApproval: Boolean(row.requiresApproval),
       transportEligible: Boolean(row.transportEligible),
       hostelEligible: Boolean(row.hostelEligible),
+      additionalEligible: Boolean(row.additionalEligible),
       headIds: (row.headIds || []).map(String),
       active: row.active !== false,
     });
@@ -3431,6 +3434,7 @@ function DiscountMasterTab({ meta }) {
         requiresApproval: form.requiresApproval,
         transportEligible: form.transportEligible,
         hostelEligible: form.hostelEligible,
+        additionalEligible: form.additionalEligible,
         headIds: form.headIds,
         active: form.active,
       };
@@ -3544,6 +3548,7 @@ function DiscountMasterTab({ meta }) {
               ["requiresApproval", "Requires admin approval"],
               ["transportEligible", "Transport fee eligible"],
               ["hostelEligible", "Hostel fee eligible"],
+              ["additionalEligible", "Applies to Additional Fees"],
               ["active", "Active"],
             ].map(([key, label]) => (
               <label key={key} className="flex cursor-pointer items-center gap-2">
@@ -3792,6 +3797,656 @@ function ReportsTab({ meta }) {
   );
 }
 
+/* ── Additional Fee (mid-session demands) ───────────────────────── */
+const AF_VIEWS = [
+  ["create", "Create Additional Fee"],
+  ["drafts", "Draft Fees"],
+  ["published", "Published Fees"],
+  ["cancelled", "Cancelled / Reversed"],
+  ["reports", "Reports"],
+];
+const AF_REPORTS = [
+  ["demands", "Additional Fee Demand Report"],
+  ["collection", "Fee-wise Collection Report"],
+  ["outstanding", "Fee-wise Outstanding Report"],
+  ["class", "Class-wise Additional Fee Report"],
+  ["student", "Student-wise Additional Fee Statement"],
+  ["participation", "Participation / Confirmation Report"],
+  ["cancelled", "Cancelled / Reversed Fee Report"],
+  ["breakdown", "Discount & Late Fee Breakdown"],
+];
+const AF_EMPTY = {
+  title: "",
+  headId: "",
+  description: "",
+  paymentInstructions: "",
+  internalNotes: "",
+  applicabilityType: "compulsory",
+  amount: "",
+  dueDate: "",
+  applicableDate: "",
+  lateFeeType: "none",
+  lateFeeValue: "",
+  lateFeeMaxRupees: "",
+  graceDays: "0",
+  scope: "students",
+  classIds: [],
+  sectionIds: [],
+  studentIds: [],
+  excludedStudentIds: [],
+};
+const AF_STATE = {
+  generated: "Generated",
+  will_generate: "Will generate",
+  invited: "Invited",
+  declined: "Declined",
+  not_invited: "Not invited",
+};
+const humanize = (key) =>
+  key
+    .replace(/Paise$/, "")
+    .replace(/([A-Z])/g, " $1")
+    .replace(/^./, (char) => char.toUpperCase());
+const formatCell = (key, value) => {
+  if (value === null || value === undefined || value === "") return "—";
+  if (/Paise$/.test(key)) return inr(value);
+  if (/(Date|At)$/.test(key)) return shortDate(value);
+  if (key === "collectedPct") return `${value}%`;
+  return String(value);
+};
+const studentOption = (student) => ({
+  value: idOf(student),
+  label: `${studentName(student)} · ${student.studentId || "—"} · ${student.classId?.name || ""}`,
+});
+
+function AdditionalFeeTab({ meta }) {
+  const [view, setView] = useState("drafts");
+  const [demands, setDemands] = useState([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [editingId, setEditingId] = useState("");
+  const [form, setForm] = useState(AF_EMPTY);
+  const [busy, setBusy] = useState(false);
+  const heads = meta.heads || [];
+  const classes = meta.classes || [];
+  const sections = meta.sections || [];
+  const students = meta.students || [];
+
+  const load = useCallback(async () => {
+    try {
+      setDemands(await request("get", "/additional-fees"));
+    } catch (error) {
+      toast.error(error.message);
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  const ids = (list) => (list || []).map(String);
+  const sectionLabel = (section) =>
+    `${section.name}${section.classNames?.length ? ` · ${section.classNames.join(", ")}` : ""}`;
+
+  const startEdit = (row) => {
+    setEditingId(idOf(row));
+    setSelectedId("");
+    setForm({
+      title: row.title || "",
+      headId: idOf(row.headId),
+      description: row.description || "",
+      paymentInstructions: row.paymentInstructions || "",
+      internalNotes: row.internalNotes || "",
+      applicabilityType: row.applicabilityType || "compulsory",
+      amount: String(Number(row.amountPaise || 0) / 100),
+      dueDate: row.dueDate ? String(row.dueDate).slice(0, 10) : "",
+      applicableDate: row.applicableDate ? String(row.applicableDate).slice(0, 10) : "",
+      lateFeeType: row.lateFeeType || "none",
+      lateFeeValue:
+        row.lateFeeType === "percent"
+          ? String(row.lateFeeValue || 0)
+          : String(Number(row.lateFeeValue || 0) / 100),
+      lateFeeMaxRupees: row.lateFeeMaxPaise ? String(row.lateFeeMaxPaise / 100) : "",
+      graceDays: String(row.graceDays || 0),
+      scope: row.selection?.scope || "students",
+      classIds: ids(row.selection?.classIds),
+      sectionIds: ids(row.selection?.sectionIds),
+      studentIds: ids(row.selection?.studentIds),
+      excludedStudentIds: ids(row.selection?.excludedStudentIds),
+    });
+    setView("create");
+  };
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const data = {
+        title: form.title,
+        headId: form.headId,
+        description: form.description,
+        paymentInstructions: form.paymentInstructions,
+        internalNotes: form.internalNotes,
+        applicabilityType: form.applicabilityType,
+        amountPaise: toPaise(form.amount),
+        dueDate: form.dueDate || undefined,
+        applicableDate: form.applicableDate || undefined,
+        lateFeeType: form.lateFeeType,
+        lateFeeValue:
+          form.lateFeeType === "percent" ? Number(form.lateFeeValue || 0) : toPaise(form.lateFeeValue),
+        lateFeeMaxPaise: toPaise(form.lateFeeMaxRupees),
+        graceDays: Number(form.graceDays) || 0,
+        selection: {
+          scope: form.scope,
+          classIds: form.classIds,
+          sectionIds: form.sectionIds,
+          studentIds: form.studentIds,
+          excludedStudentIds: form.excludedStudentIds,
+        },
+      };
+      if (editingId) await request("put", `/additional-fees/${editingId}`, { data });
+      else await request("post", "/additional-fees", { data });
+      toast.success("Saved as draft. Publish it from Draft Fees when ready.");
+      setForm(AF_EMPTY);
+      setEditingId("");
+      setView("drafts");
+      await load();
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const formView = (
+    <Card
+      title={editingId ? "Edit draft additional fee" : "Create additional fee"}
+      description="Saved as a draft first. Nothing is charged to students until you publish."
+      actions={
+        editingId ? (
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setEditingId("");
+              setForm(AF_EMPTY);
+            }}
+          >
+            Discard edit
+          </Button>
+        ) : null
+      }
+    >
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Field label="Fee title">
+          <input className={fieldClass} value={form.title} onChange={(event) => set("title", event.target.value)} placeholder="e.g. Educational Tour – Ooty" />
+        </Field>
+        <Field label="Fee head (existing)">
+          <MultiCheckDropdown
+            single
+            label={heads.find((head) => idOf(head) === form.headId)?.name || "Select fee head"}
+            options={heads.map((head) => ({ value: idOf(head), label: head.name }))}
+            value={form.headId ? [form.headId] : []}
+            onChange={(values) => set("headId", values[0] || "")}
+            emptyText="Create a fee head first"
+          />
+        </Field>
+        <Field label="Applicability">
+          <select
+            className={fieldClass}
+            value={form.applicabilityType}
+            onChange={(event) => {
+              const value = event.target.value;
+              setForm((current) => ({
+                ...current,
+                applicabilityType: value,
+                scope: value === "conditional" ? "students" : current.scope,
+              }));
+            }}
+          >
+            <option value="compulsory">Compulsory – generated on publish</option>
+            <option value="optional">Optional – only confirmed participants</option>
+            <option value="conditional">Conditional – explicitly selected students</option>
+          </select>
+        </Field>
+        <Field label="Amount (₹)">
+          <input type="number" min="0" className={fieldClass} value={form.amount} onChange={(event) => set("amount", event.target.value)} />
+        </Field>
+        <Field label="Due date">
+          <input type="date" className={fieldClass} value={form.dueDate} onChange={(event) => set("dueDate", event.target.value)} />
+        </Field>
+        <Field label="Applicable date">
+          <input type="date" className={fieldClass} value={form.applicableDate} onChange={(event) => set("applicableDate", event.target.value)} />
+        </Field>
+        <Field label="Academic session">
+          <input className={fieldClass} value={meta.academicYear || ""} readOnly />
+        </Field>
+        <Field label="Student selection">
+          <select
+            className={fieldClass}
+            value={form.scope}
+            disabled={form.applicabilityType === "conditional"}
+            onChange={(event) => set("scope", event.target.value)}
+          >
+            <option value="school">Whole school (with exclusions)</option>
+            <option value="classes">Selected classes (with exclusions)</option>
+            <option value="sections">Selected sections (with exclusions)</option>
+            <option value="students">Individual / manually selected students</option>
+          </select>
+        </Field>
+        {["classes", "sections"].includes(form.scope) && (
+          <Field label="Classes">
+            <MultiCheckDropdown
+              label={`${form.classIds.length || "No"} class(es)`}
+              options={classes.map((klass) => ({ value: idOf(klass), label: klass.name }))}
+              value={form.classIds}
+              onChange={(values) => set("classIds", values)}
+              emptyText="No classes"
+            />
+          </Field>
+        )}
+        {form.scope === "sections" && (
+          <Field label="Sections">
+            <MultiCheckDropdown
+              label={`${form.sectionIds.length || "No"} section(s)`}
+              options={sections.map((section) => ({ value: idOf(section), label: sectionLabel(section) }))}
+              value={form.sectionIds}
+              onChange={(values) => set("sectionIds", values)}
+              emptyText="No sections"
+            />
+          </Field>
+        )}
+        {form.scope === "students" && (
+          <Field label="Students">
+            <MultiCheckDropdown
+              label={`${form.studentIds.length || "No"} student(s)`}
+              options={students.map(studentOption)}
+              value={form.studentIds}
+              onChange={(values) => set("studentIds", values)}
+              emptyText="No students"
+            />
+          </Field>
+        )}
+        {form.scope !== "students" && (
+          <Field label="Exclude students">
+            <MultiCheckDropdown
+              label={`${form.excludedStudentIds.length || "No"} excluded`}
+              options={students.map(studentOption)}
+              value={form.excludedStudentIds}
+              onChange={(values) => set("excludedStudentIds", values)}
+              emptyText="No students"
+            />
+          </Field>
+        )}
+        <Field label="Late fee (only if set)">
+          <select className={fieldClass} value={form.lateFeeType} onChange={(event) => set("lateFeeType", event.target.value)}>
+            <option value="none">No late fee</option>
+            <option value="fixed">Fixed amount</option>
+            <option value="per_day">Per day (₹)</option>
+            <option value="percent">Percent of amount</option>
+          </select>
+        </Field>
+        {form.lateFeeType !== "none" && (
+          <>
+            <Field label={form.lateFeeType === "percent" ? "Late fee %" : "Late fee value (₹)"}>
+              <input type="number" min="0" className={fieldClass} value={form.lateFeeValue} onChange={(event) => set("lateFeeValue", event.target.value)} />
+            </Field>
+            <Field label="Late fee cap (₹, optional)">
+              <input type="number" min="0" className={fieldClass} value={form.lateFeeMaxRupees} onChange={(event) => set("lateFeeMaxRupees", event.target.value)} />
+            </Field>
+          </>
+        )}
+        <Field label="Grace days">
+          <input type="number" min="0" className={fieldClass} value={form.graceDays} onChange={(event) => set("graceDays", event.target.value)} />
+        </Field>
+        <Field label="Description" className="sm:col-span-2">
+          <textarea rows={2} className={fieldClass} value={form.description} onChange={(event) => set("description", event.target.value)} />
+        </Field>
+        <Field label="Payment instructions (optional)" className="sm:col-span-2">
+          <textarea rows={2} className={fieldClass} value={form.paymentInstructions} onChange={(event) => set("paymentInstructions", event.target.value)} />
+        </Field>
+        <Field label="Internal notes (staff only)" className="sm:col-span-2 lg:col-span-1">
+          <textarea rows={2} className={fieldClass} value={form.internalNotes} onChange={(event) => set("internalNotes", event.target.value)} />
+        </Field>
+      </div>
+      <div className="mt-3 flex gap-2">
+        <Button onClick={save} disabled={busy}>{busy ? "Saving…" : editingId ? "Update draft" : "Save draft"}</Button>
+      </div>
+    </Card>
+  );
+
+  const listView = (status, title, description) => {
+    const rows = demands.filter((row) => row.status === status);
+    return (
+      <Card title={title} description={description}>
+        <Table
+          headers={["Demand", "Title", "Type", "Amount", "Due", "Students", "Collected", "Outstanding", ""]}
+          empty={`No ${status.toLowerCase()} additional fees`}
+        >
+          {rows.map((row) => (
+            <tr key={idOf(row)} className="hover:bg-[rgb(var(--bg))]">
+              <td className="px-3 py-2 font-mono">{row.demandNo}</td>
+              <td className="px-3 py-2 font-semibold">{row.title}</td>
+              <td className="px-3 py-2 capitalize">{row.applicabilityType}</td>
+              <td className="px-3 py-2">{inr(row.amountPaise)}</td>
+              <td className="px-3 py-2">{shortDate(row.dueDate)}</td>
+              <td className="px-3 py-2">{row.totals?.generatedCount || 0}</td>
+              <td className="px-3 py-2">{inr(row.totals?.collectedPaise)}</td>
+              <td className="px-3 py-2">{inr(row.totals?.outstandingPaise)}</td>
+              <td className="px-3 py-2">
+                <Button variant="secondary" onClick={() => setSelectedId(idOf(row))}>Open</Button>
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </Card>
+    );
+  };
+
+  return (
+    <div className="space-y-3">
+      <FilterBar>
+        {AF_VIEWS.map(([key, label]) => (
+          <Button
+            key={key}
+            variant={view === key ? "primary" : "secondary"}
+            onClick={() => {
+              setView(key);
+              setSelectedId("");
+            }}
+          >
+            {label}
+          </Button>
+        ))}
+      </FilterBar>
+      {view === "create" && formView}
+      {view === "drafts" && listView("Draft", "Draft fees", "Editable. Publishing freezes the student list and creates demands.")}
+      {view === "published" && listView("Published", "Published fees", "Demands are fixed. Corrections need a cancellation and a new fee.")}
+      {view === "cancelled" && listView("Cancelled", "Cancelled / reversed fees", "Kept for audit. Cancelled unpaid demands are reversed; collected money appears as refund due.")}
+      {view === "reports" && <AdditionalFeeReports meta={meta} />}
+      {selectedId && ["drafts", "published", "cancelled"].includes(view) && (
+        <AdditionalFeeDetails
+          key={selectedId}
+          id={selectedId}
+          meta={meta}
+          onChanged={load}
+          onEdit={startEdit}
+          onClose={() => setSelectedId("")}
+        />
+      )}
+    </div>
+  );
+}
+
+function AdditionalFeeDetails({ id, onChanged, onEdit, onClose }) {
+  const [data, setData] = useState(null);
+  const [picked, setPicked] = useState([]);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await request("get", `/additional-fees/${id}`));
+    } catch (error) {
+      toast.error(error.message);
+    }
+  }, [id]);
+  useEffect(() => {
+    setPicked([]);
+    load();
+  }, [load]);
+
+  if (!data) return <Card><p className="text-xs text-[rgb(var(--text-muted))]">Loading fee details…</p></Card>;
+  const { demand, totals, preview, assignments, history } = data;
+  const isDraft = demand.status === "Draft";
+  const isPublished = demand.status === "Published";
+  const isOptional = demand.applicabilityType === "optional";
+
+  const run = async (action, message) => {
+    setBusy(true);
+    try {
+      const result = await action();
+      toast.success(message(result));
+      await load();
+      onChanged();
+      return result;
+    } catch (error) {
+      toast.error(error.message);
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const publish = () => {
+    if (!window.confirm(`Publish "${demand.title}"? The student list will be frozen.`)) return;
+    run(() => request("post", `/additional-fees/${id}/publish`), (result) => `Published. ${result.generated.assigned} demand(s) generated.`);
+  };
+  const remove = async () => {
+    if (!window.confirm("Delete this draft? This cannot be undone.")) return;
+    const result = await run(() => request("delete", `/additional-fees/${id}`), () => "Draft deleted");
+    if (result) onClose();
+  };
+  const cancel = () => {
+    const reason = window.prompt("Reason for cancelling this fee (required):");
+    if (!reason || !reason.trim()) return;
+    run(
+      () => request("post", `/additional-fees/${id}/cancel`, { data: { reason: reason.trim() } }),
+      (result) =>
+        `Cancelled. ${inr(result.reversedPaise)} reversed${result.refundDuePaise ? `; ${inr(result.refundDuePaise)} collected, refund due via Refunds` : ""}.`,
+    );
+  };
+  const participate = async (status) => {
+    const result = await run(
+      () => request("post", `/additional-fees/${id}/participation`, { data: { studentIds: picked, status } }),
+      (res) => `${res.recorded} updated · ${res.generated} demand(s) generated${res.alreadyConfirmed ? ` · ${res.alreadyConfirmed} already confirmed` : ""}`,
+    );
+    if (result) setPicked([]);
+  };
+
+  const candidates = preview.students.filter((row) => row.state !== "generated");
+  const togglePick = (studentId) =>
+    setPicked((current) =>
+      current.includes(studentId) ? current.filter((value) => value !== studentId) : [...current, studentId],
+    );
+
+  return (
+    <div className="space-y-3">
+      <Card
+        title={`${demand.demandNo} · ${demand.title}`}
+        description={`${demand.status} · ${demand.applicabilityType} · ${demand.headName} · due ${shortDate(demand.dueDate)} · ${inr(demand.amountPaise)} per student`}
+        actions={
+          <div className="flex flex-wrap gap-1.5">
+            {isDraft && (
+              <>
+                <Button variant="secondary" onClick={() => onEdit(demand)}>Edit draft</Button>
+                <Button onClick={publish} disabled={busy}>Publish</Button>
+                <Button variant="danger" onClick={remove} disabled={busy}>Delete draft</Button>
+              </>
+            )}
+            {isPublished && (
+              <>
+                <Button variant="secondary" disabled={busy} onClick={() => run(() => request("post", `/additional-fees/${id}/generate`), (res) => `${res.assigned} demand(s) generated`)}>
+                  Generate missing
+                </Button>
+                <Button variant="danger" onClick={cancel} disabled={busy}>Cancel & reverse</Button>
+              </>
+            )}
+            <Button variant="secondary" onClick={onClose}>Close</Button>
+          </div>
+        }
+      >
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            ["Assigned", totals.assignedPaise],
+            ["Collected", totals.collectedPaise],
+            ["Outstanding", totals.outstandingPaise],
+            ["Discounted", totals.discountedPaise],
+            ["Waived / cancelled", totals.waivedPaise],
+            ["Students generated", totals.generatedCount, true],
+          ].map(([label, value, plain]) => (
+            <div key={label} className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))] px-2 py-2 text-center">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[rgb(var(--text-muted))]">{label}</div>
+              <div className="mt-0.5 text-sm font-bold">{plain ? value : inr(value)}</div>
+            </div>
+          ))}
+        </div>
+        {demand.description && <p className="mt-2 text-[11px]">{demand.description}</p>}
+        {demand.paymentInstructions && <p className="mt-1 text-[11px]"><b>Payment:</b> {demand.paymentInstructions}</p>}
+        {demand.internalNotes && <p className="mt-1 text-[11px] text-[rgb(var(--text-muted))]"><b>Internal:</b> {demand.internalNotes}</p>}
+        {demand.cancelReason && <p className="mt-1 text-[11px] text-rose-700"><b>Cancelled:</b> {demand.cancelReason}</p>}
+      </Card>
+
+      <Card
+        title="Students"
+        description={`Eligible ${preview.eligibleCount} · demands to generate ${preview.demandsToGenerate} · expected ${inr(preview.totalExpectedPaise)}${isOptional ? ` · participants ${preview.participation.confirmed}, invited ${preview.participation.invited}, declined ${preview.participation.declined}` : ""}`}
+        actions={
+          isOptional && isPublished && picked.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              <Button variant="secondary" disabled={busy} onClick={() => participate("invited")}>Invite ({picked.length})</Button>
+              <Button disabled={busy} onClick={() => participate("confirmed")}>Confirm ({picked.length})</Button>
+              <Button variant="danger" disabled={busy} onClick={() => participate("declined")}>Decline</Button>
+            </div>
+          ) : null
+        }
+      >
+        <Table headers={["", "Student", "Admission no.", "Class", "Section", "Status"]} empty="No eligible students">
+          {preview.students.map((row) => {
+            const selectable = isOptional && isPublished && row.state !== "generated";
+            return (
+              <tr key={row.studentId} className="hover:bg-[rgb(var(--bg))]">
+                <td className="px-3 py-2">
+                  {selectable && (
+                    <input type="checkbox" className="h-3.5 w-3.5 accent-indigo-500" checked={picked.includes(row.studentId)} onChange={() => togglePick(row.studentId)} />
+                  )}
+                </td>
+                <td className="px-3 py-2 font-semibold">{row.name}</td>
+                <td className="px-3 py-2">{row.admissionNumber || "—"}</td>
+                <td className="px-3 py-2">{row.className || "—"}</td>
+                <td className="px-3 py-2">{row.sectionName || "—"}</td>
+                <td className="px-3 py-2">{AF_STATE[row.state] || row.state}</td>
+              </tr>
+            );
+          })}
+        </Table>
+        {preview.excluded.length > 0 && (
+          <p className="mt-2 text-[11px] text-[rgb(var(--text-muted))]">
+            Excluded: {preview.excluded.map((row) => row.name).join(", ")}
+          </p>
+        )}
+        {preview.sessionMismatch.length > 0 && (
+          <p className="mt-1 text-[11px] text-amber-700">
+            Skipped (different academic session): {preview.sessionMismatch.map((row) => `${row.name} (${row.studentAcademicYear})`).join(", ")}
+          </p>
+        )}
+        {isOptional && isPublished && candidates.length === 0 && (
+          <p className="mt-2 text-[11px] text-[rgb(var(--text-muted))]">Every eligible student already has this demand.</p>
+        )}
+      </Card>
+
+      <Card title="Assignment history" description="One demand per student. Amounts are the snapshot taken at generation.">
+        <Table headers={["Student", "Status", "Amount", "Paid", "Discount", "Outstanding", "Created"]} empty="No demands generated yet">
+          {assignments.map((row) => (
+            <tr key={idOf(row)} className="hover:bg-[rgb(var(--bg))]">
+              <td className="px-3 py-2 font-semibold">{row.name} <span className="font-normal text-[rgb(var(--text-muted))]">{row.admissionNumber}</span></td>
+              <td className="px-3 py-2 capitalize">{row.assignmentStatus === "cancelled" ? "Cancelled" : row.installmentStatus}</td>
+              <td className="px-3 py-2">{inr(row.amountPaise)}</td>
+              <td className="px-3 py-2">{inr(row.paidPaise)}</td>
+              <td className="px-3 py-2">{inr(row.discountPaise)}</td>
+              <td className="px-3 py-2">{inr(row.outstandingPaise)}</td>
+              <td className="px-3 py-2">{shortDate(row.createdAt)}</td>
+            </tr>
+          ))}
+        </Table>
+      </Card>
+
+      <Card title="Audit trail">
+        <div className="space-y-1">
+          {history.length === 0 && <p className="text-[11px] text-[rgb(var(--text-muted))]">No history yet.</p>}
+          {history.map((entry) => (
+            <div key={idOf(entry)} className="flex flex-wrap justify-between gap-2 text-[11px]">
+              <span>{entry.summary}</span>
+              <span className="text-[rgb(var(--text-muted))]">{shortDate(entry.createdAt)} · {entry.actor?.name || entry.actor?.role || "system"}</span>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function AdditionalFeeReports({ meta }) {
+  const [type, setType] = useState("demands");
+  const [studentId, setStudentId] = useState("");
+  const [result, setResult] = useState(null);
+
+  useEffect(() => {
+    if (type === "student" && !studentId) return;
+    request("get", "/additional-fees/report", {
+      params: type === "student" ? { type, studentId } : { type },
+    })
+      .then(setResult)
+      .catch((error) => toast.error(error.message));
+  }, [type, studentId]);
+
+  const rows = result?.rows || [];
+  const columns = rows.length ? Object.keys(rows[0]).filter((key) => key !== "id") : [];
+  const totals = result?.totals || {};
+  const totalCards = [
+    ["Total assigned", totals.assignedPaise, false],
+    ["Total collected", totals.collectedPaise, false],
+    ["Total outstanding", totals.outstandingPaise, false],
+    ["Total discounted", totals.discountedPaise, false],
+    ["Total waived / cancelled", totals.waivedPaise, false],
+    ["Refund due", totals.refundDuePaise, false],
+    ["Participating students", totals.participants, true],
+  ];
+
+  return (
+    <Card title="Additional fee reports" description="Totals cover the selected session. Late-fee and discount columns are shown per fee.">
+      <div className="mb-3 flex flex-wrap items-end gap-2">
+        <Field label="Report" className="min-w-[260px]">
+          <select className={fieldClass} value={type} onChange={(event) => setType(event.target.value)}>
+            {AF_REPORTS.map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </select>
+        </Field>
+        {type === "student" && (
+          <Field label="Student" className="min-w-[260px]">
+            <MultiCheckDropdown
+              single
+              label={studentId ? studentName((meta.students || []).find((row) => idOf(row) === studentId)) : "Select student"}
+              options={(meta.students || []).map(studentOption)}
+              value={studentId ? [studentId] : []}
+              onChange={(values) => setStudentId(values[0] || "")}
+              emptyText="No students"
+            />
+          </Field>
+        )}
+      </div>
+      {result && (
+        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+          {totalCards.map(([label, value, plain]) => (
+            <div key={label} className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--bg))] px-2 py-2 text-center">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[rgb(var(--text-muted))]">{label}</div>
+              <div className="mt-0.5 text-sm font-bold">{plain ? value || 0 : inr(value)}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      {type === "student" && !studentId ? (
+        <p className="text-xs text-[rgb(var(--text-muted))]">Select a student to view the statement.</p>
+      ) : (
+        <Table headers={columns.map((key) => humanize(key))} empty="No rows for this report">
+          {rows.map((row, index) => (
+            <tr key={index} className="hover:bg-[rgb(var(--bg))]">
+              {columns.map((key) => (
+                <td key={key} className="px-3 py-2">{formatCell(key, row[key])}</td>
+              ))}
+            </tr>
+          ))}
+        </Table>
+      )}
+    </Card>
+  );
+}
+
 /* ── Page ────────────────────────────────────────────────────── */
 export default function ModifiedFeeManagement() {
   const [tab, setTab] = useState("dashboard");
@@ -3905,6 +4560,7 @@ export default function ModifiedFeeManagement() {
             {tab === "discounts" && <DiscountMasterTab meta={meta} />}
               {tab === "transport-master" && <TransportMasterTab />}
               {tab === "transport-assign" && <TransportAssignTab meta={meta} />}
+              {tab === "additional-fee" && <AdditionalFeeTab meta={meta} />}
               {tab === "ledger" && <LedgerTab meta={meta} />}
               {tab === "reports" && <ReportsTab meta={meta} />}
             </>

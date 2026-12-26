@@ -72,41 +72,41 @@ export const academicYearFromReq = (req) => {
   return year;
 };
 
-const actorFromReq = (req) => ({
+export const actorFromReq = (req) => ({
   id: req?.user?.staff_id || req?.user?._id || null,
   role: req?.user?.role || "",
   name: req?.user?.name || req?.user?.fullName || req?.user?.email || "",
   email: req?.user?.email || "",
 });
 
-const objectId = (value, label) => {
+export const objectId = (value, label) => {
   const id = String(value || "").trim();
   if (!mongoose.Types.ObjectId.isValid(id)) throw badRequest(`${label} is invalid`);
   return new mongoose.Types.ObjectId(id);
 };
-const optionalObjectId = (value, label) =>
+export const optionalObjectId = (value, label) =>
   value === undefined || value === null || value === "" ? null : objectId(value, label);
-const optionalString = (value, max = 200) =>
+export const optionalString = (value, max = 200) =>
   String(value ?? "").trim().slice(0, max);
-const requiredString = (value, label, max = 200) => {
+export const requiredString = (value, label, max = 200) => {
   const text = optionalString(value, max);
   if (!text) throw badRequest(`${label} is required`);
   return text;
 };
-const money = (value, label) => {
+export const money = (value, label) => {
   const amount = Number(value);
   if (!Number.isSafeInteger(amount) || amount < 0) {
     throw badRequest(`${label} must be a non-negative integer amount in paise`);
   }
   return amount;
 };
-const allowed = (value, list, label, fallback) => {
+export const allowed = (value, list, label, fallback) => {
   if (value === undefined || value === null || value === "") return fallback;
   if (!list.includes(value)) throw badRequest(`Invalid ${label}`);
   return value;
 };
 
-const withTransaction = async (fn) => {
+export const withTransaction = async (fn) => {
   const session = await mongoose.startSession();
   try {
     let result;
@@ -119,7 +119,7 @@ const withTransaction = async (fn) => {
   }
 };
 
-const audit = async (req, action, entityType, entityId, summary, session = null) => {
+export const audit = async (req, action, entityType, entityId, summary, session = null) => {
   await FeeProAudit.create(
     [
       {
@@ -153,7 +153,7 @@ const dueDateFor = (year, index, frequency, dueDay) => {
   return date;
 };
 
-const lateFeeFor = (installment, asOf = new Date()) => {
+export const lateFeeFor = (installment, asOf = new Date()) => {
   if (!installment || installment.status === "cancelled") return 0;
   const waived = Number(installment.lateFeeWaivedPaise || 0);
   const paid = Number(installment.lateFeePaidPaise || 0);
@@ -179,7 +179,7 @@ const lateFeeFor = (installment, asOf = new Date()) => {
   return Math.max(0, fee - waived - paid);
 };
 
-const installmentOutstanding = (installment, asOf = new Date()) =>
+export const installmentOutstanding = (installment, asOf = new Date()) =>
   installment.status === "cancelled"
     ? 0
     : Math.max(
@@ -191,7 +191,7 @@ const installmentOutstanding = (installment, asOf = new Date()) =>
           Number(installment.refundedPaise || 0),
       ) + lateFeeFor(installment, asOf);
 
-const statusFor = (installment, asOf = new Date()) => {
+export const statusFor = (installment, asOf = new Date()) => {
   if (installment.status === "cancelled") return "cancelled";
   const outstanding = installmentOutstanding(installment, asOf);
   if (outstanding <= 0) return "paid";
@@ -211,7 +211,7 @@ export const serializeInstallment = (doc, asOf = new Date()) => {
   };
 };
 
-const addLedger = async (rows, session = null) => {
+export const addLedger = async (rows, session = null) => {
   if (!rows.length) return;
   await FeeProLedger.insertMany(rows, session ? { session } : undefined);
 };
@@ -1814,6 +1814,8 @@ export async function assessLateFees(req, body = {}) {
 
   for (const installment of installments) {
     if (installment.status === "paid") continue;
+    // Additional Fee demands use their own late fee settings, not the policy.
+    if (installment.additionalFeeId) { skipped += 1; continue; }
     const headId = String(installment.headId);
     if (policyHeadIds.size && !policyHeadIds.has(headId)) { skipped += 1; continue; }
     const serviceType = headType.get(headId) || "none";
@@ -2007,6 +2009,7 @@ const discountRuleFields = async (schoolId, body) => {
     transportEligible: Boolean(body.transportEligible),
     hostelEligible: Boolean(body.hostelEligible),
     lateFeeEligible: Boolean(body.lateFeeEligible),
+    additionalEligible: Boolean(body.additionalEligible),
   };
 };
 
@@ -2112,6 +2115,7 @@ export async function quoteDiscounts(req, body = {}) {
       if (rule.academicYear && rule.academicYear !== year) continue;
       if (rule.validFrom && now < new Date(rule.validFrom)) continue;
       if (rule.validUntil && now > new Date(rule.validUntil)) continue;
+      if (installment.additionalFeeId && !rule.additionalEligible) continue;
       if ((rule.headIds || []).length && !rule.headIds.some((id) => String(id) === String(installment.headId))) continue;
       if ((rule.classIds || []).length && !rule.classIds.some((id) => String(id) === String(student.classId))) continue;
       if ((rule.sectionIds || []).length && !rule.sectionIds.some((id) => String(id) === String(student.sectionId))) continue;

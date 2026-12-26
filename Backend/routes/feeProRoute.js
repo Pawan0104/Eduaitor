@@ -6,6 +6,17 @@ import express from "express";
 import { authMiddleware, requireRoles } from "../auth/auth.js";
 import checkModuleAccess from "../middlewares/checkModuleAccess.js";
 import {
+  additionalFeesCancel,
+  additionalFeesCreate,
+  additionalFeesDelete,
+  additionalFeesGenerate,
+  additionalFeesGet,
+  additionalFeesList,
+  additionalFeesParticipation,
+  additionalFeesPreview,
+  additionalFeesPublish,
+  additionalFeesReport,
+  additionalFeesUpdate,
   advanceApply,
   admissionSettingGet,
   admissionSettingSet,
@@ -117,6 +128,19 @@ router.post("/refunds", refundsCreate);
 router.post("/refunds/:id/review", refundsReview);
 
 router.get("/reports", reportsGet);
+
+/* Additional Fee demands (mid-session charges) */
+router.get("/additional-fees", additionalFeesList);
+router.post("/additional-fees", additionalFeesCreate);
+router.get("/additional-fees/report", additionalFeesReport);
+router.get("/additional-fees/:id", additionalFeesGet);
+router.put("/additional-fees/:id", additionalFeesUpdate);
+router.delete("/additional-fees/:id", additionalFeesDelete);
+router.get("/additional-fees/:id/preview", additionalFeesPreview);
+router.post("/additional-fees/:id/publish", additionalFeesPublish);
+router.post("/additional-fees/:id/generate", additionalFeesGenerate);
+router.post("/additional-fees/:id/participation", additionalFeesParticipation);
+router.post("/additional-fees/:id/cancel", additionalFeesCancel);
 
 /* Centralized Discount Master */
 router.get("/discount-rules", discountRulesList);
