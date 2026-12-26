@@ -165,6 +165,9 @@ app.get("/", (req, res) => {
 
 // Routes (will wire later)
 import authRoutes from "./routes/authRoute.js";
+import accountRoutes from "./routes/accountRoute.js";
+import AccountProfile from "./models/accountProfile.js";
+import { ensureSuperAdminParticipant } from "./models/superAdmin.js";
 
 import accessRoutes from "./routes/accessRoute.js";
 import roleRoutes from "./routes/roleRoute.js";
@@ -249,12 +252,14 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
   try {
     /* ---------- SUPER ADMIN ---------- */
     if (req.user.role === "super_admin") {
+      const superDoc = await ensureSuperAdminParticipant();
       return res.json({
         success: true,
         user: {
           email: req.user.email,
           role: req.user.role,
-          name: "Super Admin",
+          name: superDoc?.name || "Super Admin",
+          photo_url: superDoc?.photo?.url || null,
           subscribed_modules: [], // super admin has no module restriction
         },
       });
@@ -279,15 +284,21 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
     /* ---------- SCHOOL ADMIN ---------- */
     if (req.user.role === "school_admin") {
       const schoolDoc = await School.findById(req.user.school_id)
-        .select("firstTimeLogin admin_email")
+        .select("firstTimeLogin admin_email admin_name")
+        .lean();
+      const accountPhoto = await AccountProfile.findOne({
+        ownerKey: `school:${req.user.school_id}`,
+      })
+        .select("photo")
         .lean();
       return res.json({
         success: true,
         user: {
-          email: req.user.email,
+          email: schoolDoc?.admin_email || req.user.email,
           role: req.user.role,
           school_id: req.user.school_id,
-          name: req.user.name,
+          name: schoolDoc?.admin_name || req.user.name,
+          photo_url: accountPhoto?.photo?.url || null,
           school_name: school?.school_name || school?.name,
           school_logo: school?.school_logo,
           _id: req.user._id,
@@ -300,7 +311,7 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
     /* ---------- TEACHER ADMIN ---------- */
     if (req.user.role === "teacher_admin") {
       const teacherMember = await Teacher.findById(req.user.teacher_id)
-        .select("permissions submodulePermissions status customRoleId photo firstTimeLogin")
+        .select("permissions submodulePermissions status customRoleId photo firstTimeLogin fullName email")
         .populate("customRoleId", "name");
 
       if (!teacherMember) {
@@ -317,7 +328,8 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
           role: req.user.role,
           school_id: req.user.school_id,
           teacher_id: req.user.teacher_id,
-          name: req.user.name,
+          name: teacherMember.fullName || req.user.name,
+          email: teacherMember.email || req.user.email,
           school_name: school?.school_name || school?.name,
           school_logo: school?.school_logo,
           photo_url: teacherMember.photo?.url || null,
@@ -342,7 +354,7 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
       // so if school admin updates permissions, takes effect on next refresh
       const staffMember = await Staff.findById(req.user.staff_id)
         .select(
-          "permissions submodulePermissions status staffRole staffRoleCustom firstTimeLogin customRoleId photo",
+          "permissions submodulePermissions status staffRole staffRoleCustom firstTimeLogin customRoleId photo fullName email",
         )
         .populate("customRoleId", "name");
 
@@ -360,8 +372,8 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
           role: "staff_admin",
           staff_id: req.user.staff_id,
           school_id: req.user.school_id,
-          name: req.user.name,
-          email: req.user.email,
+          name: staffMember.fullName || req.user.name,
+          email: staffMember.email || req.user.email,
           _id: req.user._id,
           staffRole: staffMember.staffRole,
           staffRoleCustom: staffMember.staffRoleCustom,
@@ -449,6 +461,15 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
       }
 
       // school is already fetched above (from req.user.school_id)
+      let parentPhotoUrl = null;
+      if (loginAs === "parent" && parent_username) {
+        const parentProfile = await AccountProfile.findOne({
+          ownerKey: `parent:${req.user.school_id}:${parent_username}`,
+        })
+          .select("photo")
+          .lean();
+        parentPhotoUrl = parentProfile?.photo?.url || null;
+      }
       return res.json({
         success: true,
         user: {
@@ -461,13 +482,17 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
           name:
             loginAs === "parent"
               ? `${studentDoc.firstName || ""} ${studentDoc.lastName || ""}`.trim()
-              : req.user.name,
+              : `${studentDoc.firstName || ""} ${studentDoc.lastName || ""}`.trim() ||
+                req.user.name,
           _id: req.user._id,
           firstTimeLogin: creds?.firstTimeLogin ?? false,
           subscribed_modules,
           school_name: school?.school_name || school?.name,
           school_logo: school?.school_logo,
-          photo_url: studentDoc.documents?.studentPhoto?.url || null,
+          photo_url:
+            loginAs === "parent"
+              ? parentPhotoUrl
+              : studentDoc.documents?.studentPhoto?.url || null,
           ...(loginAs === "parent"
             ? { children, activeChildId }
             : {}),
@@ -495,6 +520,7 @@ app.post("/api/auth/logout", (req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+app.use("/api/account", accountRoutes);
 
 // Resolve the academic session (x-academic-year header -> active session) for
 // every API request before the module routes run.

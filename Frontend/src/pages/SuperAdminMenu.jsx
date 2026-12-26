@@ -9,6 +9,7 @@ import {
   FaHeadset,
   FaBookDead,
   FaBullhorn,
+  FaCog,
 } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { useAuth } from "../context/AuthContext";
@@ -34,6 +35,7 @@ const COLOR_MAP = {
   "Marketing AI": { bg: "#FDF2F8", icon: "#DB2777", dot: "#FBCFE8" },
   "Marketing Autopilot": { bg: "#FDF2F8", icon: "#DB2777", dot: "#FBCFE8" },
   "Connect Accounts": { bg: "#EEF2FF", icon: "#4F46E5", dot: "#C7D2FE" },
+  Settings: { bg: "#F1F5F9", icon: "#64748B", dot: "#CBD5E1" },
 };
 const DEFAULT_COLOR = { bg: "#F3F4F6", icon: "#6B7280", dot: "#E5E7EB" };
 
@@ -316,6 +318,7 @@ export default function SuperAdminMenu() {
       icon: <FaHeadset />,
       path: "/messages",
     },
+    { name: "Settings", icon: <FaCog />, path: "/settings" },
     {
       name: "Marketing AI",
       icon: <FaBullhorn />,

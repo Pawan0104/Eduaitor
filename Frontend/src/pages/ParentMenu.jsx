@@ -17,6 +17,7 @@ import {
   FaBookOpen,
   FaKey,
   FaHotel,
+  FaCog,
 } from "react-icons/fa";
 import { GiOpenBook, GiSchoolBag } from "react-icons/gi";
 import { toast } from "react-toastify";
@@ -34,6 +35,7 @@ import {
 import { clearSessionKeepPrefs } from "../utils/clearSessionKeepPrefs";
 import { applyTheme } from "../utils/theme";
 import { filterMenuBySubmoduleAccess } from "../utils/submodulePermissions.js";
+import { findSubmoduleForRoute } from "../constants/submodules.js";
 
 const COLOR_MAP = {
   Dashboard: { bg: "#FFF7ED", icon: "#F97316", dot: "#FED7AA" },
@@ -51,6 +53,7 @@ const COLOR_MAP = {
   "Exam Results": { bg: "#FFF7ED", icon: "#EF4444", dot: "#FEE2E2" },
   "Transport & GPS": { bg: "#F0FDFA", icon: "#0D9488", dot: "#99F6E4" },
   "Help / Support": { bg: "#FFFBEB", icon: "#D97706", dot: "#FDE68A" },
+  Settings: { bg: "#F1F5F9", icon: "#64748B", dot: "#CBD5E1" },
   Attendance: { bg: "#F0FDF4", icon: "#10B981", dot: "#A7F3D0" },
   "Learned today": { bg: "#ECFDF5", icon: "#059669", dot: "#A7F3D0" },
   "Daily learning": { bg: "#EEF2FF", icon: "#4F46E5", dot: "#C7D2FE" },
@@ -99,8 +102,6 @@ export default function ParentMenu() {
   const hasLeaveRequest = !subscribed.length || subscribed.includes("leaveRequest");
 
   const menu = [
-    // Dashboard disabled — welcome/menu hub covers the same actions
-    // { name: "Dashboard", icon: <FaTachometerAlt />, path: "/parent/dashboard" },
     { name: "My Child", icon: <FaUserGraduate />, path: "/parent/student" },
     { name: "Diary", icon: <FaBookOpen />, path: "/parent/diary" },
     {
@@ -143,9 +144,32 @@ export default function ParentMenu() {
     },
     { name: "Syllabus Books", icon: <FaBookDead />, path: "/parent/syllabus-books" },
     { name: "Help / Support", icon: <FaHeadset />, path: "/parent/help" },
+    { name: "Settings", icon: <FaCog />, path: "/settings" },
   ];
 
-  const visibleMenu = filterMenuBySubmoduleAccess(menu, user);
+  const hasSubscribedModule = (path) => {
+    const moduleKey = findSubmoduleForRoute(path)?.module || null;
+    if (!moduleKey) return true;
+    if (!subscribed.length) return true;
+    return subscribed.includes(moduleKey);
+  };
+
+  const moduleMenu = menu
+    .map((item) =>
+      item.children
+        ? {
+            ...item,
+            children: item.children.filter((child) =>
+              hasSubscribedModule(child.path),
+            ),
+          }
+        : item,
+    )
+    .filter((item) =>
+      item.children ? item.children.length > 0 : hasSubscribedModule(item.path),
+    );
+
+  const visibleMenu = filterMenuBySubmoduleAccess(moduleMenu, user);
 
   return (
     <div className="min-h-screen font-nunito" style={{ background: "rgb(var(--bg))" }}>

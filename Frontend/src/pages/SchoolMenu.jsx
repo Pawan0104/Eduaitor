@@ -22,6 +22,7 @@ import {
   FaHeadset,
   FaBullhorn,
   FaUserShield,
+  FaCog,
 } from "react-icons/fa";
 import { FaBookJournalWhills } from "react-icons/fa6";
 import { FiUsers } from "react-icons/fi";
@@ -97,6 +98,7 @@ export const COLOR_MAP = {
   Blogs: { bg: "#F0FDFA", icon: "#0D9488", dot: "#99F6E4" },
   "Marketing AI": { bg: "#FDF4FF", icon: "#C026D3", dot: "#F5D0FE" },
   "Help / Support": { bg: "#FFFBEB", icon: "#D97706", dot: "#FDE68A" },
+  Settings: { bg: "#F1F5F9", icon: "#64748B", dot: "#CBD5E1" },
 
   Group: { bg: "#F0FDF4", icon: "#22C55E", dot: "#BBF7D0" },
 
@@ -598,6 +600,7 @@ export default function SchoolMenu() {
       icon: <FaHeadset />,
       path: "/school/help",
     },
+    { name: "Settings", icon: <FaCog />, path: "/settings" },
   ];
 
   const visibleMenu = filterMenuBySubmoduleAccess(menu, user);

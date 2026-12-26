@@ -21,6 +21,7 @@ import {
   FaHotel,
   FaBullhorn,
   FaFileAlt,
+  FaCog,
 } from "react-icons/fa";
 import { FaBookJournalWhills, FaUserGroup } from "react-icons/fa6";
 import { FiUsers } from "react-icons/fi";
@@ -41,6 +42,7 @@ import { applyTheme, getTheme } from "../utils/theme";
 import { filterMenuBySubmoduleAccess } from "../utils/submodulePermissions.js";
 
 const COLOR_MAP = {
+  Settings: { bg: "#F1F5F9", icon: "#64748B", dot: "#CBD5E1" },
   ...TEACHER_COLORS,
   Fees: { bg: "#FFFBEB", icon: "#D97706", dot: "#FDE68A" },
   "My ID Card": { bg: "#ECFDF5", icon: "#059669", dot: "#A7F3D0" },
@@ -249,6 +251,7 @@ export default function StaffMenu() {
       { name: "Events", icon: <FaCalendar />, path: "/staff/event", module: "events" },
       { name: "Marketing AI", icon: <FaBullhorn />, path: "/staff/marketing", module: "marketing" },
       { name: "Calendar", icon: <FaCalendarAlt />, path: "/staff/calendar", module: "events" },
+      { name: "Settings", icon: <FaCog />, path: "/settings" },
     ];
 
     const moduleFiltered = all.filter((item) => {

@@ -7,6 +7,17 @@ const superAdminSchema = new mongoose.Schema(
   {
     email: { type: String, default: "" },
     name: { type: String, default: "Platform Support" },
+    phone: { type: String, default: "" },
+    address: { type: String, default: "" },
+    photo: {
+      type: new mongoose.Schema(
+        { url: String, public_id: String, type: String },
+        { _id: false },
+      ),
+      default: null,
+    },
+    /** Optional bcrypt password set from Account Settings; env password still works. */
+    passwordHash: { type: String, default: null },
   },
   { timestamps: true },
 );

@@ -16,6 +16,7 @@ import {
   FaComments,
   FaHeadset,
   FaBullhorn,
+  FaCog,
 } from "react-icons/fa";
 import { GiOpenBook, GiSchoolBag } from "react-icons/gi";
 import { HiAcademicCap } from "react-icons/hi2";
@@ -68,6 +69,7 @@ export const COLOR_MAP = {
   "Gate Pass": { bg: "#e6efe6", icon: "#262a8c", dot: "#FECDD3" },
   Messages: { bg: "#FFF1F2", icon: "#C026D3", dot: "#A7F3D0" },
   "Help / Support": { bg: "#FFFBEB", icon: "#D97706", dot: "#FDE68A" },
+  Settings: { bg: "#F1F5F9", icon: "#64748B", dot: "#CBD5E1" },
 };
 
 export default function TeacherMenu() {
@@ -155,6 +157,7 @@ export default function TeacherMenu() {
     { name: "Gate Pass", icon: <FaPassport />, path: "/teacher/gatepass", module: "gatepass" },
     { name: "Messages", icon: <FaComments />, path: "/teacher/messages", module: "message" },
     { name: "Help / Support", icon: <FaHeadset />, path: "/teacher/help" },
+    { name: "Settings", icon: <FaCog />, path: "/settings" },
   ];
 
   const teacherPerms = user?.permissions || [];

@@ -29,17 +29,17 @@ export default function UserAvatar({
   className = "",
   rounded = "full",
 }) {
-  const [broken, setBroken] = useState(false);
+  const [brokenUrl, setBrokenUrl] = useState(null);
   const dim = SIZE[size] || SIZE.md;
   const radius = rounded === "2xl" ? "rounded-2xl" : "rounded-full";
-  const showPhoto = Boolean(photoUrl) && !broken;
+  const showPhoto = Boolean(photoUrl) && brokenUrl !== photoUrl;
 
   if (showPhoto) {
     return (
       <img
         src={photoUrl}
         alt={name || "Profile"}
-        onError={() => setBroken(true)}
+        onError={() => setBrokenUrl(photoUrl)}
         className={`${dim} ${radius} shrink-0 object-cover ring-2 ring-white/50 shadow-md bg-[rgb(var(--surface))] ${className}`}
       />
     );

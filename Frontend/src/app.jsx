@@ -122,6 +122,7 @@ import ParentLibrary from "./pages/ParentLibrary";
 import ParentTransport from "./pages/ParentTransport";
 
 import ChangePassword from "./components/ChangePassword";
+import AccountSettings from "./pages/AccountSettings";
 import NotificationPage from "./pages/NotificationPage";
 import SmartNotifications from "./pages/smartNotifications/SmartNotifications";
 import Blogs from "./pages/Blogs";
@@ -201,6 +202,26 @@ const App = () => {
             </ProtectedRoute>
           }
         />
+
+        {/* Personal account settings — available to every signed-in role */}
+        <Route
+          path="/settings"
+          element={
+            <ProtectedRoute
+              allowedRoles={[
+                "super_admin",
+                "student_admin",
+                "staff_admin",
+                "teacher_admin",
+                "school_admin",
+              ]}
+            >
+              <AdminLayout />
+            </ProtectedRoute>
+          }
+        >
+          <Route index element={<AccountSettings />} />
+        </Route>
 
         {/* Protected Routes */}
         <Route

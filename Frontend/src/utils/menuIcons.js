@@ -51,6 +51,7 @@ export const MENU_ICON_META = {
   "Lead Management": { emoji: "📈", accent: "#DB2777", short: "Leads" },
   "House Allocation": { emoji: "🏠", accent: "#EA580C", short: "House" },
   "Help / Support": { emoji: "🎧", accent: "#D97706", short: "Help" },
+  Settings: { emoji: "⚙️", accent: "#64748B", short: "Settings" },
   "Help Requests": { emoji: "🎧", accent: "#D97706", short: "Help" },
   "Access Control": { emoji: "🛡️", accent: "#A855F7", short: "Access" },
   School: { emoji: "🏫", accent: "#3B82F6", short: "Schools" },

@@ -10,6 +10,8 @@ import {
   ensureDefaultSchoolModules,
 } from "../utils/schoolModules.js";
 import SchoolStaffRole from "../models/schoolStaffRole.js";
+import SuperAdmin, { ensureSuperAdminParticipant } from "../models/superAdmin.js";
+import { SUPER_ADMIN_PARTICIPANT_ID } from "../constants/superAdminParticipant.js";
 import {
   findChildrenByParentUsername,
   findChildrenByParentUsernameAllSchools,
@@ -728,27 +730,27 @@ async function verifyAdminStaffLogin({
   const normalizedEmail =
     type === "email" ? normalizeIdentityEmail(identifier) : "";
   const superEmail = normalizeIdentityEmail(process.env.SUPER_ADMIN_EMAIL);
-  if (
-    normalizedEmail &&
-    superEmail &&
-    normalizedEmail === superEmail &&
-    password === process.env.SUPER_ADMIN_PASSWORD
-  ) {
-    const token = generateToken({
-      role: "super_admin",
-      email: process.env.SUPER_ADMIN_EMAIL,
-    });
-    return {
-      ok: true,
-      session: {
-        token,
-        data: {
-          role: "super_admin",
-          email: process.env.SUPER_ADMIN_EMAIL,
-          name: "Super Admin",
+  if (normalizedEmail && superEmail && normalizedEmail === superEmail) {
+    const envMatches =
+      password === process.env.SUPER_ADMIN_PASSWORD;
+    const superDoc = envMatches ? null : await ensureSuperAdminParticipant();
+    if (envMatches || (superDoc?.passwordHash && (await bcrypt.compare(password, superDoc.passwordHash)))) {
+      const token = generateToken({
+        role: "super_admin",
+        email: process.env.SUPER_ADMIN_EMAIL,
+      });
+      return {
+        ok: true,
+        session: {
+          token,
+          data: {
+            role: "super_admin",
+            email: process.env.SUPER_ADMIN_EMAIL,
+            name: superDoc?.name || "Super Admin",
+          },
         },
-      },
-    };
+      };
+    }
   }
 
   const matches = [];
@@ -1024,21 +1026,31 @@ export const loginUser = async (req, res) => {
     if (
       !parentPortal &&
       !studentPortal &&
-      loginEmail === process.env.SUPER_ADMIN_EMAIL?.toLowerCase() &&
-      password === process.env.SUPER_ADMIN_PASSWORD
+      loginEmail === process.env.SUPER_ADMIN_EMAIL?.toLowerCase()
     ) {
-      const token = generateToken({ role: "super_admin", email });
-      res.cookie("token", token, cookieOptions);
-      return res.json({
-        success: true,
-        token,
-        message: "Super Admin login successful",
-        data: {
-          role: "super_admin",
-          email: process.env.SUPER_ADMIN_EMAIL,
-          name: "Super Admin",
-        },
-      });
+      let passwordOk = password === process.env.SUPER_ADMIN_PASSWORD;
+      let superDoc = null;
+      if (!passwordOk) {
+        superDoc = await ensureSuperAdminParticipant();
+        passwordOk = Boolean(
+          superDoc?.passwordHash &&
+            (await bcrypt.compare(password, superDoc.passwordHash)),
+        );
+      }
+      if (passwordOk) {
+        const token = generateToken({ role: "super_admin", email });
+        res.cookie("token", token, cookieOptions);
+        return res.json({
+          success: true,
+          token,
+          message: "Super Admin login successful",
+          data: {
+            role: "super_admin",
+            email: process.env.SUPER_ADMIN_EMAIL,
+            name: superDoc?.name || "Super Admin",
+          },
+        });
+      }
     }
 
     /* ---------- TEACHER ADMIN ---------- */
@@ -1414,6 +1426,12 @@ export const changePassWord = async (req, res) => {
         temp_password: newPassword,
         firstTimeLogin: false,
       });
+    } else if (role === "super_admin") {
+      await ensureSuperAdminParticipant();
+      await SuperAdmin.updateOne(
+        { _id: SUPER_ADMIN_PARTICIPANT_ID },
+        { $set: { passwordHash: hashed } },
+      );
     } else {
       return res.status(403).json({ message: "Password change not supported for this role" });
     }

@@ -176,6 +176,7 @@ const MENU_ICONS = {
   "School Diary": NotebookPen,
   "School Settings": Settings,
   "School Settings & Audit": ShieldCheck,
+  Settings: UserCog,
   "School Store": Store,
   "School Subscription Plan": BadgeCheck,
   "Smart Exam Scheduler": CalendarCheck,
@@ -430,6 +431,7 @@ const ITEM_GROUP_KEYS = {
   "Admission Reports": "communication",
   "School Settings": "communication",
   "School Settings & Audit": "communication",
+  Settings: "communication",
   School: "communication",
 };
 
@@ -708,6 +710,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
         { name: "Connect Accounts", path: "/marketing/accounts" },
       ],
     },
+    { name: "Settings", path: "/settings", group: "communication" },
   ];
 
   /* ── SCHOOL ADMIN MENU — grouped like the reference ERP ── */
@@ -1022,6 +1025,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       group: "communication",
       testId: "sidebar-nav-module_system_settings",
     },
+    { name: "Settings", path: "/settings", group: "communication" },
   ];
 
   /* ── TEACHER ADMIN MENU ── */
@@ -1131,6 +1135,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       name: "Help / Support",
       path: "/teacher/help",
     },
+    { name: "Settings", path: "/settings", group: "communication" },
   ];
 
   /* ── PARENT MENU ── */
@@ -1223,6 +1228,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       name: "Help / Support",
       path: "/parent/help",
     },
+    { name: "Settings", path: "/settings", group: "communication" },
   ];
 
   /* ── STUDENT MENU ── */
@@ -1299,6 +1305,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       name: "Help / Support",
       path: "/student/help",
     },
+    { name: "Settings", path: "/settings", group: "communication" },
   ];
 
   const staffAdminMenu = [
@@ -1437,6 +1444,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       path: "/staff/marketing",
       module: "marketing",
     },
+    { name: "Settings", path: "/settings", group: "communication" },
   ];
 
   let menu = [];

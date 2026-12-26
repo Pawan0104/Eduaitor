@@ -13,6 +13,7 @@ import {
   FaBookDead,
   FaIdCard,
   FaHeadset,
+  FaCog,
 } from "react-icons/fa";
 import { FaBookJournalWhills } from "react-icons/fa6";
 import { GiOpenBook, GiSchoolBag } from "react-icons/gi";
@@ -47,6 +48,7 @@ export const COLOR_MAP = {
   Calendar: { bg: "#EFF6FF", icon: "#0EA5E9", dot: "#BAE6FD" },
   Blogs: { bg: "#F0FDFA", icon: "#0D9488", dot: "#99F6E4" },
   "Help / Support": { bg: "#FFFBEB", icon: "#D97706", dot: "#FDE68A" },
+  Settings: { bg: "#F1F5F9", icon: "#64748B", dot: "#CBD5E1" },
 };
 
 export default function StudentMenu() {
@@ -108,6 +110,7 @@ export default function StudentMenu() {
     { name: "Calendar", icon: <FaCalendarAlt />, path: "/student/calendar" },
     { name: "Blogs", icon: <FaBlog />, path: "/student/blogs" },
     { name: "Help / Support", icon: <FaHeadset />, path: "/student/help" },
+    { name: "Settings", icon: <FaCog />, path: "/settings" },
   ];
 
   const visibleMenu = filterMenuBySubmoduleAccess(menu, user);
