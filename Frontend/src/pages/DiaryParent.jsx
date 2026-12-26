@@ -1,28 +1,22 @@
 import React from "react";
 import axios from "axios";
 import { useState, useEffect } from "react";
-import { useAuth } from "../context/AuthContext"; // ← adjust path if needed
+import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import { FaArrowLeft } from "react-icons/fa";
 
 const API = import.meta.env.VITE_API_URL;
 const TYPE_STYLES = {
-  homework: {
-    badge: "bg-amber-50 text-amber-700",
-    border: "border-l-amber-400",
-  },
-  classwork: {
-    badge: "bg-blue-50 text-blue-700",
-    border: "border-l-blue-400",
-  },
-  remark: {
-    badge: "bg-violet-50 text-violet-700",
-    border: "border-l-violet-400",
-  },
+  homework: { badge: "bg-amber-50 text-amber-700", border: "border-l-amber-400" },
+  classwork: { badge: "bg-blue-50 text-blue-700", border: "border-l-blue-400" },
+  remark: { badge: "bg-violet-50 text-violet-700", border: "border-l-violet-400" },
 };
 
 function DiaryParent() {
   const [entries, setEntries] = useState([]);
+  const [selectedDate, setSelectedDate] = useState(new Date());
+  const [viewMonth, setViewMonth] = useState(new Date().getMonth());
+  const [viewYear, setViewYear] = useState(new Date().getFullYear());
   const { user } = useAuth();
   const studentId = user?.student_id;
 
@@ -32,13 +26,8 @@ function DiaryParent() {
   useEffect(() => {
     axios
       .get(`${API}/diary/parent/${studentId}`, { withCredentials: true })
-      .then((response) => {
-        console.log(response.data);
-        setEntries(response.data);
-      })
-      .catch((error) => {
-        console.error("Error fetching parent diary:", error);
-      });
+      .then((response) => setEntries(response.data))
+      .catch((error) => console.error("Error fetching parent diary:", error));
   }, []);
 
   const grouped = entries.reduce((acc, entry) => {
@@ -48,121 +37,104 @@ function DiaryParent() {
     return acc;
   }, {});
 
-  const sortedDates = Object.keys(grouped).sort(
-    (a, b) => new Date(b) - new Date(a),
-  );
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const firstDay = new Date(viewYear, viewMonth, 1).getDay();
+  const monthName = new Date(viewYear, viewMonth).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+
+  const prevMonth = () => {
+    if (viewMonth === 0) { setViewMonth(11); setViewYear(viewYear - 1); }
+    else setViewMonth(viewMonth - 1);
+  };
+  const nextMonth = () => {
+    if (viewMonth === 11) { setViewMonth(0); setViewYear(viewYear + 1); }
+    else setViewMonth(viewMonth + 1);
+  };
+
+  const selectedKey = selectedDate.toDateString();
+  const selectedEntries = grouped[selectedKey] || [];
 
   const fmtDay = (d) =>
-    new Date(d).toLocaleDateString("en-IN", {
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-    });
-
-  const fmtDate = (d) =>
-    new Date(d).toLocaleDateString("en-IN", {
-      day: "2-digit",
-      month: "short",
-    });
+    new Date(d).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
 
   return (
-    <div className="min-h-screen p-8 text-[rgb(var(--text))]">
-      {/* 🔙 BACK BUTTON */}
+    <div className="min-h-screen bg-[rgb(var(--bg))]">
       {isMobile && (
         <div className="px-4 pt-4">
-          <button
-            onClick={() => navigate(-1)}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-xl
-                 bg-white shadow-sm border border-slate-100
-                 text-sm font-bold text-slate-600 active:scale-95 transition-transform mb-2.5"
-          >
-            <FaArrowLeft size={16} />
-            Back
+          <button onClick={() => navigate(-1)} className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white shadow-sm border border-slate-100 text-sm font-bold text-[rgb(var(--text))] active:scale-95 transition-transform mb-2.5">
+            <FaArrowLeft size={16} /> Back
           </button>
         </div>
       )}
-      <h1 className="text-lg font-semibold mb-4 text-[rgb(var(--text))]">
-        📘 Student Diary
-      </h1>
 
-      {sortedDates.length === 0 ? (
-        <div className="text-center text-[rgb(var(--text))] mt-20">
-          No diary entries yet
+      <div className="max-w-2xl mx-auto px-4 py-6 space-y-4">
+        <div className="bg-[rgb(var(--surface))] rounded-2xl border border-slate-200 p-4">
+          <div className="flex items-center justify-between mb-3">
+            <button onClick={prevMonth} className="px-2 py-1 rounded-lg hover:bg-slate-100">‹</button>
+            <h2 className="text-sm font-semibold">{monthName}</h2>
+            <button onClick={nextMonth} className="px-2 py-1 rounded-lg hover:bg-slate-100">›</button>
+          </div>
+          <div className="grid grid-cols-7 gap-1 text-center text-xs">
+            {["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d => (
+              <div key={d} className="font-semibold text-slate-500 py-1">{d}</div>
+            ))}
+            {Array.from({ length: firstDay }).map((_, i) => <div key={"e"+i} />)}
+            {Array.from({ length: daysInMonth }).map((_, i) => {
+              const day = i + 1;
+              const date = new Date(viewYear, viewMonth, day);
+              const key = date.toDateString();
+              const hasEntry = !!grouped[key];
+              const isSelected = selectedDate.toDateString() === key;
+              const isToday = new Date().toDateString() === key;
+              return (
+                <button
+                  key={day}
+                  onClick={() => setSelectedDate(date)}
+                  className={`py-1.5 rounded-lg text-xs font-medium transition ${
+                    isSelected ? "bg-blue-600 text-white"
+                      : isToday ? "bg-blue-100 text-blue-700"
+                      : hasEntry ? "bg-amber-100 text-amber-700"
+                      : "hover:bg-slate-100"
+                  }`}
+                >
+                  {day}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      ) : (
-        <div className="space-y-6">
-          {sortedDates.map((dateKey) => (
-            <div key={dateKey}>
-              {/* Date Header */}
-              <div className="flex items-center gap-2 mb-2">
-                <h2 className="text-xs font-semibold text-[rgb(var(--text))] uppercase">
-                  {fmtDay(dateKey)}
-                </h2>
-                <div className="flex-1 h-px bg-slate-200" />
-              </div>
 
-              {/* Entries */}
-              <div className="space-y-3">
-                {grouped[dateKey].map((entry) => {
-                  const ts = TYPE_STYLES[entry.type] || TYPE_STYLES.remark;
-
-                  return (
-                    <div
-                      key={entry._id}
-                      className={`bg-[rgb(var(--surface))] p-4 rounded-xl border border-slate-200 border-l-4 ${ts.border}`}
-                    >
-                      {/* Top Row */}
-                      <div className="flex justify-between items-center mb-2">
-                        <span
-                          className={`text-xs px-2 py-1 rounded-full capitalize ${ts.badge}`}
-                        >
-                          {entry.type}
-                        </span>
-
-                        <span className="text-xs text-[rgb(var(--text))]">
-                          {fmtDate(entry.date)}
-                        </span>
-                      </div>
-
-                      <div className="flex gap-2">
-                        {/* Class */}
-                        {entry.classId?.name && (
-                          <p className="text-xs text-[rgb(var(--text))] mb-1">
-                            Class - {entry.classId.name}
-                          </p>
-                        )}
-
-                        {/* Subject */}
-                        {entry.subjectId?.name && (
-                          <p className="text-xs text-[rgb(var(--text))] mb-1">
-                            {entry.subjectId.name}
-                          </p>
-                        )}
-                      </div>
-                      {/* Content */}
-                      <p className="text-sm text-[rgb(var(--text))]">{entry.content}</p>
-
-                      {/* Due Date */}
-                      {entry.type === "homework" && entry.dueDate && (
-                        <p className="text-xs text-amber-600 mt-2">
-                          Due: {fmtDate(entry.dueDate)}
-                        </p>
-                      )}
-
-                      {/* Teacher */}
-                      {entry.teacherId?.fullName && (
-                        <p className="text-xs text-[rgb(var(--text))] mt-2">
-                          👨‍🏫 {entry.teacherId?.fullName}
-                        </p>
-                      )}
+        <div className="bg-[rgb(var(--surface))] rounded-2xl border border-slate-200 p-4">
+          <h3 className="text-sm font-semibold mb-3">{fmtDay(selectedDate)}</h3>
+          {selectedEntries.length === 0 ? (
+            <p className="text-xs text-slate-500">No diary entries for this day.</p>
+          ) : (
+            <div className="space-y-3">
+              {selectedEntries.map((entry, idx) => (
+                <div key={idx} className={`rounded-xl border-l-4 p-3 ${TYPE_STYLES[entry.type]?.border || "border-l-slate-300"} bg-slate-50`}>
+                  <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${TYPE_STYLES[entry.type]?.badge || ""}`}>
+                    {entry.type}
+                  </span>
+                  <p className="text-sm mt-2 whitespace-pre-wrap">{entry.content}</p>
+                  {entry.type === "homework" && entry.dueDate && (
+                    <p className="text-xs text-amber-600 mt-1">
+                      Due: {new Date(entry.dueDate).toLocaleDateString("en-IN")}
+                    </p>
+                  )}
+                  {entry.attachments?.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {entry.attachments.map((att, ai) => (
+                        <a key={ai} href={att.url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">
+                          {att.name || "Attachment"}
+                        </a>
+                      ))}
                     </div>
-                  );
-                })}
-              </div>
+                  )}
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 }

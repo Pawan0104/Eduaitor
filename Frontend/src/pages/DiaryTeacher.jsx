@@ -13,8 +13,9 @@ const EMPTY_FORM = {
   classId: "",
   sectionId: "",
   subjectId: "",
-  type: "homework",
-  content: "",
+  classwork: "",
+  homework: "",
+  remarks: "",
   dueDate: "",
 };
 
@@ -39,8 +40,9 @@ function validate(form) {
   if (!form.classId) errors.classId = "Please select a class";
   if (!form.sectionId) errors.sectionId = "Please select a section";
   if (!form.subjectId) errors.subjectId = "Please select a subject";
-  if (!form.content.trim()) errors.content = "Content is required";
-  if (form.type === "homework" && !form.dueDate)
+  if (!form.classwork.trim() && !form.homework.trim() && !form.remarks.trim())
+    errors.content = "At least one entry is required";
+  if (form.homework.trim() && !form.dueDate)
     errors.dueDate = "Due date is required for homework";
   return errors;
 }
@@ -284,6 +286,7 @@ export default function DiaryTeacher() {
 
   // Add form state
   const [form, setForm] = useState(EMPTY_FORM);
+  const [step, setStep] = useState(0); // 0=classwork, 1=homework, 2=remarks
   const [sections, setSections] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [errors, setErrors] = useState({});
@@ -359,17 +362,26 @@ export default function DiaryTeacher() {
     }
     setSubmitting(true);
     try {
-      const payload = new FormData();
-      Object.entries(form).forEach(([key, value]) => {
-        if (value !== "" && value !== null && value !== undefined) {
-          payload.append(key, value);
-        }
-      });
-      attachments.forEach((file) => payload.append("attachments", file));
+      const entries = [];
+      if (form.classwork.trim()) entries.push({ type: "classwork", content: form.classwork.trim() });
+      if (form.homework.trim()) entries.push({ type: "homework", content: form.homework.trim(), dueDate: form.dueDate });
+      if (form.remarks.trim()) entries.push({ type: "remark", content: form.remarks.trim() });
 
-      await axios.post(`${API}/diary`, payload, { withCredentials: true });
+      for (const entry of entries) {
+        const payload = new FormData();
+        payload.append("classId", form.classId);
+        payload.append("sectionId", form.sectionId);
+        payload.append("subjectId", form.subjectId);
+        payload.append("type", entry.type);
+        payload.append("content", entry.content);
+        if (entry.dueDate) payload.append("dueDate", entry.dueDate);
+        attachments.forEach((file) => payload.append("attachments", file));
+
+        await axios.post(`${API}/diary`, payload, { withCredentials: true });
+      }
       toast.success("Diary entry added successfully");
       setForm(EMPTY_FORM);
+      setStep(0);
       setSections([]);
       setSubjects([]);
       setAttachments([]);
@@ -439,26 +451,7 @@ export default function DiaryTeacher() {
             noValidate
             className="px-5 py-4 space-y-4"
           >
-            {/* Type toggle */}
-            <div className="grid grid-cols-3 gap-2">
-              {["homework", "classwork", "remark"].map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setForm({ ...form, type: t, dueDate: "" })}
-                  className={`py-2.5 text-xs font-medium rounded-xl border capitalize transition-all ${
-                    form.type === t
-                      ? TYPE_STYLES[t].badge +
-                        " ring-2 ring-offset-1 ring-current/20"
-                      : "border-slate-200 text-[rgb(var(--text))] hover:bg-[rgb(var(--primary))]"
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-
-            {/* Class + Section row */}
+            {/* Class + Section + Subject (shared, at top) */}
             <div className="grid grid-cols-2 gap-3">
               <Field label="Class" error={errors.classId}>
                 <select
@@ -496,7 +489,6 @@ export default function DiaryTeacher() {
               </Field>
             </div>
 
-            {/* Subject */}
             <Field label="Subject" error={errors.subjectId}>
               <select
                 className={fieldCls(errors.subjectId)}
@@ -515,20 +507,84 @@ export default function DiaryTeacher() {
               </select>
             </Field>
 
-            {/* Content */}
-            <Field label="Content" error={errors.content}>
-              <textarea
-                rows={3}
-                placeholder="Describe the task or write a remark…"
-                className={fieldCls(errors.content) + " resize-none"}
-                value={form.content}
-                onChange={(e) => {
-                  setForm({ ...form, content: e.target.value });
-                  if (errors.content)
-                    setErrors((er) => ({ ...er, content: undefined }));
-                }}
-              />
-            </Field>
+            {/* Step indicator */}
+            <div className="flex items-center gap-2 mb-2">
+              {["Classwork", "Homework", "Remarks"].map((label, i) => (
+                <div key={label} className="flex items-center gap-1">
+                  <span
+                    className={`text-xs font-semibold px-2 py-1 rounded-full ${
+                      step === i
+                        ? "bg-blue-600 text-white"
+                        : step > i
+                          ? "bg-emerald-100 text-emerald-700"
+                          : "bg-slate-100 text-slate-400"
+                    }`}
+                  >
+                    {label}
+                  </span>
+                  {i < 2 && <span className="text-slate-300">→</span>}
+                </div>
+              ))}
+            </div>
+
+            {/* Step content */}
+            {step === 0 && (
+              <Field label="Classwork" error={errors.content}>
+                <textarea
+                  rows={3}
+                  placeholder="Describe the classwork…"
+                  className={fieldCls(errors.content) + " resize-none"}
+                  value={form.classwork}
+                  onChange={(e) => {
+                    setForm({ ...form, classwork: e.target.value });
+                    if (errors.content)
+                      setErrors((er) => ({ ...er, content: undefined }));
+                  }}
+                />
+              </Field>
+            )}
+
+            {step === 1 && (
+              <>
+                <Field label="Homework" error={errors.content}>
+                  <textarea
+                    rows={3}
+                    placeholder="Describe the homework…"
+                    className={fieldCls(errors.content) + " resize-none"}
+                    value={form.homework}
+                    onChange={(e) => {
+                      setForm({ ...form, homework: e.target.value });
+                      if (errors.content)
+                        setErrors((er) => ({ ...er, content: undefined }));
+                    }}
+                  />
+                </Field>
+                <Field label="Due date" error={errors.dueDate}>
+                  <input
+                    type="date"
+                    className={fieldCls(errors.dueDate)}
+                    value={form.dueDate}
+                    onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
+                  />
+                </Field>
+              </>
+            )}
+
+            {step === 2 && (
+              <Field label="Remarks" error={errors.content}>
+                <textarea
+                  rows={3}
+                  placeholder="Write a remark…"
+                  className={fieldCls(errors.content) + " resize-none"}
+                  value={form.remarks}
+                  onChange={(e) => {
+                    setForm({ ...form, remarks: e.target.value });
+                    if (errors.content)
+                      setErrors((er) => ({ ...er, content: undefined }));
+                  }}
+                />
+              </Field>
+            )}
 
             {/* Attachment */}
             <Field label="Attachment (optional)">
@@ -565,13 +621,34 @@ export default function DiaryTeacher() {
               </Field>
             )}
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full py-3 rounded-xl text-sm font-medium text-[rgb(var(--text))] bg-[rgb(var(--primary))] active:scale-[0.98] disabled:opacity-60 transition-all"
-            >
-              {submitting ? "Adding…" : "Add Entry"}
-            </button>
+            <div className="flex gap-2">
+              {step > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setStep(step - 1)}
+                  className="flex-1 py-3 rounded-xl text-sm font-medium text-[rgb(var(--text))] bg-[rgb(var(--primary))] active:scale-[0.98] transition-all"
+                >
+                  ← Back
+                </button>
+              )}
+              {step < 2 ? (
+                <button
+                  type="button"
+                  onClick={() => setStep(step + 1)}
+                  className="flex-1 py-3 rounded-xl text-sm font-medium text-[rgb(var(--text))] bg-[rgb(var(--primary))] active:scale-[0.98] transition-all"
+                >
+                  Next →
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 py-3 rounded-xl text-sm font-medium text-[rgb(var(--text))] bg-[rgb(var(--primary))] active:scale-[0.98] disabled:opacity-60 transition-all"
+                >
+                  {submitting ? "Adding…" : "Add Entry"}
+                </button>
+              )}
+            </div>
           </form>
         </div>
 
