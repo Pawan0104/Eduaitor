@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { toast } from "react-toastify";
 import api from "../config/axios";
 import FeeNewPrint from "../components/FeeNewPrint";
+import { exportReportExcel, exportReportPdf } from "../lib/feeReportExport";
 
 /**
  * Independent Fee Management workspace ("Fee Pro").
@@ -3742,6 +3743,32 @@ function ReportsTab({ meta }) {
       .replace(/([A-Z])/g, " $1")
       .replace(/^./, (character) => character.toUpperCase())
       .trim();
+  const cellText = (key, value) =>
+    key === "studentId"
+      ? studentText(meta, value)
+      : /paise$/i.test(key)
+        ? inr(value)
+        : key.toLowerCase().includes("date")
+          ? shortDate(value)
+          : String(value ?? "—") || "—";
+  const reportTitle = REPORT_TYPES.find(([value]) => value === type)?.[1] || "Report";
+  const exportReport = async (format) => {
+    if (!rows.length) return toast.error("Nothing to export for this report");
+    const payload = {
+      title: reportTitle,
+      subtitle: `${meta.school?.name || "School"} · Session ${meta.academicYear || "—"} · Generated ${new Date().toLocaleString("en-IN")}`,
+      headers: columns.map((key) => columnLabel(key)),
+      rows: rows.map((row) => columns.map((key) => cellText(key, row[key]))),
+      summary: report?.totalPaise !== undefined ? [["Total", inr(report.totalPaise)]] : [],
+      fileName: `${type}-report-${meta.academicYear || "session"}`,
+    };
+    try {
+      if (format === "pdf") await exportReportPdf(payload);
+      else exportReportExcel(payload);
+    } catch (error) {
+      toast.error(`Export failed: ${error.message}`);
+    }
+  };
   return (
     <div className="space-y-3">
       <Card title="Fee reports" description="All figures come from fee-pro records for the selected academic session.">
@@ -3774,19 +3801,22 @@ function ReportsTab({ meta }) {
           <div className="flex items-end"><Button className="w-full justify-center" onClick={run} disabled={loading}>{loading ? "Running…" : "Run report"}</Button></div>
         </div>
       </Card>
-      <Card title={REPORT_TYPES.find(([value]) => value === type)?.[1] || "Report"} description={report ? `${rows.length} row(s)${report.totalPaise !== undefined ? ` · total ${inr(report.totalPaise)}` : ""}` : ""}>
+      <Card
+        title={reportTitle}
+        description={report ? `${rows.length} row(s)${report.totalPaise !== undefined ? ` · total ${inr(report.totalPaise)}` : ""}` : ""}
+        actions={
+          <div className="flex gap-1.5">
+            <Button variant="secondary" onClick={() => exportReport("excel")} disabled={!rows.length}>Export Excel</Button>
+            <Button variant="secondary" onClick={() => exportReport("pdf")} disabled={!rows.length}>Export PDF</Button>
+          </div>
+        }
+      >
         <Table headers={columns.map((key) => columnLabel(key))} empty={!rows.length ? "No rows for this report." : ""}>
           {rows.map((row, index) => (
             <tr key={index}>
               {columns.map((key) => (
                 <td key={key} className="px-3 py-2">
-                  {key === "studentId"
-                    ? studentText(meta, row[key])
-                    : /paise$/i.test(key)
-                      ? inr(row[key])
-                      : key.toLowerCase().includes("date")
-                        ? shortDate(row[key])
-                        : String(row[key] ?? "—") || "—"}
+                  {cellText(key, row[key])}
                 </td>
               ))}
             </tr>
@@ -4397,8 +4427,35 @@ function AdditionalFeeReports({ meta }) {
     ["Participating students", totals.participants, true],
   ];
 
+  const reportLabel = AF_REPORTS.find(([key]) => key === type)?.[1] || "Additional fee report";
+  const exportReport = async (format) => {
+    if (!rows.length) return toast.error("Nothing to export for this report");
+    const payload = {
+      title: reportLabel,
+      subtitle: `${meta.school?.name || "School"} · Session ${meta.academicYear || "—"} · Generated ${new Date().toLocaleString("en-IN")}`,
+      headers: columns.map((key) => humanize(key)),
+      rows: rows.map((row) => columns.map((key) => formatCell(key, row[key]))),
+      summary: totalCards.map(([label, value, plain]) => [label, plain ? value || 0 : inr(value)]),
+      fileName: `additional-fee-${type}-${meta.academicYear || "session"}`,
+    };
+    try {
+      if (format === "pdf") await exportReportPdf(payload);
+      else exportReportExcel(payload);
+    } catch (error) {
+      toast.error(`Export failed: ${error.message}`);
+    }
+  };
   return (
-    <Card title="Additional fee reports" description="Totals cover the selected session. Late-fee and discount columns are shown per fee.">
+    <Card
+      title="Additional fee reports"
+      description="Totals cover the selected session. Late-fee and discount columns are shown per fee."
+      actions={
+        <div className="flex gap-1.5">
+          <Button variant="secondary" onClick={() => exportReport("excel")} disabled={!rows.length}>Export Excel</Button>
+          <Button variant="secondary" onClick={() => exportReport("pdf")} disabled={!rows.length}>Export PDF</Button>
+        </div>
+      }
+    >
       <div className="mb-3 flex flex-wrap items-end gap-2">
         <Field label="Report" className="min-w-[260px]">
           <select className={fieldClass} value={type} onChange={(event) => setType(event.target.value)}>
