@@ -110,6 +110,12 @@ const aadhaarStoredRegex = (digits) =>
  * SR No. must be unique within the school/session and Aadhaar must not be
  * shared by two students. Returns a user-facing message or null.
  */
+/** 400 response tagged with the form field it belongs to, so the UI can show it there. */
+const sendFieldError = (res, field, message) =>
+  res.status(400).json({ success: false, message, ...(field ? { field } : {}) });
+const identityErrorField = (message) =>
+  /SR No/i.test(message) ? "srNo" : /Aadhaar/i.test(message) ? "aadhaarNumber" : "";
+
 const findStudentIdentityConflict = async ({
   schoolId,
   srNo,
@@ -720,31 +726,19 @@ export const createStudent = async (req, res) => {
     const requireFields = confirmationStatus === "Confirmed";
 
     if (requireFields && !String(safeBody.password || "").trim()) {
-      return res.status(400).json({
-        success: false,
-        message: "Password is required to create student and parent login credentials",
-      });
+      return sendFieldError(res, "password", "Password is required to create student and parent login credentials");
     }
     if (
       requireFields &&
       !String(safeBody.fatherMobile || safeBody.username || "").trim()
     ) {
-      return res.status(400).json({
-        success: false,
-        message: "Father mobile (parent username) is required",
-      });
+      return sendFieldError(res, "fatherMobile", "Father mobile (parent username) is required");
     }
     if (requireFields && !String(safeBody.firstName || "").trim()) {
-      return res.status(400).json({
-        success: false,
-        message: "First name is required for confirmed admissions",
-      });
+      return sendFieldError(res, "firstName", "First name is required for confirmed admissions");
     }
     if (requireFields && !String(safeBody.lastName || "").trim()) {
-      return res.status(400).json({
-        success: false,
-        message: "Last name is required for confirmed admissions",
-      });
+      return sendFieldError(res, "lastName", "Last name is required for confirmed admissions");
     }
     // Guardian details are optional (the prototype has no guardian mobile
     // field). Never block a save just because the guardian block is partial.
@@ -755,28 +749,6 @@ export const createStudent = async (req, res) => {
     delete safeBody.studentId;
     delete safeBody.admissionNumber;
 
-    const srChanged =
-      safeBody.srNo !== undefined &&
-      String(safeBody.srNo || "").trim().toLowerCase() !==
-        String(student.srNo || "").trim().toLowerCase();
-    const aadhaarChanged =
-      safeBody.aadhaarNumber !== undefined &&
-      aadhaarDigits(safeBody.aadhaarNumber) !==
-        aadhaarDigits(student.aadhaarNumber);
-    if (srChanged || aadhaarChanged) {
-      const identityConflict = await findStudentIdentityConflict({
-        schoolId,
-        srNo: srChanged ? safeBody.srNo : "",
-        aadhaarNumber: aadhaarChanged ? safeBody.aadhaarNumber : "",
-        excludeId: req.params.id,
-      });
-      if (identityConflict) {
-        return res
-          .status(400)
-          .json({ success: false, message: identityConflict });
-      }
-    }
-
     // Validate format of all parent email fields.
     const studentEmailFields = [
       ["Father email", "fatherEmail"],
@@ -785,7 +757,7 @@ export const createStudent = async (req, res) => {
     ];
     for (const [label, key] of studentEmailFields) {
       const err = emailFieldError(label, safeBody[key]);
-      if (err) return res.status(400).json({ success: false, message: err });
+      if (err) return sendFieldError(res, key, err);
     }
     // Global uniqueness is enforced for login-bearing parent emails only.
     // Guardian email is informational (no login identity, no form field), so
@@ -798,7 +770,7 @@ export const createStudent = async (req, res) => {
       const n = normalizeEmail(safeBody[key]);
       if (!n) continue;
       const used = await assertEmailAvailable(n, { label });
-      if (used) return res.status(400).json({ success: false, message: used });
+      if (used) return sendFieldError(res, key, used);
     }
 
     let studentId;
@@ -817,10 +789,7 @@ export const createStudent = async (req, res) => {
     const rawPassword = safeBody.password?.trim();
     const rawStudentPassword = String(safeBody.studentPassword || "").trim();
     if (rawStudentPassword && rawStudentPassword.length < 5) {
-      return res.status(400).json({
-        success: false,
-        message: "Student password must be at least 5 characters",
-      });
+      return sendFieldError(res, "studentPassword", "Student password must be at least 5 characters");
     }
     const hashedPassword = rawPassword
       ? await bcrypt.hash(rawPassword, 10)
@@ -1042,7 +1011,7 @@ export const createStudent = async (req, res) => {
       aadhaarNumber: safeBody.aadhaarNumber,
     });
     if (identityConflict) {
-      return res.status(400).json({ success: false, message: identityConflict });
+      return sendFieldError(res, identityErrorField(identityConflict), identityConflict);
     }
 
     await assertSectionCapacity(

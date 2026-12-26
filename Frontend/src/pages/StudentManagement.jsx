@@ -2364,7 +2364,7 @@ const StudentManagement = () => {
     return allErrors;
   };
 
-  const applyValidationErrors = (stepErrorsArray) => {
+  const buildErrorMap = (stepErrorsArray) => {
     const errorMap = {};
 
     stepErrorsArray.forEach((err) => {
@@ -2425,7 +2425,25 @@ const StudentManagement = () => {
       if (lowerErr.includes("password")) errorMap.password = err;
     });
 
-    setErrors(errorMap);
+    return errorMap;
+  };
+
+  const applyValidationErrors = (stepErrorsArray) => {
+    setErrors(buildErrorMap(stepErrorsArray));
+  };
+
+  /** Shows a server error under its field and opens the step that holds it. */
+  const showServerFieldError = (message, field) => {
+    const fieldErrors = field ? { [field]: message } : buildErrorMap([message]);
+    const firstKey = Object.keys(fieldErrors)[0];
+    if (!firstKey) return false;
+    const stepIndex = activeStepDefs.findIndex((def) =>
+      (def.fields || []).some((item) => item.key === firstKey),
+    );
+    if (stepIndex < 0) return false;
+    setErrors(fieldErrors);
+    if (!isSinglePage) setStep(stepIndex + 1);
+    return true;
   };
 
   const next = () => {
@@ -2777,6 +2795,10 @@ const StudentManagement = () => {
       // response at all, so fall back to an explicit, actionable message rather
       // than a vague "Operation failed".
       const serverMessage = err?.response?.data?.message;
+      const serverField = err?.response?.data?.field;
+      if (serverMessage && showServerFieldError(serverMessage, serverField)) {
+        return;
+      }
       if (serverMessage) {
         toast.error(serverMessage);
       } else if (err?.response) {
@@ -3212,6 +3234,7 @@ const StudentManagement = () => {
                           name="srNo"
                           value={form.srNo}
                           onChange={handleChange}
+                          error={errors.srNo}
                         />
                         <Input
                           label="PEN Number"
