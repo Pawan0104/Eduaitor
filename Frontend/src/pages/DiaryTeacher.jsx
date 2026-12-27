@@ -678,7 +678,86 @@ export default function DiaryTeacher() {
             </div>
           ) : (
             <div className="space-y-3">
-              {diaryList.map((d) => {
+              {Object.keys(
+                diaryList.reduce((acc, d) => {
+                  const key = new Date(d.date).toDateString();
+                  if (!acc[key]) acc[key] = [];
+                  acc[key].push(d);
+                  return acc;
+                }, {}),
+              )
+                .sort((a, b) => new Date(b) - new Date(a))
+                .map((dateKey) => {
+                  const dayEntries = diaryList.filter(
+                    (d) => new Date(d.date).toDateString() === dateKey,
+                  );
+                  return (
+                    <div
+                      key={dateKey}
+                      className="bg-[rgb(var(--surface))] rounded-2xl border border-slate-200 p-4 space-y-3"
+                    >
+                      <p className="text-xs font-semibold text-[rgb(var(--text))] uppercase tracking-widest">
+                        {new Date(dateKey).toLocaleDateString("en-IN", {
+                          weekday: "long",
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </p>
+                      {["classwork", "homework", "remark"].map((type) => {
+                        const items = dayEntries.filter((d) => d.type === type);
+                        if (!items.length) return null;
+                        return items.map((d) => {
+                          const ts = TYPE_STYLES[d.type] || TYPE_STYLES.remark;
+                          return (
+                            <div
+                              key={d._id}
+                              className={`border-l-4 ${ts.accent} pl-3`}
+                            >
+                              <span
+                                className={`text-xs font-medium px-2.5 py-0.5 rounded-full capitalize ${ts.badge}`}
+                              >
+                                {d.type}
+                              </span>
+                              <p className="text-sm text-[rgb(var(--text))] mt-1 whitespace-pre-wrap">
+                                {d.content}
+                              </p>
+                              {d.type === "homework" && d.dueDate && (
+                                <p className="text-xs text-amber-600 font-medium mt-1">
+                                  Due:{" "}
+                                  {new Date(d.dueDate).toLocaleDateString(
+                                    "en-IN",
+                                    {
+                                      day: "numeric",
+                                      month: "short",
+                                      year: "numeric",
+                                    },
+                                  )}
+                                </p>
+                              )}
+                              <div className="flex items-center gap-1 mt-1">
+                                <button
+                                  onClick={() => setEditEntry(d)}
+                                  className="p-1 rounded-lg text-[rgb(var(--text))] hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                                  title="Edit"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  onClick={() => setDeleteId(d._id)}
+                                  className="p-1 rounded-lg text-[rgb(var(--text))] hover:text-red-600 hover:bg-red-50 transition-colors"
+                                  title="Delete"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        });
+                      })}
+                    </div>
+                  );
+                })}
                 const ts = TYPE_STYLES[d.type] || TYPE_STYLES.remark;
                 return (
                   <div
