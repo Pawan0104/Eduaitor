@@ -109,28 +109,32 @@ function DiaryParent() {
             <p className="text-xs text-slate-500">No diary entries for this day.</p>
           ) : (
             <div className="space-y-3">
-              {selectedEntries.map((entry, idx) => (
-                <div key={idx} className={`rounded-xl border-l-4 p-3 ${TYPE_STYLES[entry.type]?.border || "border-l-slate-300"} bg-slate-50`}>
-                  <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${TYPE_STYLES[entry.type]?.badge || ""}`}>
-                    {entry.type}
-                  </span>
-                  <p className="text-sm mt-2 whitespace-pre-wrap">{entry.content}</p>
-                  {entry.type === "homework" && entry.dueDate && (
-                    <p className="text-xs text-amber-600 mt-1">
-                      Due: {new Date(entry.dueDate).toLocaleDateString("en-IN")}
-                    </p>
-                  )}
-                  {entry.attachments?.length > 0 && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {entry.attachments.map((att, ai) => (
-                        <a key={ai} href={att.url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">
-                          {att.name || "Attachment"}
-                        </a>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
+              {["classwork", "homework", "remark"].map((type) => {
+                const items = selectedEntries.filter((e) => e.type === type);
+                if (!items.length) return null;
+                return items.map((entry, idx) => (
+                  <div key={type + idx} className={`rounded-xl border-l-4 p-3 ${TYPE_STYLES[entry.type]?.border || "border-l-slate-300"} bg-slate-50`}>
+                    <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${TYPE_STYLES[entry.type]?.badge || ""}`}>
+                      {entry.type}
+                    </span>
+                    <p className="text-sm mt-2 whitespace-pre-wrap">{entry.content}</p>
+                    {entry.type === "homework" && entry.dueDate && (
+                      <p className="text-xs text-amber-600 mt-1">
+                        Due: {new Date(entry.dueDate).toLocaleDateString("en-IN")}
+                      </p>
+                    )}
+                    {entry.attachments?.length > 0 && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {entry.attachments.map((att, ai) => (
+                          <a key={ai} href={att.url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">
+                            {att.name || "Attachment"}
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ));
+              })}
             </div>
           )}
         </div>
