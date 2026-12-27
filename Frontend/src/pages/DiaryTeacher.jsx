@@ -453,7 +453,10 @@ export default function DiaryTeacher() {
           </div>
 
           <form
-            onSubmit={handleSubmit}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (step === 2) handleSubmit(e);
+            }}
             noValidate
             className="px-5 py-4 space-y-4"
           >
@@ -640,7 +643,10 @@ export default function DiaryTeacher() {
               {step < 2 ? (
                 <button
                   type="button"
-                  onClick={() => setStep(step + 1)}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setStep(step + 1);
+                  }}
                   className="flex-1 py-3 rounded-xl text-sm font-medium text-[rgb(var(--text))] bg-[rgb(var(--primary))] active:scale-[0.98] transition-all"
                 >
                   Next →
