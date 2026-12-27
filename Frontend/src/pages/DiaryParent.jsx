@@ -32,10 +32,21 @@ function DiaryParent() {
 
   const grouped = entries.reduce((acc, entry) => {
     const key = new Date(entry.date).toDateString();
-    if (!acc[key]) acc[key] = [];
-    acc[key].push(entry);
+    if (!acc[key]) acc[key] = {};
+    const type = entry.type || "remark";
+    if (!acc[key][type]) acc[key][type] = { ...entry, content: entry.content, _ids: [entry._id] };
+    else {
+      acc[key][type].content = acc[key][type].content + "\n" + entry.content;
+      acc[key][type]._ids.push(entry._id);
+    }
     return acc;
   }, {});
+
+  // Convert grouped object to array of merged entries per date
+  const mergedByDate = {};
+  Object.keys(grouped).forEach((key) => {
+    mergedByDate[key] = Object.values(grouped[key]);
+  });
 
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
   const firstDay = new Date(viewYear, viewMonth, 1).getDay();
@@ -51,7 +62,7 @@ function DiaryParent() {
   };
 
   const selectedKey = selectedDate.toDateString();
-  const selectedEntries = grouped[selectedKey] || [];
+  const selectedEntries = mergedByDate[selectedKey] || [];
 
   const fmtDay = (d) =>
     new Date(d).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
@@ -82,7 +93,7 @@ function DiaryParent() {
               const day = i + 1;
               const date = new Date(viewYear, viewMonth, day);
               const key = date.toDateString();
-              const hasEntry = !!grouped[key];
+              const hasEntry = !!mergedByDate[key];
               const isSelected = selectedDate.toDateString() === key;
               const isToday = new Date().toDateString() === key;
               return (
