@@ -45,10 +45,13 @@ export async function sendInApp({ job, schoolId, category, legacyTargets }) {
   const notification = await Notification.create({
     title: job.subject || "Notification",
     message: job.body,
-    notificationType: TYPE_MAP[category] || "general",
+    notificationType: /assignment/i.test(job.subject || "")
+      ? "assignment"
+      : TYPE_MAP[category] || "general",
     targets,
     status: "sent",
     systemKey: `smart:${job._id}`,
+    ...(job.link ? { link: job.link } : {}),
   });
 
   return {

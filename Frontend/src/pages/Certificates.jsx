@@ -153,6 +153,51 @@ export default function Certificates() {
     loadStudents();
   }, [loadStudents]);
 
+  // Load the server-side issued certificates register (shared across devices)
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await financeHttp.get("/certificates/issued");
+        const rows = asArray(res?.data?.data);
+        if (!rows.length) return;
+        const mapped = rows.map((row) => {
+          const st = row.studentId || {};
+          return {
+            id: row._id,
+            certificateNo: row.certificateNo || "",
+            type: row.label || row.certificateType || "Certificate",
+            studentName:
+              `${st.firstName || ""} ${st.lastName || ""}`.trim() || "Student",
+            admNo: st.studentId || "—",
+            parentName: "—",
+            classSec: classSection(st) || "—",
+            issueDate: row.issueDate
+              ? new Date(row.issueDate).toISOString().slice(0, 10)
+              : "",
+            conduct: row.conduct || "",
+            remarks: row.remarks || "",
+            issuedAt: row.createdAt || row.issueDate,
+          };
+        });
+        setRegister((current) => {
+          const list = current || [];
+          const byId = new Set(mapped.map((r) => String(r.id)));
+          const byNo = new Set(
+            mapped.map((r) => String(r.certificateNo)).filter(Boolean),
+          );
+          const localOnly = list.filter(
+            (r) =>
+              !byId.has(String(r.id)) &&
+              !(r.certificateNo && byNo.has(String(r.certificateNo))),
+          );
+          return [...mapped, ...localOnly];
+        });
+      } catch {
+        /* keep local register if server register is unavailable */
+      }
+    })();
+  }, []);
+
   const selectedStudent = useMemo(
     () =>
       students.find(
@@ -346,29 +391,48 @@ export default function Certificates() {
     setModal({ type: "issue", row: null });
   };
 
-  const confirmIssue = () => {
-    const record = {
-      id: nextFinanceId("certificate"),
-      certificateNo: String(certificateNo || "").trim() || nextCertificateNo(),
-      type: certificateType,
-      studentName: studentName(selectedStudent),
-      admNo: studentAdmission(selectedStudent),
-      parentName:
-        selectedStudent.fatherName ||
-        selectedStudent.guardianName ||
-        selectedStudent.parentName ||
-        "—",
-      classSec: classSection(selectedStudent) || "—",
-      issueDate,
-      conduct,
-      remarks: remarks.trim() || `${certificateType} generated`,
-      issuedAt: new Date().toISOString(),
-    };
-    setRegister((current) => [record, ...current]);
-    setCertificateNo("");
-    setModal({ type: "", row: null });
-    setTab(`Issued Certificates Register (${register.length + 1})`);
-    toast.success(`${certificateType} issued and added to the register.`);
+  const confirmIssue = async () => {
+    if (!selectedStudent) {
+      toast.warning("Select a student first.");
+      return;
+    }
+    const recordNo = String(certificateNo || "").trim() || nextCertificateNo();
+    const recordRemarks = remarks.trim() || `${certificateType} generated`;
+    try {
+      const res = await financeHttp.post("/certificates/issue", {
+        studentId: selectedStudentMongoId,
+        certificateType: backendCertificateType(certificateType),
+        certificateNo: recordNo,
+        issueDate,
+        conduct,
+        remarks: recordRemarks,
+      });
+      const issued = res?.data?.data || {};
+      const record = {
+        id: issued._id || nextFinanceId("certificate"),
+        certificateNo: recordNo,
+        type: certificateType,
+        studentName: studentName(selectedStudent),
+        admNo: studentAdmission(selectedStudent),
+        parentName:
+          selectedStudent.fatherName ||
+          selectedStudent.guardianName ||
+          selectedStudent.parentName ||
+          "—",
+        classSec: classSection(selectedStudent) || "—",
+        issueDate,
+        conduct,
+        remarks: recordRemarks,
+        issuedAt: new Date().toISOString(),
+      };
+      setRegister((current) => [record, ...current]);
+      setCertificateNo("");
+      setModal({ type: "", row: null });
+      setTab(`Issued Certificates Register (${register.length + 1})`);
+      toast.success(`${certificateType} issued and sent to parent notifications.`);
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Failed to issue certificate"));
+    }
   };
 
   const confirmDelete = () => {

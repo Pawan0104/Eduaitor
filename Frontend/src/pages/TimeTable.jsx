@@ -1401,7 +1401,7 @@ function CreateTimetableTab({ classes, shifts, askConfirm }) {
         </SectionCard>
       )}
 
-      <details className="bg-[rgb(var(--surface))] rounded-2xl border border-gray-100 shadow-sm p-4">
+      <details open className="bg-[rgb(var(--surface))] rounded-2xl border border-gray-100 shadow-sm p-4">
         <summary className="text-xs font-bold cursor-pointer">
           Bulk upload timetable (optional)
         </summary>

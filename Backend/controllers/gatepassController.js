@@ -208,7 +208,7 @@ const getClassTeacherIds = async (schoolId, sectionId) => {
 
   if (!classDoc) return [];
 
-  const section = classDoc.details.find(
+  const section = (classDoc.details || []).find(
     (d) => d.sectionId?.toString() === sectionId?.toString()
   );
 

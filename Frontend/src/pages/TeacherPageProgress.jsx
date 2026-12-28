@@ -291,6 +291,11 @@ export default function TeacherPageProgress() {
                 </option>
               ))}
             </select>
+            {classId && subjectId && termId && chapters.length === 0 && (
+              <p className="text-[11px] text-amber-600 mt-1">
+                No chapters found for this class, subject and term. Ask the school admin to add chapters in Syllabus.
+              </p>
+            )}
           </div>
           <div>
             <label className="text-xs font-medium">Page from</label>

@@ -69,8 +69,11 @@ export const createExamSchedule = async (req, res) => {
     }
     const start = parseDate(startDate);
     const end = parseDate(endDate);
-    if (end <= start) {
-      return res.status(400).json({ success: false, message: "End date must be greater than start date" });
+    if (!start || !end) {
+      return res.status(400).json({ success: false, message: "Invalid start or end date" });
+    }
+    if (end < start) {
+      return res.status(400).json({ success: false, message: "End date cannot be before start date" });
     }
 
     const doc = await ExamSchedule.create({
@@ -164,8 +167,11 @@ export const updateExamSchedule = async (req, res) => {
     if (startDate && endDate) {
       const start = parseDate(startDate);
       const end = parseDate(endDate);
-      if (end <= start) {
-        return res.status(400).json({ success: false, message: "End date must be greater than start date" });
+      if (!start || !end) {
+        return res.status(400).json({ success: false, message: "Invalid start or end date" });
+      }
+      if (end < start) {
+        return res.status(400).json({ success: false, message: "End date cannot be before start date" });
       }
       doc.startDate = start;
       doc.endDate = end;

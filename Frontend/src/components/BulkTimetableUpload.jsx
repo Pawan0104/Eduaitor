@@ -94,7 +94,10 @@ export default function BulkTimetableUpload({ onComplete, compact = false }) {
       setResult(res.data.data || null);
       toast.success(res.data.message || "Timetable uploaded");
       onComplete?.(res.data.data);
-      reset();
+      // Clear only the chosen file so the result summary stays visible.
+      setFile(null);
+      setPreviewRows([]);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (err) {
       toast.error(err.response?.data?.message || "Upload failed");
     } finally {

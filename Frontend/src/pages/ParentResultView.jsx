@@ -53,6 +53,8 @@ export default function ParentResultView() {
   const [activeTerm, setActiveTerm] = useState(null);
   const [results,    setResults]    = useState([]);
   const [loading,    setLoading]    = useState(false);
+  const [classTests, setClassTests] = useState([]);
+  const [loadingClassTests, setLoadingClassTests] = useState(false);
 
   /* ── fetch terms ── */
   useEffect(() => {
@@ -86,6 +88,24 @@ export default function ParentResultView() {
       }
     })();
   }, [studentId, activeTerm]);
+
+  /* ── fetch class test results (shown regardless of term) ── */
+  useEffect(() => {
+    if (!studentId) return;
+    (async () => {
+      try {
+        setLoadingClassTests(true);
+        const { data } = await axios.get(`${API}/classtest/student/results`, {
+          withCredentials: true,
+        });
+        setClassTests(data?.data || []);
+      } catch {
+        setClassTests([]);
+      } finally {
+        setLoadingClassTests(false);
+      }
+    })();
+  }, [studentId]);
 
   /* ── Group results by subject ── */
   const { subjectGroups, summary, studentInfo, termInfo } = useMemo(() => {
@@ -420,6 +440,85 @@ export default function ParentResultView() {
           </p>
         </div>
       )}
+
+      {/* Class Test Results */}
+      <div className="max-w-3xl mx-auto mt-8">
+        <div className="flex items-center gap-2 mb-3">
+          <FiAward className="text-indigo-600" />
+          <h2 className="text-lg font-black text-[rgb(var(--text))]">
+            Class Test Results
+          </h2>
+        </div>
+        {loadingClassTests ? (
+          <div className="rounded-2xl border border-slate-200 bg-[rgb(var(--surface))] p-6 text-center text-sm text-[rgb(var(--text))]">
+            Loading class test results…
+          </div>
+        ) : classTests.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-200 bg-[rgb(var(--surface))] p-6 text-center text-sm text-[rgb(var(--text))]">
+            No class test results published yet.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {classTests.map((t) => (
+              <div
+                key={t.testId}
+                className="rounded-2xl border border-slate-200 bg-[rgb(var(--surface))] p-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-sm text-[rgb(var(--text))]">
+                      {t.title}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {t.subjectName} ·{" "}
+                      {t.testDate
+                        ? new Date(t.testDate).toLocaleDateString("en-IN", {
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric",
+                          })
+                        : "—"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        ATTENDANCE_STYLE[t.attendanceStatus] ||
+                        "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {t.attendanceStatus}
+                    </span>
+                    {t.marksObtained != null ? (
+                      <>
+                        <span className="text-sm font-bold text-[rgb(var(--text))]">
+                          {t.marksObtained}/{t.totalMarks}
+                        </span>
+                        {t.percentage != null && (
+                          <span className="text-xs text-slate-500">
+                            ({t.percentage}%)
+                          </span>
+                        )}
+                        {t.grade && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                              GRADE_STYLE[t.grade]?.badge || ""
+                            }`}
+                          >
+                            {t.grade}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-sm text-slate-500">Not marked</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

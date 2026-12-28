@@ -11,6 +11,9 @@ import {
   uploadTemplateLogo,
   clearTemplateLogo,
   generateCertificate,
+  issueCertificate,
+  listIssuedCertificates,
+  getMyCertificates,
 } from "../controllers/certificateController.js";
 
 const router = express.Router();
@@ -18,6 +21,9 @@ const router = express.Router();
 router.use(authMiddleware);
 
 router.get("/meta", getCertificateMeta);
+router.post("/issue", issueCertificate);
+router.get("/issued", listIssuedCertificates);
+router.get("/my", getMyCertificates);
 router.get("/templates", listTemplates);
 router.get("/templates/:type", getTemplate);
 router.put("/templates/:type", updateTemplate);

@@ -3,6 +3,7 @@ import { authMiddleware } from "../auth/auth.js";
 import checkModuleAccess from "../middlewares/checkModuleAccess.js";
 import {
   getStaffAttendanceMeta,
+  getStaffAttendanceDay,
   getStaffAttendanceRecords,
   biometricSyncStaffAttendance,
   saveStaffAttendance,
@@ -10,6 +11,10 @@ import {
   getStaffAttendanceSummary,
   getMyStaffAttendanceToday,
   selfPunchStaffAttendance,
+  getMyAttendanceRequests,
+  submitAttendanceRequest,
+  listAttendanceRequests,
+  actionAttendanceRequest,
 } from "../controllers/staffAttendanceController.js";
 
 const router = express.Router();
@@ -19,6 +24,12 @@ router.get(
   authMiddleware,
   checkModuleAccess("attendance"),
   getStaffAttendanceMeta,
+);
+router.get(
+  "/day",
+  authMiddleware,
+  checkModuleAccess("attendance"),
+  getStaffAttendanceDay,
 );
 router.get(
   "/records",
@@ -61,6 +72,30 @@ router.post(
   authMiddleware,
   checkModuleAccess("attendance"),
   biometricSyncStaffAttendance,
+);
+router.get(
+  "/requests",
+  authMiddleware,
+  checkModuleAccess("attendance"),
+  listAttendanceRequests,
+);
+router.patch(
+  "/requests/:id/action",
+  authMiddleware,
+  checkModuleAccess("attendance"),
+  actionAttendanceRequest,
+);
+router.get(
+  "/me/attendance-requests",
+  authMiddleware,
+  checkModuleAccess("attendance"),
+  getMyAttendanceRequests,
+);
+router.post(
+  "/me/attendance-request",
+  authMiddleware,
+  checkModuleAccess("attendance"),
+  submitAttendanceRequest,
 );
 
 export default router;

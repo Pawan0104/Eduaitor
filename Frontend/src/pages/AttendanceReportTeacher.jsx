@@ -9,7 +9,7 @@ import UserAvatar from "../components/UserAvatar";
 const ClassAttendanceReportTeacher = lazy(() => import("./ClassAttendanceReportTeacher"));
 
 const API = import.meta.env.VITE_API_URL;
-const TAB_KEY = "attendance_tab_preference";
+const TAB_KEY = "attendance_report_tab_preference";
 
 const MONTHS = [
   "January","February","March","April","May","June",
@@ -31,8 +31,8 @@ const STATUS_STYLE = {
 /* ─── Tab Bar ────────────────────────────────────────────────── */
 function TabBar({ active, onChange }) {
   const tabs = [
-    { id: "subject", label: "Subject-wise",     short: "Subject" },
     { id: "class",   label: "Class Attendance", short: "Class" },
+    { id: "subject", label: "Subject-wise",     short: "Subject" },
   ];
   return (
     <div className="bg-[rgb(var(--surface))] border-b border-slate-200 sticky top-0 z-30">
@@ -460,7 +460,7 @@ export default function AttendanceReportTeacher() {
   const isMobile = window.innerWidth <= 768;
 
   const [activeTab, setActiveTab] = useState(
-    () => localStorage.getItem(TAB_KEY) ?? "subject"
+    () => localStorage.getItem(TAB_KEY) ?? "class"
   );
 
   const handleTabChange = (id) => {

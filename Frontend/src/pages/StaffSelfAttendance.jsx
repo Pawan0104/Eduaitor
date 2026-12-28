@@ -49,19 +49,21 @@ export default function StaffSelfAttendance() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isMobile = window.innerWidth <= 768;
-  const basePath =
-    user?.role === "teacher_admin"
-      ? "/teacher"
-      : user?.role === "staff_admin"
-        ? "/staff"
-        : "/school";
+  const isTeacher = user?.role === "teacher_admin";
+  const basePath = isTeacher
+    ? "/teacher"
+    : user?.role === "staff_admin"
+      ? "/staff"
+      : "/school";
 
   const [loading, setLoading] = useState(true);
   const [punching, setPunching] = useState(false);
   const [locationMode, setLocationMode] = useState("InCampus");
+  const [status, setStatus] = useState("Present");
   const [note, setNote] = useState("");
   const [campus, setCampus] = useState(null);
   const [record, setRecord] = useState(null);
+  const [todayRequest, setTodayRequest] = useState(null);
   const [liveLoc, setLiveLoc] = useState(null);
   const [locError, setLocError] = useState("");
 
@@ -73,6 +75,18 @@ export default function StaffSelfAttendance() {
       });
       setCampus(data.data?.campus || null);
       setRecord(data.data?.record || null);
+      if (isTeacher) {
+        const reqRes = await axios.get(
+          `${API}/staff-attendance/me/attendance-requests`,
+          { withCredentials: true },
+        );
+        const items = reqRes.data?.data || [];
+        const todayKey = new Date().toISOString().slice(0, 10);
+        setTodayRequest(
+          items.find((item) => String(item.date || "").slice(0, 10) === todayKey) ||
+            null,
+        );
+      }
     } catch (err) {
       toast.error(
         err?.response?.data?.message || "Failed to load attendance status",
@@ -80,7 +94,7 @@ export default function StaffSelfAttendance() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isTeacher]);
 
   useEffect(() => {
     loadToday();
@@ -100,8 +114,12 @@ export default function StaffSelfAttendance() {
   };
 
   const handlePunch = async () => {
-    if (record) {
-      toast.info("Attendance already marked for today");
+    if (record || todayRequest) {
+      toast.info(
+        isTeacher
+          ? "Attendance request already submitted for today"
+          : "Attendance already marked for today",
+      );
       return;
     }
     try {
@@ -114,13 +132,14 @@ export default function StaffSelfAttendance() {
           latitude: loc.latitude,
           longitude: loc.longitude,
           accuracyM: loc.accuracyM,
-          status: "Present",
+          status,
           note: note.trim(),
         },
         { withCredentials: true },
       );
       toast.success(data.message || "Attendance marked");
-      setRecord(data.data);
+      if (isTeacher) setTodayRequest(data.data);
+      else setRecord(data.data);
       setNote("");
     } catch (err) {
       const msg =
@@ -158,13 +177,51 @@ export default function StaffSelfAttendance() {
         )}
 
         <div>
-          <h1 className="text-xl font-bold">Mark My Attendance</h1>
+          <h1 className="text-xl font-bold">
+            {isTeacher ? "Submit Attendance Request" : "Mark My Attendance"}
+          </h1>
           <p className="text-sm text-[rgb(var(--text-muted))] mt-1">
-            Choose In campus or Out campus, then punch with live GPS.
+            {isTeacher
+              ? "Choose In campus or Out campus, then submit your attendance request with live GPS. School admin approves it before it is recorded."
+              : "Choose In campus or Out campus, then punch with live GPS."}
           </p>
         </div>
 
-        {record ? (
+        {todayRequest ? (
+          <div
+            className={`rounded-2xl border p-4 ${
+              todayRequest.requestStatus === "approved"
+                ? "border-emerald-200 bg-emerald-50"
+                : todayRequest.requestStatus === "rejected"
+                  ? "border-rose-200 bg-rose-50"
+                  : "border-amber-200 bg-amber-50"
+            }`}
+          >
+            <p className="text-sm font-bold">
+              {todayRequest.requestStatus === "approved"
+                ? "Attendance request approved"
+                : todayRequest.requestStatus === "rejected"
+                  ? "Attendance request rejected"
+                  : "Attendance request submitted — awaiting admin approval"}
+            </p>
+            <p className="text-xs mt-1">
+              {todayRequest.status} · {todayRequest.locationMode || "Manual"} ·{" "}
+              {fmtTime(todayRequest.createdAt)}
+            </p>
+            {todayRequest.reviewNote && (
+              <p className="text-xs mt-1">Review note: {todayRequest.reviewNote}</p>
+            )}
+            {todayRequest.latitude != null && (
+              <p className="text-xs mt-1 font-mono">
+                {Number(todayRequest.latitude).toFixed(5)},{" "}
+                {Number(todayRequest.longitude).toFixed(5)}
+                {todayRequest.distanceFromSchoolM != null
+                  ? ` · ${todayRequest.distanceFromSchoolM} m from campus`
+                  : ""}
+              </p>
+            )}
+          </div>
+        ) : record ? (
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
             <p className="text-sm font-bold text-emerald-800">
               Today&apos;s attendance marked
@@ -262,6 +319,25 @@ export default function StaffSelfAttendance() {
               )}
             </div>
 
+            {isTeacher && (
+              <label className="block">
+                <span className="text-xs font-bold uppercase text-[rgb(var(--text-muted))]">
+                  Requested status
+                </span>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                  className="mt-1 w-full rounded-xl border px-3 py-2 text-sm bg-[rgb(var(--surface))]"
+                >
+                  {["Present", "Absent", "Leave", "Half Day"].map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             <label className="block">
               <span className="text-xs font-bold uppercase text-[rgb(var(--text-muted))]">
                 Note (optional)
@@ -285,7 +361,11 @@ export default function StaffSelfAttendance() {
               onClick={handlePunch}
               className="w-full py-3 rounded-2xl bg-[rgb(var(--primary))] text-white font-bold text-sm disabled:opacity-50"
             >
-              {punching ? "Marking…" : "Mark Present"}
+              {punching
+                ? "Submitting…"
+                : isTeacher
+                  ? "Submit Attendance Request"
+                  : "Mark Present"}
             </button>
           </>
         )}

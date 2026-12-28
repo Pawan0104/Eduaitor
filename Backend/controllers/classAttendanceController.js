@@ -2,7 +2,29 @@ import mongoose from "mongoose";
 import ClassAttendance from "../models/classAttendance.js";
 import Student from "../models/student.js";
 import Class from "../models/class.js";
+import Notification from "../models/notification.js";
 import { createNotificationHelper } from "./notificationController.js";
+
+/* ─── Shared helper: normalize YYYY-MM-DD and check if it is today (IST) ── */
+function todayKeyIST() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(
+    new Date(),
+  );
+}
+
+function normalizeDateKey(dateStr) {
+  const raw = String(dateStr || "").trim();
+  const m = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (m) return m[1];
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(d);
+}
+
+function isTodayIST(dateStr) {
+  const key = normalizeDateKey(dateStr);
+  return Boolean(key) && key === todayKeyIST();
+}
 
 /* ─── Shared helper: derive month / year / academicYear ─────────────────── */
 function getDateMeta(dateStr) {
@@ -32,7 +54,7 @@ async function verifyClassTeacher(classId, sectionId, teacherId) {
   const cls = await Class.findById(classId).select("details").lean();
   if (!cls) return { ok: false, message: "Class not found" };
 
-  const section = cls.details.find(
+  const section = (cls.details || []).find(
     (d) => d.sectionId?.toString() === sectionId.toString()
   );
   if (!section) return { ok: false, message: "Section not found in class" };
@@ -46,6 +68,31 @@ async function verifyClassTeacher(classId, sectionId, teacherId) {
       message: "Only the assigned class teacher can mark attendance for this section",
     };
 
+  return { ok: true };
+}
+
+/* Read-only access for reports: the class teacher or any subject teacher
+   assigned to this class+section may view attendance reports. */
+async function verifyTeacherReportAccess(classId, sectionId, teacherId) {
+  const cls = await Class.findById(classId).select("details").lean();
+  if (!cls) return { ok: false, message: "Class not found" };
+
+  const section = (cls.details || []).find(
+    (d) => d.sectionId?.toString() === sectionId.toString(),
+  );
+  if (!section) return { ok: false, message: "Section not found in class" };
+
+  const isClassTeacher =
+    section.teacherId && section.teacherId.toString() === teacherId.toString();
+  const isSubjectTeacher = (section.subjectTeachers || []).some(
+    (st) => st.teacherId && st.teacherId.toString() === teacherId.toString(),
+  );
+  if (!isClassTeacher && !isSubjectTeacher) {
+    return {
+      ok: false,
+      message: "You are not assigned to this class or section",
+    };
+  }
   return { ok: true };
 }
 
@@ -69,7 +116,7 @@ export const getClassMeta = async (req, res) => {
       const filtered = classes
         .map((cls) => ({
           ...cls,
-          details: cls.details.filter(
+          details: (cls.details || []).filter(
             (d) => d.teacherId?.toString() === teacherId.toString()
           ),
         }))
@@ -180,6 +227,12 @@ export const saveClassAttendance = async (req, res) => {
 
     // ── Authorization: only class teacher (or school_admin) ──────────────
     if (role === "teacher_admin") {
+      if (!isTodayIST(date)) {
+        return res.status(403).json({
+          success: false,
+          message: "Class teachers can only mark attendance for today. Only the School Admin can mark back-dated attendance.",
+        });
+      }
       const auth = await verifyClassTeacher(classId, sectionId, teacherId);
       if (!auth.ok) return res.status(403).json({ success: false, message: auth.message });
     } else if (role !== "school_admin") {
@@ -258,8 +311,6 @@ export const saveClassAttendance = async (req, res) => {
             {
               type: "student",
               studentId: s.studentId,
-              classId,
-              sectionId,
             },
           ],
           systemKey: `attendance:${s._id}:${status}`,
@@ -269,6 +320,24 @@ export const saveClassAttendance = async (req, res) => {
             date: parsedDate?.toISOString?.() || String(date),
           },
         });
+        // Direct inbox notification so parents/students actually see it
+        try {
+          await Notification.create({
+            title: notificationConfig[status].title,
+            message: notificationConfig[status].message,
+            notificationType: "attendance",
+            createdBy: req.user._id,
+            targets: [{ type: "student", studentId: s.studentId, schoolId }],
+            status: "sent",
+            systemKey: `attendance-inbox:${s._id}:${status}`,
+            link:
+              req.user?.loginAs === "parent"
+                ? "/parent/attendance"
+                : "/student/attendance",
+          });
+        } catch (e) {
+          // ignore duplicate systemKey
+        }
       }
     }
 
@@ -306,6 +375,12 @@ export const updateClassAttendance = async (req, res) => {
 
     // ── Authorization ────────────────────────────────────────────────────
     if (role === "teacher_admin") {
+      if (!isTodayIST(date)) {
+        return res.status(403).json({
+          success: false,
+          message: "Class teachers can only update today's attendance. Only the School Admin can edit back-dated attendance.",
+        });
+      }
       const auth = await verifyClassTeacher(classId, sectionId, teacherId);
       if (!auth.ok) return res.status(403).json({ success: false, message: auth.message });
     } else if (role !== "school_admin") {
@@ -388,8 +463,6 @@ export const updateClassAttendance = async (req, res) => {
             {
               type: "student",
               studentId: s.studentId,
-              classId,
-              sectionId,
             },
           ],
           systemKey: `attendance-update:${s.attendanceId || s.studentId}:${date}:${status}`,
@@ -430,9 +503,9 @@ export const getClassAttendanceReport = async (req, res) => {
       return res.status(400).json({ success: false, message: "Provide date OR month + year" });
     }
 
-    // ── Authorization: teacher can only view their own section ────────────
+    // ── Authorization: teacher can view sections they teach ─────────────
     if (role === "teacher_admin") {
-      const auth = await verifyClassTeacher(classId, sectionId, teacherId);
+      const auth = await verifyTeacherReportAccess(classId, sectionId, teacherId);
       if (!auth.ok) return res.status(403).json({ success: false, message: auth.message });
     } else if (role !== "school_admin") {
       return res.status(403).json({ success: false, message: "Unauthorized role" });
@@ -614,16 +687,26 @@ export const getStudentClassAttendanceDetail = async (req, res) => {
    ══════════════════════════════════════════════════════════════════════════ */
 export const getStudentClassAttendanceForParent = async (req, res) => {
   try {
-    const { studentId, month, year } = req.query;
+    const { studentId: requestedStudentId, month, year } = req.query;
     const schoolId = req.user.school_id;
 
-    if (!studentId || !month || !year) {
+    if (!requestedStudentId || !month || !year) {
       return res.status(400).json({
         success: false,
         message: "studentId, month, and year are required",
       });
     }
-    if (!mongoose.Types.ObjectId.isValid(studentId)) {
+    if (
+      req.user?.role === "student_admin" &&
+      String(requestedStudentId) !== String(req.user.student_id)
+    ) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
+    const studentId =
+      req.user?.role === "student_admin"
+        ? req.user.student_id
+        : requestedStudentId;
+    if (!mongoose.Types.ObjectId.isValid(String(studentId))) {
       return res.status(400).json({ success: false, message: "Invalid studentId" });
     }
 
@@ -676,7 +759,7 @@ export const getTodaySnapshot = async (req, res) => {
     let assignedSectionId = null;
 
     for (const cls of classes) {
-      const section = cls.details.find(
+      const section = (cls.details || []).find(
         (d) => d.teacherId?.toString() === teacherId.toString()
       );
       if (section) {
@@ -696,11 +779,12 @@ export const getTodaySnapshot = async (req, res) => {
       });
     }
 
-    // Get students
+    // Get active students
     const students = await Student.find({
       classId: assignedClassId,
       sectionId: assignedSectionId,
       schoolId,
+      isActive: { $ne: false },
     })
       .select("firstName lastName rollNo documents.studentPhoto")
       .sort({ rollNo: 1 })

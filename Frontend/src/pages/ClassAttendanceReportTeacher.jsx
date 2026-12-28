@@ -213,13 +213,26 @@ export default function ClassAttendanceReportTeacher() {
     (async () => {
       try {
         const res = await axios.get(`${API}/class-attendance/meta`, { withCredentials: true });
-        if (!res.data.isClassTeacher || !res.data.classes?.length) {
+        let list = res.data.isClassTeacher ? res.data.classes ?? [] : [];
+        if (!list.length) {
+          // Subject teachers can still view reports for sections they teach.
+          try {
+            const fallback = await axios.get(`${API}/classes/teacher/my-classes`, {
+              withCredentials: true,
+            });
+            list = fallback.data?.classes ?? [];
+          } catch {
+            list = [];
+          }
+        }
+        if (!list.length) {
           setIsClassTeacher(false);
           return;
         }
-        setClasses(sortClassesByName(res.data.classes ?? []));
-        // Auto-select the teacher's only class+section
-        const cls     = sortClassesByName(res.data.classes ?? [])[0];
+        const sorted = sortClassesByName(list);
+        setClasses(sorted);
+        // Auto-select the teacher's first section
+        const cls     = sorted[0];
         const detail  = cls.details?.[0] || {};
         setSelClass(cls._id);
         setSelSection(detail.sectionId?._id ?? detail.sectionId);
@@ -348,13 +361,30 @@ export default function ClassAttendanceReportTeacher() {
                 </div>
               </div>
 
-              {/* Section — read only */}
+              {/* Section — switchable when the teacher handles multiple sections */}
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-semibold text-[rgb(var(--text))] uppercase tracking-wide pl-0.5">Section</label>
-                <div className="border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-medium
-                  text-[rgb(var(--text))] bg-[rgb(var(--bg))]">
-                  {availableSections[0]?.sectionId?.name ?? "—"}
-                </div>
+                {availableSections.length > 1 ? (
+                  <select
+                    value={selSection}
+                    onChange={(e) => setSelSection(e.target.value)}
+                    className="border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-medium text-[rgb(var(--text))] bg-[rgb(var(--surface))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--border-strong))]"
+                  >
+                    {availableSections.map((s) => {
+                      const sid = s.sectionId?._id ?? s.sectionId;
+                      return (
+                        <option key={sid} value={sid}>
+                          {s.sectionId?.name || "Section"}
+                        </option>
+                      );
+                    })}
+                  </select>
+                ) : (
+                  <div className="border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-medium
+                    text-[rgb(var(--text))] bg-[rgb(var(--bg))]">
+                    {availableSections[0]?.sectionId?.name ?? "—"}
+                  </div>
+                )}
               </div>
 
               {/* Search bar */}

@@ -50,8 +50,11 @@ export const fmtDate = (d) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 export const parseDate = (s) => {
+  if (!s) return null;
   const [y, m, d] = String(s).split("-").map(Number);
-  return new Date(y, m - 1, d);
+  if (!y || !m || !d) return null;
+  const dt = new Date(y, m - 1, d);
+  return Number.isNaN(dt.getTime()) ? null : dt;
 };
 
 const addDays = (d, n) => {

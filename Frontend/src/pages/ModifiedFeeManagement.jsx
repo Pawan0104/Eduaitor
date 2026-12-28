@@ -800,7 +800,7 @@ function HeadsTab() {
 }
 
 /* ── Structures ────────────────────────────────────────────────── */
-const emptyLine = () => ({ headId: "", amountRupees: "", frequency: "yearly" });
+const emptyLine = () => ({ headId: "", amountRupees: "", frequency: "yearly", lateFeeType: "none", lateFeeValue: "", lateFeeRepeatFrequency: "none" });
 
 function StructuresTab({ meta }) {
   const [rows, setRows] = useState([]);
@@ -869,6 +869,9 @@ function StructuresTab({ meta }) {
         headId: line.headId,
         amountPaise: toPaise(line.amountRupees),
         frequency: line.frequency,
+        lateFeeType: line.lateFeeType || "none",
+        lateFeeValue: line.lateFeeType && line.lateFeeType !== "none" ? Number(line.lateFeeValue) || 0 : 0,
+        lateFeeRepeatFrequency: line.lateFeeRepeatFrequency || "none",
       }));
     if (!lines.length) {
       toast.error("Add at least one fee head with an amount");
@@ -1006,6 +1009,9 @@ function StructuresTab({ meta }) {
         headId: idOf(line.headId),
         amountRupees: String(Number(line.amountPaise || 0) / 100),
         frequency: line.frequency || "yearly",
+        lateFeeType: line.lateFeeType || "none",
+        lateFeeValue: line.lateFeeValue ? String(line.lateFeeValue) : "",
+        lateFeeRepeatFrequency: line.lateFeeRepeatFrequency || "none",
       })),
     });
   };
@@ -1030,6 +1036,9 @@ function StructuresTab({ meta }) {
         headId: line.headId,
         amountPaise: toPaise(line.amountRupees),
         frequency: line.frequency,
+        lateFeeType: line.lateFeeType || "none",
+        lateFeeValue: line.lateFeeType && line.lateFeeType !== "none" ? Number(line.lateFeeValue) || 0 : 0,
+        lateFeeRepeatFrequency: line.lateFeeRepeatFrequency || "none",
       }));
     if (!lines.length) {
       toast.error("Add at least one fee head with an amount");
@@ -1180,6 +1189,29 @@ function StructuresTab({ meta }) {
                 <Field label="Amount (₹)">
                   <input className={fieldClass} inputMode="decimal" value={line.amountRupees} onChange={(e) => updateLine(index, { amountRupees: e.target.value })} placeholder="12000" />
                 </Field>
+                <Field label="Late fee">
+                  <select className={fieldClass} value={line.lateFeeType || "none"} onChange={(e) => updateLine(index, { lateFeeType: e.target.value })}>
+                    <option value="none">None</option>
+                    <option value="fixed">Fixed</option>
+                    <option value="percent">Percent</option>
+                    <option value="per_day">Per day</option>
+                  </select>
+                </Field>
+                {line.lateFeeType && line.lateFeeType !== "none" && (
+                  <Field label="Late fee value">
+                    <input className={fieldClass} inputMode="decimal" value={line.lateFeeValue} onChange={(e) => updateLine(index, { lateFeeValue: e.target.value })} placeholder={line.lateFeeType === "percent" ? "5" : "100"} />
+                  </Field>
+                )}
+                {line.lateFeeType && line.lateFeeType !== "none" && (
+                  <Field label="Occurrence">
+                    <select className={fieldClass} value={line.lateFeeRepeatFrequency || "none"} onChange={(e) => updateLine(index, { lateFeeRepeatFrequency: e.target.value })}>
+                      <option value="none">Once</option>
+                      <option value="daily">Daily</option>
+                      <option value="weekly">Weekly</option>
+                      <option value="monthly">Monthly</option>
+                    </select>
+                  </Field>
+                )}
                 <Field label="Frequency">
                   <select className={fieldClass} value={line.frequency} onChange={(e) => updateLine(index, { frequency: e.target.value })}>
                     {FREQUENCIES.map(([value, label]) => (
@@ -4506,7 +4538,12 @@ function AdditionalFeeReports({ meta }) {
 
 /* ── Page ────────────────────────────────────────────────────── */
 export default function ModifiedFeeManagement() {
-  const [tab, setTab] = useState("dashboard");
+  const [tab, setTab] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get("tab");
+    return TABS.some((item) => item.key === requested)
+      ? requested
+      : "dashboard";
+  });
   const [meta, setMeta] = useState({});
   const [loading, setLoading] = useState(true);
   const [useModifiedAdmission, setUseModifiedAdmission] = useState(null);

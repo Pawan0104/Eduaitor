@@ -234,7 +234,7 @@ export const createGroup = async (req, res) => {
 
       let teacherIds = [];
 
-      const section = classData?.details.find(
+      const section = (classData?.details || []).find(
         (d) => d.sectionId?.toString() === sectionId,
       );
 

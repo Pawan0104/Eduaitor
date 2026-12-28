@@ -124,6 +124,46 @@ export const enforceSubmoduleAccess = async (req, res, next) => {
       });
     }
 
+    // Action-level CRUD guard for Students (View / Edit / Delete).
+    // When an admin configures any of students.view / students.edit / students.delete,
+    // enforce the exact action flag on PUT/DELETE /api/students/:id.
+    if (
+      submodule.module === "students" &&
+      !fresh.submodulePermissions.includes("*") &&
+      !fresh.submodulePermissions.includes("all") &&
+      /^\/students\/[0-9a-fA-F]{24}$/.test(path)
+    ) {
+      const crudFlags = ["students.view", "students.edit", "students.delete"];
+      const hasCrudConfig = crudFlags.some((id) =>
+        fresh.submodulePermissions.includes(id),
+      );
+      if (req.method === "PUT" || req.method === "PATCH") {
+        const canEdit = hasCrudConfig
+          ? fresh.submodulePermissions.includes("students.edit")
+          : fresh.submodulePermissions.includes("students.add") ||
+            fresh.submodulePermissions.includes("students.all") ||
+            fresh.submodulePermissions.includes("students");
+        if (!canEdit) {
+          return res.status(403).json({
+            success: false,
+            message: "You do not have Edit permission for Students.",
+          });
+        }
+      } else if (req.method === "DELETE") {
+        const canDelete = hasCrudConfig
+          ? fresh.submodulePermissions.includes("students.delete")
+          : fresh.submodulePermissions.includes("students.add") ||
+            fresh.submodulePermissions.includes("students.all") ||
+            fresh.submodulePermissions.includes("students");
+        if (!canDelete) {
+          return res.status(403).json({
+            success: false,
+            message: "You do not have Delete permission for Students.",
+          });
+        }
+      }
+    }
+
     return next();
   } catch (error) {
     return next(error);

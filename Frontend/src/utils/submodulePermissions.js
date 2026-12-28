@@ -76,13 +76,15 @@ export const canAccessSubmodule = (user, submoduleId) => {
   if (!submodule.module) return true;
 
   const modulePermissions = asArray(user?.permissions);
-  if (submodule.module && modulePermissions.length > 0 && !modulePermissions.includes(submodule.module)) {
+  const subscribedModules = asArray(user?.subscribed_modules);
+  if (submodule.module && modulePermissions.length > 0 && !modulePermissions.includes(submodule.module) && !subscribedModules.includes(submodule.module)) {
     return false;
   }
 
   const explicit = user?.submodulePermissions;
   if (!Array.isArray(explicit) || explicit.length === 0) return true;
   if (explicit.includes("*") || explicit.includes("all")) return true;
+  if (subscribedModules.includes(submodule.module)) return true;
   if (submoduleId === "transport.vendors" && explicit.includes("transport_management")) {
     return true;
   }
@@ -99,6 +101,51 @@ export const canAccessSubmodule = (user, submoduleId) => {
 export const canAccessRoute = (user, pathname) => {
   const submodule = findSubmoduleForRoute(pathname);
   return canAccessSubmodule(user, submodule?.id);
+};
+
+/**
+ * Action-level CRUD check ("view" | "edit" | "delete") for a module.
+ * - super_admin / school_admin always allowed.
+ * - Legacy records without explicit CRUD flags inherit full access if they
+ *   hold the parent module (or legacy add/all submodule).
+ * - If any `<module>.view|edit|delete` flag is present, enforce strictly.
+ */
+export const canModuleAction = (user, moduleKey, action) => {
+  if (!moduleKey || !action) return true;
+  if (PRIVILEGED_ROLES.includes(user?.role)) return true;
+
+  const modulePermissions = asArray(user?.permissions);
+  if (modulePermissions.length > 0 && !modulePermissions.includes(moduleKey)) {
+    return false;
+  }
+
+  const explicit = user?.submodulePermissions;
+  if (!Array.isArray(explicit) || explicit.length === 0) {
+    return modulePermissions.includes(moduleKey);
+  }
+  if (explicit.includes("*") || explicit.includes("all")) return true;
+
+  const actionId = `${moduleKey}.${action}`;
+  const crudIds = [`${moduleKey}.view`, `${moduleKey}.edit`, `${moduleKey}.delete`];
+  const hasCrudConfig = crudIds.some((id) => explicit.includes(id));
+
+  if (hasCrudConfig) {
+    return explicit.includes(actionId);
+  }
+
+  if (action === "view") {
+    return (
+      explicit.includes(moduleKey) ||
+      explicit.includes(`${moduleKey}.all`) ||
+      explicit.includes(`${moduleKey}.profileView`) ||
+      explicit.includes(`${moduleKey}.add`)
+    );
+  }
+  return (
+    explicit.includes(moduleKey) ||
+    explicit.includes(`${moduleKey}.all`) ||
+    explicit.includes(`${moduleKey}.add`)
+  );
 };
 
 /**

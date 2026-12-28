@@ -53,6 +53,7 @@ const notificationSchema = new mongoose.Schema({
   // idempotency key for system-generated reminders (omit when unused;
   // unique partial index ignores missing/null so event/notice creates work)
   systemKey: { type: String },
+  link: { type: String }, // deep-link path for the notification action button
 }, { timestamps: true });
 
 notificationSchema.index(

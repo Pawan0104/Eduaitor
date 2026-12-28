@@ -4,6 +4,25 @@ import Student from "../models/student.js";
 import mongoose from "mongoose";
 import { createNotificationHelper } from "./notificationController.js"; // Import the helper function
 import { uploadToCloudinary } from "../utils/uploadToCloudinary.js";
+import { getSessionContext } from "../utils/sessionContext.js";
+/* Include untagged/empty academicYear entries alongside the active session. */
+const withSessionInclusive = (req, base = {}) => {
+  const filter = { ...base };
+  if (!req?.academicYearAll && req?.academicYear) {
+    filter.$and = [
+      ...(filter.$and || []),
+      {
+        $or: [
+          { academicYear: req.academicYear },
+          { academicYear: { $exists: false } },
+          { academicYear: null },
+          { academicYear: "" },
+        ],
+      },
+    ];
+  }
+  return filter;
+};
 
 
 export const createDiary = async (req, res) => {
@@ -20,11 +39,23 @@ export const createDiary = async (req, res) => {
       });
     }
 
+    // Enforce due date for homework
+    if (req.body.type === "homework" && !req.body.dueDate) {
+      return res.status(400).json({ error: "Due date is required for homework" });
+    }
+
     const data = await Diary.create({
       ...req.body,
       attachments,
       schoolId: req.user.school_id,
       teacherId: req.user.teacher_id,
+      // Multipart requests can lose AsyncLocalStorage, so prefer req.academicYear
+      // which is set before multer runs.
+      academicYear:
+        req.academicYear ||
+        getSessionContext()?.academicYear ||
+        req.body.academicYear ||
+        "",
     });
 
     // 🔴 NOTIFICATION LOGIC
@@ -73,9 +104,12 @@ export const createDiary = async (req, res) => {
 
 export const getDiary = async (req, res) => {
   try {
-    const data = await Diary.find({
+    const filter = withSessionInclusive(req, {
       teacherId: req.user.teacher_id,
-    }).populate("teacherId", "fullName email")
+    });
+    const data = await Diary.find(filter)
+      .setOptions({ skipSession: true })
+      .populate("teacherId", "fullName email")
       .populate("subjectId", "name code")
       .populate("classId", "name")
       .sort({ createdAt: -1 });
@@ -88,10 +122,34 @@ export const getDiary = async (req, res) => {
 
 export const updateDiary = async (req, res) => {
   try {
-    const data = await Diary.findByIdAndUpdate(req.params.id, req.body, {
+    const filter = {
+      _id: req.params.id,
+      schoolId: req.user.school_id,
+    };
+    if (req.user?.role === "teacher_admin") {
+      filter.teacherId = req.user.teacher_id;
+    }
+    // Allowlist editable fields (never trust school/teacher/owner ids from client).
+    const allowed = [
+      "classId",
+      "sectionId",
+      "subjectId",
+      "type",
+      "content",
+      "dueDate",
+      "date",
+    ];
+    const update = {};
+    for (const key of allowed) {
+      if (req.body?.[key] !== undefined) update[key] = req.body[key];
+    }
+    const data = await Diary.findOneAndUpdate(filter, update, {
       new: true,
     });
 
+    if (!data) {
+      return res.status(404).json({ error: "Diary entry not found" });
+    }
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -100,7 +158,17 @@ export const updateDiary = async (req, res) => {
 
 export const deleteDiary = async (req, res) => {
   try {
-    await Diary.findByIdAndDelete(req.params.id);
+    const filter = {
+      _id: req.params.id,
+      schoolId: req.user.school_id,
+    };
+    if (req.user?.role === "teacher_admin") {
+      filter.teacherId = req.user.teacher_id;
+    }
+    const deleted = await Diary.findOneAndDelete(filter);
+    if (!deleted) {
+      return res.status(404).json({ error: "Diary entry not found" });
+    }
     res.json({ message: "Deleted" });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -262,23 +330,43 @@ export const getPrincipalDiaryFilters = async (req, res) => {
 
 export const getStudentDiary = async (req, res) => {
   try {
-    const studentId = req.params.studentId;
+    const requestedStudentId = req.params.studentId;
+    // Parents/students may only read their own linked student's diary.
+    if (
+      req.user?.role === "student_admin" &&
+      String(requestedStudentId) !== String(req.user.student_id)
+    ) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const studentId =
+      req.user?.role === "student_admin"
+        ? req.user.student_id
+        : requestedStudentId;
     console.log("Fetching diary for student ID:", studentId);
 
     // Find the class and section of the student
-    const studentClass = await Student.findOne({ _id: studentId }).select("classId sectionId").lean();
+    const studentClass = await Student.findOne({
+      _id: studentId,
+      schoolId: req.user.school_id,
+    })
+      .select("classId sectionId")
+      .lean();
 
     if (!studentClass) {
       return res.status(404).json({ error: "Student not found" });
     }
 
     const { classId, sectionId } = studentClass;
-    console.log(`Student classId: ${classId}, sectionId: ${sectionId}`);
-    // Find diary entries for the student's class and section
-    const diaryEntries = await Diary.find({
-      classId,
-      sectionId,
-    })
+    // Find diary entries for the student's class and section (include untagged
+    // legacy entries so entries created around session rollover are not hidden).
+    const diaryEntries = await Diary.find(
+      withSessionInclusive(req, {
+        schoolId: req.user.school_id,
+        classId,
+        sectionId,
+      }),
+    )
+      .setOptions({ skipSession: true })
       .populate("teacherId", "fullName email")
       .populate("subjectId", "name code")
       .populate("classId", "name")

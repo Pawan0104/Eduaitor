@@ -61,6 +61,9 @@ export default function StaffLeaveAdmin() {
   const [showTypeModal, setShowTypeModal] = useState(false);
   const [editingTypeId, setEditingTypeId] = useState(null);
   const [typeForm, setTypeForm] = useState(emptyTypeForm);
+  const [decision, setDecision] = useState(null);
+  const [decisionNote, setDecisionNote] = useState("");
+  const [deciding, setDeciding] = useState(false);
 
   const loadPolicy = async () => {
     const { data } = await axios.get(`${API}/staff-leave/policy`, {
@@ -226,22 +229,35 @@ export default function StaffLeaveAdmin() {
     }
   };
 
-  const decide = async (id, action) => {
-    const note =
-      action === "rejected"
-        ? window.prompt("Rejection reason (optional):") || ""
-        : "";
+  const openDecision = (request, action) => {
+    setDecision({ ...request, action });
+    setDecisionNote("");
+  };
+
+  const closeDecision = () => {
+    if (deciding) return;
+    setDecision(null);
+    setDecisionNote("");
+  };
+
+  const confirmDecision = async () => {
+    if (!decision) return;
     try {
+      setDeciding(true);
       await axios.patch(
-        `${API}/staff-leave/manage/${id}/action`,
-        { action, note },
+        `${API}/staff-leave/manage/${decision._id}/action`,
+        { action: decision.action, note: decisionNote },
         { withCredentials: true },
       );
-      toast.success(action === "approved" ? "Approved" : "Rejected");
+      toast.success(decision.action === "approved" ? "Approved" : "Rejected");
+      setDecision(null);
+      setDecisionNote("");
       loadRequests();
       loadBalances();
     } catch (err) {
       toast.error(err?.response?.data?.message || "Action failed");
+    } finally {
+      setDeciding(false);
     }
   };
 
@@ -543,14 +559,14 @@ export default function StaffLeaveAdmin() {
                   <div className="flex gap-2 mt-3">
                     <button
                       type="button"
-                      onClick={() => decide(r._id, "approved")}
+                      onClick={() => openDecision(r, "approved")}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"
                     >
                       <FaCheck size={10} /> Approve
                     </button>
                     <button
                       type="button"
-                      onClick={() => decide(r._id, "rejected")}
+                      onClick={() => openDecision(r, "rejected")}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-red-50 text-red-600 border border-red-200"
                     >
                       <FaTimes size={10} /> Reject
@@ -637,6 +653,73 @@ export default function StaffLeaveAdmin() {
                 className="flex-1 py-2.5 rounded-xl app-btn-primary text-sm font-semibold disabled:opacity-60"
               >
                 {saving ? "Saving…" : "Save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {decision && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 overflow-y-auto"
+          onClick={closeDecision}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-[rgb(var(--surface))] p-5 shadow-xl my-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-bold">
+              {decision.action === "approved"
+                ? "Approve leave request?"
+                : "Reject leave request?"}
+            </h2>
+            <p className="text-sm text-[rgb(var(--text-muted))] mt-1">
+              {decision.personName || "Staff"} · {decision.leaveTypeName || "Leave"}{" "}
+              · {fmtDate(decision.fromDate)} → {fmtDate(decision.toDate)}
+            </p>
+            <p className="text-sm mt-3">
+              {decision.action === "approved"
+                ? "Are you sure you want to approve this leave request?"
+                : "Are you sure you want to reject this leave request?"}
+            </p>
+            {decision.action === "rejected" && (
+              <div className="mt-3">
+                <label className="text-xs font-semibold uppercase">
+                  Reason for rejection (optional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={decisionNote}
+                  onChange={(e) => setDecisionNote(e.target.value)}
+                  placeholder="Explain why this leave is rejected…"
+                  className="mt-1 w-full border border-[rgb(var(--border))] rounded-xl px-3 py-2 text-sm bg-[rgb(var(--surface))]"
+                />
+              </div>
+            )}
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={closeDecision}
+                disabled={deciding}
+                className="flex-1 py-2.5 rounded-xl border text-sm font-semibold disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDecision}
+                disabled={deciding}
+                className={`flex-1 py-2.5 rounded-xl text-sm font-semibold text-white disabled:opacity-60 ${
+                  decision.action === "approved"
+                    ? "bg-emerald-600 hover:bg-emerald-700"
+                    : "bg-red-600 hover:bg-red-700"
+                }`}
+              >
+                {deciding
+                  ? "Saving…"
+                  : decision.action === "approved"
+                    ? "Approve Leave"
+                    : "Reject Leave"}
               </button>
             </div>
           </div>

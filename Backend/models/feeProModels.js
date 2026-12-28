@@ -75,6 +75,11 @@ const feeProLineSchema = new Schema(
     },
     lateFeeValue: { type: Number, min: 0, default: 0 },
     lateFeeMaxPaise: { type: Number, min: 0, default: 0 },
+    lateFeeRepeatFrequency: {
+      type: String,
+      enum: ["none", "daily", "weekly", "monthly"],
+      default: "none",
+    },
   },
   { _id: true },
 );
@@ -219,6 +224,11 @@ const feeProInstallmentSchema = new Schema(
     },
     lateFeeValue: { type: Number, default: 0, min: 0 },
     lateFeeMaxPaise: { type: Number, default: 0, min: 0 },
+    lateFeeRepeatFrequency: {
+      type: String,
+      enum: ["none", "daily", "weekly", "monthly"],
+      default: "none",
+    },
     amountPaise: { type: Number, required: true, min: 0 },
     concessionPaise: { type: Number, default: 0, min: 0 },
     discountPaise: { type: Number, default: 0, min: 0 },

@@ -33,6 +33,7 @@ import {
 import { assertEmailAvailable, isValidEmail } from "../utils/emailValidation.js";
 import { validateStaffDob } from "../utils/dobValidation.js";
 import { parsePan, parseAadhaar } from "../utils/governmentId.js";
+import { createNotificationHelper } from "./notificationController.js";
 
 /** Accept both "Full Time" and "Full-Time" from older clients. */
 const normalizeEmploymentType = (value, fallback = "Full-Time") => {
@@ -696,6 +697,65 @@ export const updateStaff = async (req, res, next) => {
     const data = updated.toObject();
     data.customRoleName = data.customRoleId?.name || null;
     data.customRoleId = data.customRoleId?._id || data.customRoleId || null;
+
+    // Notify the staff member when any profile/role/status/permission field changes
+    try {
+      const normalizeForDiff = (value) => {
+        if (value === null || value === undefined) return "";
+        if (value instanceof Date) return value.toISOString();
+        if (Array.isArray(value)) {
+          return JSON.stringify(
+            value
+              .map((item) =>
+                item && typeof item === "object"
+                  ? String(item._id ?? item)
+                  : String(item ?? ""),
+              )
+              .sort(),
+          );
+        }
+        if (typeof value === "object") {
+          return String(value._id ?? value.name ?? JSON.stringify(value));
+        }
+        return String(value).trim();
+      };
+      const IGNORED = new Set([
+        "_id", "__v", "createdAt", "updatedAt", "password", "temp_password",
+        "firstTimeLogin", "lastLoginAt",
+      ]);
+      const FIELD_LABELS = {
+        fullName: "Name",
+        staffRole: "Role",
+        permissions: "Permissions",
+        submodulePermissions: "Permissions",
+        customRoleId: "Access Role",
+        panNumber: "PAN Number",
+        aadhaarNumber: "Aadhaar Number",
+      };
+      const oldObj = staff.toObject ? staff.toObject() : staff;
+      const newObj = updated.toObject ? updated.toObject() : updated;
+      const keys = new Set([...Object.keys(oldObj), ...Object.keys(newObj)]);
+      const changedFields = [];
+      for (const key of keys) {
+        if (IGNORED.has(key)) continue;
+        if (normalizeForDiff(oldObj[key]) === normalizeForDiff(newObj[key])) continue;
+        const label = FIELD_LABELS[key] || key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
+        if (!changedFields.includes(label)) changedFields.push(label);
+      }
+      if (changedFields.length > 0) {
+        await createNotificationHelper({
+          title: "Profile Updated",
+          message: `Your staff profile was updated: ${changedFields.join(", ")}.`,
+          notificationType: "general",
+          createdBy: req.user?._id || req.user?.id || null,
+          schoolId,
+          targets: [{ type: "role", roles: ["staff_admin"], staffId: updated._id }],
+          systemKey: `staff-update:${updated._id}:${Date.now()}`,
+        });
+      }
+    } catch (notifErr) {
+      console.warn("Staff update notification skipped:", notifErr?.message || notifErr);
+    }
 
     return res.json({
       success: true,

@@ -47,7 +47,7 @@ export const createAssignment = async (req, res) => {
     }
 
     // CLASS VALIDATION — teacher must be assigned to this class
-    const isAllowed = teacher.assignedClasses.some(
+    const isAllowed = (teacher.assignedClasses || []).some(
       (c) => c.toString() === classId,
     );
 
@@ -61,7 +61,7 @@ export const createAssignment = async (req, res) => {
     // SUBJECT VALIDATION — teacher must be assigned to this subject in the class
     const cls = await Class.findById(classId);
 
-    const isSubjectAllowed = cls.details.some((d) =>
+    const isSubjectAllowed = (cls?.details || []).some((d) =>
       (d.subjectTeachers || []).some(
         (st) =>
           st.subjectId.toString() === subjectId &&
@@ -99,22 +99,6 @@ export const createAssignment = async (req, res) => {
       teacherId,
       schoolId,
     });
-
-  const noti =  await createNotificationHelper({
-  title: "New Assignment 📚",
-  message: `${title} has been assigned. Due date: ${new Date(dueDate).toLocaleDateString()}`,
-  notificationType: "assignment", // ⚠️ add this in enum
-  createdBy: req.user._id ,
-  schoolId,
-  targets: [
-    {
-      type: "class",
-      classId,
-      sectionId: req.body.sectionId || null
-    }
-  ]
-              });
-              console.log("Notification created:", noti);
 
     res.status(201).json({
       success: true,
@@ -347,6 +331,35 @@ export const togglePublishAssignment = async (req, res) => {
     assignment.status = assignment.isPublished ? "active" : "draft";
 
     await assignment.save();
+
+    // Notify parents/students only when the assignment actually becomes
+    // visible to them (published), not while it is still a draft.
+    if (assignment.isPublished) {
+      try {
+        await createNotificationHelper({
+          title: "New Assignment 📚",
+          message: `${assignment.title} has been assigned. Due date: ${new Date(assignment.dueDate).toLocaleDateString()}`,
+          notificationType: "assignment",
+          eventType: "DIARY.HOMEWORK_ASSIGNED",
+          createdBy: req.user?._id || null,
+          schoolId: assignment.schoolId,
+          targets: [
+            {
+              type: "class",
+              classId: assignment.classId,
+              sectionId: assignment.sectionId || null,
+            },
+          ],
+          systemKey: `assignment-publish:${assignment._id}:${Date.now()}`,
+          payloadExtras: {
+            assignmentId: assignment._id,
+            assignmentTitle: assignment.title,
+          },
+        });
+      } catch (notifErr) {
+        console.warn("Assignment notification skipped:", notifErr?.message || notifErr);
+      }
+    }
 
     res.json({
       success: true,

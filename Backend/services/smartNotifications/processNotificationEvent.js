@@ -197,6 +197,7 @@ export async function processNotificationEvent(eventId) {
           subject,
           body,
           templateVersion,
+          link: payload.link || null,
           status: "queued",
           scheduledAt,
         });

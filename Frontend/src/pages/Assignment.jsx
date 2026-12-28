@@ -92,6 +92,12 @@ export default function Assignment() {
   // Pending AI questions awaiting approval
   const [pendingQuestions, setPendingQuestions] = useState([]);
   const [editingPending, setEditingPending] = useState(null); // index
+  const [manualQuestion, setManualQuestion] = useState({
+    text: "",
+    type: "short",
+    marks: 1,
+    options: "",
+  });
 
   // confirm modals
   const [confirmDelete, setConfirmDelete] = useState(null);
@@ -401,11 +407,43 @@ export default function Assignment() {
     (p) => p._status === "pending",
   ).length;
 
+  /* ── MANUAL QUESTION (works even when AI generation is unavailable) ── */
+  const addManualQuestion = () => {
+    const text = manualQuestion.text.trim();
+    if (!text) return toast.warn("Question text is required");
+    const marks = Number(manualQuestion.marks) || 1;
+    const type = ["mcq", "short", "long"].includes(manualQuestion.type)
+      ? manualQuestion.type
+      : "short";
+    let options = [];
+    if (type === "mcq") {
+      options = manualQuestion.options
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line, idx) => {
+          const isCorrect = /^\*/.test(line);
+          return {
+            text: line.replace(/^\*/, "").trim(),
+            isCorrect: isCorrect || (idx === 0 && !manualQuestion.options.split("\n").some((l) => l.trim().startsWith("*"))),
+          };
+        })
+        .filter((o) => o.text);
+      if (options.length < 2) {
+        return toast.warn("Enter at least 2 options (one per line; start the correct option with *)");
+      }
+    }
+    setApprovedQuestions((prev) => [...prev, { text, type, options, marks }]);
+    setManualQuestion({ text: "", type: "short", marks: 1, options: "" });
+    toast.success("Question added");
+  };
+
   /* ── SUBMIT ── */
   const handleSaveClick = () => {
     if (!details.title.trim()) return toast.warn("Title is required");
+    if (!details.dueDate) return toast.warn("Due date is required");
     if (!approvedQuestions.length)
-      return toast.warn("Approve at least 1 question");
+      return toast.warn("Approve or add at least 1 question");
     setConfirmSave(true);
   };
 

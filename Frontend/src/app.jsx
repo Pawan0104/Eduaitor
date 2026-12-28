@@ -136,6 +136,8 @@ import SchoolStaffRoles from "./pages/SchoolStaffRoles";
 import SchoolSettings from "./pages/SchoolSettings";
 import ParentGatepass from "./pages/ParentGatepass";
 import ParentHostelVisit from "./pages/ParentHostelVisit";
+import ParentHouse from "./pages/ParentHouse";
+import ParentCertificates from "./pages/ParentCertificates";
 import TeacherGatepass from "./pages/TeacherGatepass";
 import ParentLeaveRequest from "./pages/ParentLeaveRequest";
 import ManageLeaveRequests from "./pages/ManageLeaveRequests";
@@ -426,6 +428,7 @@ const App = () => {
           <Route path="dashboard" element={<Navigate to="/teacher/menu" replace />} />
           <Route path="notification" element={<NotificationPage />} />
           <Route path="students" element={<TeacherStudents />} />
+          <Route path="student-manage/:id" element={<StudentManagement />} />
           <Route path="student-view/:id" element={<StudentView />} />
           <Route path="id-card/student/:id" element={<IdCard />} />
           <Route path="class" element={<Class />} />
@@ -504,6 +507,7 @@ const App = () => {
           <Route path="dashboard" element={<Navigate to="/parent/menu" replace />} />
           <Route path="notification" element={<NotificationPage />} />
           <Route path="student" element={<MyChild />} /> {/* child profile */}
+          <Route path="attendance" element={<AttendanceParent />} />
           <Route path="diary" element={<DiaryParent />} />
           <Route path="credentials" element={<ParentStudentCredentials />} />
           <Route path="fees" element={<ParentFee />} />
@@ -519,8 +523,11 @@ const App = () => {
           <Route path="calendar" element={<TeacherCalendar />} />
           <Route path="blogs" element={<Blogs />} />
            <Route path="gatepass" element={<ParentGatepass />} />
+           <Route path="group" element={<Group />} />
            <Route path="leave-request" element={<ParentLeaveRequest />} />
            <Route path="hostel-visit" element={<ParentHostelVisit />} />
+           <Route path="house" element={<ParentHouse />} />
+           <Route path="certificates" element={<ParentCertificates />} />
            <Route path="assignment" element={<ParentAssignment />} />
            <Route
              path="assignment/result"
@@ -570,6 +577,8 @@ const App = () => {
           <Route path="syllabus-books" element={<SyllabusBooksViewer />} />
           <Route path="library" element={<ParentLibrary />} />
           <Route path="group" element={<Group />} />
+          <Route path="house" element={<ParentHouse />} />
+          <Route path="certificates" element={<ParentCertificates />} />
           <Route path="notice" element={<Notice />} />
           <Route path="event" element={<Event />} />
           <Route path="event/:id" element={<EventView />} />

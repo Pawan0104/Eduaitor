@@ -17,7 +17,7 @@ const getClassTeacherIds = async (schoolId, sectionId) => {
 
   if (!classDoc) return [];
 
-  const section = classDoc.details.find(
+  const section = (classDoc.details || []).find(
     (d) => d.sectionId?.toString() === sectionId?.toString()
   );
 
@@ -353,6 +353,7 @@ export const actionLeaveRequest = async (req, res, next) => {
           },
         ],
         systemKey: `leave:${leaveRequest._id}:${action}`,
+        link: "/parent/leave-request",
         payloadExtras: {
           studentId: leaveRequest.studentId._id,
           studentName,

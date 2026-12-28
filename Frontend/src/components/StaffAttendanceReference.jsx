@@ -618,6 +618,7 @@ export default function StaffAttendanceReference() {
   const [showLeaveModal, setShowLeaveModal] = useState(false);
   const [showLeaveTypeManager, setShowLeaveTypeManager] = useState(false);
   const [leaveTypes, setLeaveTypes] = useState(FALLBACK_LEAVE_TYPES);
+  const [attendanceRequests, setAttendanceRequests] = useState([]);
 
   const [marks, setMarks] = useStoredState("staff-marks", {
     initialized: false,
@@ -664,6 +665,111 @@ export default function StaffAttendanceReference() {
     };
   }, []);
 
+  const loadAttendanceRequests = useCallback(async () => {
+    try {
+      const res = await axios.get(`${API}/staff-attendance/requests`, {
+        withCredentials: true,
+      });
+      setAttendanceRequests(res.data?.data || []);
+    } catch (error) {
+      toast.error(
+        error?.response?.data?.message || "Failed to load teacher attendance requests",
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAttendanceRequests();
+  }, [loadAttendanceRequests]);
+
+  const loadDayRecords = useCallback(
+    async (targetDate) => {
+      if (!targetDate || !staff.length) return;
+      const res = await axios.get(`${API}/staff-attendance/day`, {
+        params: { date: targetDate },
+        withCredentials: true,
+      });
+      const records = res.data?.data || [];
+      const byStaff = new Map(records.map((r) => [String(r.staffId), r]));
+      setMarks((prev) => {
+        const prevRows = asArray(prev);
+        const others = prevRows.filter((row) => row.date !== targetDate);
+        const rows = staff
+          .map((member) => {
+            const existing = prevRows.find(
+              (r) =>
+                String(r.staffId) === String(member._id) &&
+                r.date === targetDate,
+            );
+            const rec = byStaff.get(String(member._id));
+            if (!rec) {
+              return existing
+                ? {
+                    ...existing,
+                    backendId: null,
+                    status: existing.manual ? existing.status : "Not Marked",
+                  }
+                : null;
+            }
+            return {
+              ...(existing || {}),
+              id: rec._id,
+              backendId: rec._id,
+              staffId: String(member._id),
+              date: targetDate,
+              status: normalizeStatus(rec.status),
+              note: rec.note || "",
+              checkIn:
+                existing?.checkIn && existing.checkIn !== "--"
+                  ? existing.checkIn
+                  : ["Present", "Late", "Half Day"].includes(rec.status)
+                    ? "09:00"
+                    : "--",
+              checkOut:
+                existing?.checkOut && existing.checkOut !== "--"
+                  ? existing.checkOut
+                  : rec.status === "Present"
+                    ? "17:30"
+                    : "--",
+              location: rec.locationMode
+                ? `${rec.locationMode}${rec.distanceFromSchoolM != null ? ` · ${rec.distanceFromSchoolM}m` : ""}`
+                : existing?.location || "No GPS capture",
+              manual: false,
+            };
+          })
+          .filter(Boolean);
+        return { initialized: true, rows: [...others, ...rows] };
+      });
+    },
+    [staff],
+  );
+
+  useEffect(() => {
+    if (!staff.length) return;
+    loadDayRecords(date).catch(() => {});
+  }, [staff, date, loadDayRecords]);
+
+  const actOnAttendanceRequest = async (id, action) => {
+    try {
+      const res = await axios.patch(
+        `${API}/staff-attendance/requests/${id}/action`,
+        { action },
+        { withCredentials: true },
+      );
+      toast.success(
+        action === "approve"
+          ? "Attendance request approved and recorded"
+          : "Attendance request rejected",
+      );
+      await loadAttendanceRequests();
+      return res.data;
+    } catch (error) {
+      toast.error(
+        error?.response?.data?.message || "Failed to update attendance request",
+      );
+    }
+  };
+
   const loadLeaveTypes = useCallback(async () => {
     try {
       await ensureDefaultStaffLeaveTypes();
@@ -695,28 +801,6 @@ export default function StaffAttendanceReference() {
   const punchRows = useMemo(() => asArray(punches), [punches]);
   const correctionRows = useMemo(() => asArray(corrections), [corrections]);
   const leaveRows = useMemo(() => asArray(leaves), [leaves]);
-
-  useEffect(() => {
-    if (marks.initialized || !staff.length) return;
-    setMarks({
-      initialized: true,
-      rows: staff.map((member) => ({
-        id: `mark-${member._id}-${TODAY}`,
-        staffId: member._id,
-        date: TODAY,
-        status: normalizeStatus(member.todayStatus),
-        checkIn:
-          ["Present", "Late", "Half Day"].includes(
-            normalizeStatus(member.todayStatus),
-          )
-            ? "09:00"
-            : "--",
-        checkOut: normalizeStatus(member.todayStatus) === "Present" ? "17:30" : "--",
-        breakMins: 30,
-        location: "No GPS capture",
-      })),
-    });
-  }, [staff, marks, setMarks]);
 
   useEffect(() => {
     if (ledgerStaffId || !staff.length) return;
@@ -796,12 +880,22 @@ export default function StaffAttendanceReference() {
     (row) => row.status === "pending",
   ).length;
 
+  const pendingRequestCount = attendanceRequests.filter(
+    (row) => row.requestStatus === "pending",
+  ).length;
+
   const tabs = [
     {
       id: "mark",
       label: "Mark Attendance",
       icon: UserCheck,
       testId: "staff-subtab-mark",
+    },
+    {
+      id: "requests",
+      label: `Teacher Requests (${pendingRequestCount})`,
+      icon: UserCheck,
+      testId: "staff-subtab-teacher_requests",
     },
     {
       id: "punch",
@@ -865,10 +959,90 @@ export default function StaffAttendanceReference() {
     return { existing, record };
   };
 
-  const saveManual = (payload) => {
+  const hasPendingTeacherRequest = (member, targetDate) =>
+    attendanceRequests.some(
+      (row) =>
+        row.requestStatus === "pending" &&
+        String(row.staffId) === String(member?._id) &&
+        String(row.date || "").slice(0, 10) === String(targetDate).slice(0, 10),
+    );
+
+  const persistAttendance = async ({ member, targetDate, payload }) => {
+    if (!member) return false;
+    if (
+      member.personType === "teacher" &&
+      !hasPendingTeacherRequest(member, targetDate)
+    ) {
+      toast.error(
+        "Teacher must submit an attendance request before admin can mark/update attendance for this date.",
+      );
+      return false;
+    }
+    const backendStatus =
+      payload.status === "Late" ? "Present" : payload.status;
+    if (!["Present", "Absent", "Leave", "Half Day"].includes(backendStatus)) {
+      toast.error("Select a valid attendance status.");
+      return false;
+    }
+    const noteParts = [
+      payload.status === "Late" ? "Status: Late" : "",
+      payload.checkIn && payload.checkIn !== "--"
+        ? `Check-In: ${payload.checkIn}`
+        : "",
+      payload.checkOut && payload.checkOut !== "--"
+        ? `Check-Out: ${payload.checkOut}`
+        : "",
+      payload.reason || payload.remarks
+        ? `Reason: ${payload.reason || payload.remarks}`
+        : "",
+    ].filter(Boolean);
+    const existing = recordFor(member._id, targetDate);
+    const existingBackendId =
+      existing?.backendId ||
+      (/^[0-9a-fA-F]{24}$/.test(String(existing?.id || ""))
+        ? existing.id
+        : null);
+    try {
+      if (existingBackendId) {
+        await axios.put(
+          `${API}/staff-attendance/update`,
+          {
+            attendanceId: existingBackendId,
+            status: backendStatus,
+            note: noteParts.join(" | ") || "Manual update",
+          },
+          { withCredentials: true },
+        );
+      } else {
+        await axios.post(
+          `${API}/staff-attendance/save`,
+          {
+            staffId: member._id,
+            personType: member.personType || "staff",
+            date: targetDate,
+            status: backendStatus,
+            note: noteParts.join(" | ") || "Manual mark",
+          },
+          { withCredentials: true },
+        );
+      }
+      await loadDayRecords(targetDate);
+      await loadAttendanceRequests();
+      return true;
+    } catch (error) {
+      toast.error(
+        error?.response?.data?.message || "Failed to save attendance",
+      );
+      return false;
+    }
+  };
+
+  const saveManual = async (payload) => {
     const member = manualTarget?.staff;
     const targetDate = manualTarget?.date || date;
     if (!member) return;
+    const ok = await persistAttendance({ member, targetDate, payload });
+    if (!ok) return;
     const { existing } = upsertMark(member, targetDate, {
       ...payload,
       manual: true,
@@ -896,19 +1070,30 @@ export default function StaffAttendanceReference() {
     toast.success("Manual staff attendance saved with audit trail.");
   };
 
-  const confirmCheckIn = ({ verified, remarks }) => {
+  const confirmCheckIn = async ({ verified, remarks }) => {
     const member = checkInTarget;
     if (!member) return;
     const existing = recordFor(member._id, date);
-    upsertMark(member, date, {
+    const payload = {
       status:
-        existing?.status === "Not Marked" || !existing ? "Present" : existing.status,
+        existing?.status === "Not Marked" || !existing
+          ? "Present"
+          : existing.status,
       checkIn: nowIst(),
       checkOut: existing?.checkOut ?? "--",
+      reason:
+        remarks ||
+        (verified
+          ? "Check-in confirmed at campus office desk"
+          : "Check-in (GPS denied)"),
+    };
+    const ok = await persistAttendance({ member, targetDate: date, payload });
+    if (!ok) return;
+    upsertMark(member, date, {
+      ...payload,
       location: verified
         ? "Verified manually at campus office desk"
         : "Unable to verify — GPS denied",
-      reason: remarks,
       manual: verified,
     });
     setCheckInTarget(null);
@@ -1960,6 +2145,98 @@ export default function StaffAttendanceReference() {
     </section>
   );
 
+  const renderRequestsTab = () => (
+    <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+      <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">
+            Teacher Attendance Requests
+          </h2>
+          <p className="text-xs text-slate-500">
+            Teachers submit an attendance request first; approve it here to record their attendance.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={loadAttendanceRequests}
+          className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+        >
+          Refresh
+        </button>
+      </div>
+      {attendanceRequests.length === 0 ? (
+        <p className="py-8 text-center text-sm text-slate-500">
+          No teacher attendance requests yet.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
+                <th className="px-4 py-3">Teacher</th>
+                <th className="px-4 py-3">Date</th>
+                <th className="px-4 py-3">Requested Status</th>
+                <th className="px-4 py-3">Note</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {attendanceRequests.map((row) => (
+                <tr key={row._id} className="border-b border-slate-100">
+                  <td className="px-4 py-3 font-semibold text-slate-800">
+                    {row.personName || "Teacher"}
+                    {row.personCode ? ` (${row.personCode})` : ""}
+                  </td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {String(row.date || "").slice(0, 10)}
+                  </td>
+                  <td className="px-4 py-3 text-slate-700">{row.status}</td>
+                  <td className="px-4 py-3 text-slate-500">{row.note || "—"}</td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                        row.requestStatus === "approved"
+                          ? "bg-emerald-100 text-emerald-700"
+                          : row.requestStatus === "rejected"
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-amber-100 text-amber-700"
+                      }`}
+                    >
+                      {row.requestStatus}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    {row.requestStatus === "pending" ? (
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => actOnAttendanceRequest(row._id, "approve")}
+                          className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => actOnAttendanceRequest(row._id, "reject")}
+                          className="rounded-lg bg-rose-600 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-700"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-slate-400">Reviewed</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+
   return (
     <div
       data-testid="staff-attendance-page"
@@ -2006,6 +2283,7 @@ export default function StaffAttendanceReference() {
       </div>
 
       {tab === "mark" && renderMarkTab()}
+      {tab === "requests" && renderRequestsTab()}
       {tab === "punch" && renderPunchTab()}
       {tab === "corrections" && renderCorrectionsTab()}
       {tab === "register" && renderRegisterTab()}

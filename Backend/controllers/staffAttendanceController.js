@@ -4,6 +4,8 @@ import Staff from "../models/staff.js";
 import Teacher from "../models/teacher.js";
 import School from "../models/school.js";
 import { Driver } from "../models/transport.js";
+import StaffAttendanceRequest from "../models/staffAttendanceRequest.js";
+import { createNotificationHelper } from "./notificationController.js";
 
 /** Staff in-campus fence: 100–150 m (default 150) */
 const STAFF_CAMPUS_RADIUS_MIN = 100;
@@ -113,6 +115,48 @@ const getDateRange = (date) => {
   return { start, end };
 };
 
+const dayStart = (date) => {
+  const d = new Date(date);
+  if (Number.isNaN(d.getTime())) return null;
+  d.setHours(0, 0, 0, 0);
+  return d;
+};
+
+/**
+ * Teacher attendance request workflow:
+ * a teacher must submit a request for a date before school admin may mark or
+ * update that teacher's attendance on that date.
+ */
+const findAttendanceRequest = async (schoolId, staffId, date, status = "pending") => {
+  const start = dayStart(date);
+  if (!start) return null;
+  return StaffAttendanceRequest.findOne({
+    schoolId,
+    staffId,
+    date: start,
+    ...(status ? { requestStatus: status } : {}),
+  });
+};
+
+const notifyTeacherAttendanceDecision = async ({
+  schoolId, staffId, date, status, decision, note, reviewedBy,
+}) => {
+  try {
+    await createNotificationHelper({
+      title: decision === "approved" ? "Attendance Approved" : "Attendance Request Rejected",
+      message: `Your attendance request for ${dayStart(date)?.toLocaleDateString("en-IN") || "the requested date"} was ${decision}${decision === "approved" ? ` (${status})` : ""}${note ? `. Note: ${note}` : ""}.`,
+      notificationType: "attendance",
+      createdBy: reviewedBy || null,
+      schoolId,
+      targets: [{ type: "teacher", teacherId: staffId, schoolId }],
+      systemKey: `staff-attendance-request:${staffId}:${dayStart(date)?.toISOString().slice(0, 10)}:${decision}`,
+      link: "/teacher/attendance/my",
+    });
+  } catch (err) {
+    console.warn("Teacher attendance notification skipped:", err?.message || err);
+  }
+};
+
 const getRandomBiometricStatus = () => {
   const rand = Math.random();
   if (rand < 0.78) return "Present";
@@ -139,13 +183,26 @@ export const getStaffAttendanceMeta = async (req, res, next) => {
       return acc;
     }, {});
 
+    const todayRequests = await StaffAttendanceRequest.find({
+      schoolId,
+      date: { $gte: start, $lte: end },
+    }).lean();
+    const requestByStaff = todayRequests.reduce((acc, request) => {
+      acc[request.staffId.toString()] = request;
+      return acc;
+    }, {});
+
     const staffWithToday = staffList.map((person) => {
       const todayRecord = attendanceByStaff[person._id.toString()];
+      const todayRequest = requestByStaff[person._id.toString()];
       return {
         ...person,
         todayStatus: todayRecord?.status || "Not marked",
         todayNote: todayRecord?.note || "",
         todayAttendanceId: todayRecord?._id || null,
+        todayRequestStatus: todayRequest?.requestStatus || null,
+        todayRequestId: todayRequest?._id || null,
+        todayRequestedStatus: todayRequest?.status || null,
       };
     });
 
@@ -158,6 +215,7 @@ export const getStaffAttendanceMeta = async (req, res, next) => {
       success: true,
       data: {
         staffList: staffWithToday,
+        pendingRequests: todayRequests,
         todayDate: start,
         todayStatus: todayRecords.length ? true : false,
         campus: {
@@ -179,10 +237,38 @@ export const getStaffAttendanceMeta = async (req, res, next) => {
   }
 };
 
+export const getStaffAttendanceDay = async (req, res, next) => {
+  try {
+    if (!["school_admin", "staff_admin"].includes(req.user?.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only school admin can view staff attendance",
+      });
+    }
+    const start = dayStart(req.query.date || new Date());
+    if (!start) {
+      return res.status(400).json({ success: false, message: "Invalid date" });
+    }
+    const end = new Date(start);
+    end.setHours(23, 59, 59, 999);
+    const records = await StaffAttendance.find({
+      schoolId: req.user.school_id,
+      date: { $gte: start, $lte: end },
+    }).lean();
+    return res.json({ success: true, data: records });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const getStaffAttendanceRecords = async (req, res, next) => {
   try {
     const schoolId = req.user.school_id;
-    const { staffId, month, year } = req.query;
+    const { staffId: requestedStaffId, month, year } = req.query;
+    const self = resolveSelfPerson(req.user);
+    // Teachers may only inspect their own attendance records.
+    const staffId =
+      req.user?.role === "teacher_admin" ? self?.staffId : requestedStaffId;
 
     if (!staffId || !month || !year) {
       return res.status(400).json({
@@ -229,6 +315,8 @@ export const biometricSyncStaffAttendance = async (req, res, next) => {
     );
 
     const recordsToCreate = staffList
+      // Teacher attendance requires a teacher-submitted request + admin review.
+      .filter((person) => person.personType !== "teacher")
       .filter((person) => !existingStaffIds.has(person._id.toString()))
       .map((person) => ({
         schoolId,
@@ -261,6 +349,12 @@ export const biometricSyncStaffAttendance = async (req, res, next) => {
 export const saveStaffAttendance = async (req, res, next) => {
   try {
     const schoolId = req.user.school_id;
+    if (!["school_admin", "staff_admin"].includes(req.user?.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only school admin can mark staff/teacher attendance",
+      });
+    }
     const { staffId, date, status, note, personType } = req.body;
 
     if (!staffId || !date || !status) {
@@ -301,6 +395,20 @@ export const saveStaffAttendance = async (req, res, next) => {
       });
     }
 
+    let approvedRequest = null;
+    if (type === "teacher") {
+      approvedRequest = await findAttendanceRequest(
+        schoolId, staffId, attendanceDate, "pending",
+      );
+      if (!approvedRequest) {
+        return res.status(403).json({
+          success: false,
+          message:
+            "Teacher must submit an attendance request before admin can mark their attendance for this date.",
+        });
+      }
+    }
+
     const existing = await StaffAttendance.findOne({
       schoolId,
       staffId,
@@ -322,9 +430,21 @@ export const saveStaffAttendance = async (req, res, next) => {
       month,
       year,
       status,
-      note: note || "",
+      note: note || approvedRequest?.note || "",
       markedBy: req.user._id,
     });
+
+    if (approvedRequest) {
+      approvedRequest.requestStatus = "approved";
+      approvedRequest.reviewedBy = req.user._id;
+      approvedRequest.reviewedAt = new Date();
+      approvedRequest.reviewNote = note || "";
+      await approvedRequest.save();
+      await notifyTeacherAttendanceDecision({
+        schoolId, staffId, date: attendanceDate, status,
+        decision: "approved", note: "", reviewedBy: req.user._id,
+      });
+    }
 
     return res.status(201).json({ success: true, data: record });
   } catch (error) {
@@ -335,6 +455,12 @@ export const saveStaffAttendance = async (req, res, next) => {
 export const updateStaffAttendance = async (req, res, next) => {
   try {
     const schoolId = req.user.school_id;
+    if (!["school_admin", "staff_admin"].includes(req.user?.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only school admin can update staff/teacher attendance",
+      });
+    }
     const { attendanceId, status, note } = req.body;
 
     if (!attendanceId || !status) {
@@ -363,9 +489,35 @@ export const updateStaffAttendance = async (req, res, next) => {
       });
     }
 
+    let approvedRequest = null;
+    if (record.personType === "teacher") {
+      approvedRequest = await findAttendanceRequest(
+        schoolId, record.staffId, record.date, "pending",
+      );
+      if (!approvedRequest) {
+        return res.status(403).json({
+          success: false,
+          message:
+            "Teacher must submit an attendance request before admin can update their attendance for this date.",
+        });
+      }
+    }
+
     record.status = status;
     record.note = note || record.note;
     await record.save();
+
+    if (approvedRequest) {
+      approvedRequest.requestStatus = "approved";
+      approvedRequest.reviewedBy = req.user._id;
+      approvedRequest.reviewedAt = new Date();
+      approvedRequest.reviewNote = note || "";
+      await approvedRequest.save();
+      await notifyTeacherAttendanceDecision({
+        schoolId, staffId: record.staffId, date: record.date, status,
+        decision: "approved", note: "", reviewedBy: req.user._id,
+      });
+    }
 
     return res.json({ success: true, data: record });
   } catch (error) {
@@ -615,6 +767,56 @@ export const selfPunchStaffAttendance = async (req, res, next) => {
       });
     }
 
+    // Teachers must submit an attendance request; school admin approves it.
+    if (self.personType === "teacher") {
+      let request = await findAttendanceRequest(schoolId, self.staffId, start, null);
+      if (request && request.requestStatus !== "rejected") {
+        return res.status(400).json({
+          success: false,
+          message: "Attendance request already submitted for today.",
+          data: request,
+        });
+      }
+      const payload = {
+        schoolId,
+        staffId: self.staffId,
+        personType: "teacher",
+        date: start,
+        status,
+        note,
+        requestStatus: "pending",
+        locationMode,
+        latitude,
+        longitude,
+        accuracyM: Number.isFinite(accuracyM) ? accuracyM : null,
+        distanceFromSchoolM,
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewNote: "",
+      };
+      if (request) {
+        Object.assign(request, payload);
+        await request.save();
+      } else {
+        request = await StaffAttendanceRequest.create(payload);
+      }
+      await createNotificationHelper({
+        title: "Teacher Attendance Request",
+        message: `A new attendance request (${status}) is awaiting your approval.`,
+        notificationType: "attendance",
+        createdBy: req.user._id,
+        schoolId,
+        targets: [{ type: "role", roles: ["school_admin"], schoolId }],
+        systemKey: `staff-attendance-request:${request._id}:submitted`,
+        link: "/school/staff-attendance",
+      });
+      return res.status(201).json({
+        success: true,
+        message: "Attendance request submitted for admin approval.",
+        data: request,
+      });
+    }
+
     const record = await StaffAttendance.create({
       schoolId,
       staffId: self.staffId,
@@ -641,6 +843,221 @@ export const selfPunchStaffAttendance = async (req, res, next) => {
           : "Out-campus attendance marked with location.",
       data: record,
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/* ── Teacher attendance request workflow ───────────────────────────────── */
+
+export const getMyAttendanceRequests = async (req, res, next) => {
+  try {
+    const schoolId = req.user?.school_id;
+    const self = resolveSelfPerson(req.user);
+    if (!schoolId || !self) {
+      return res.status(403).json({
+        success: false,
+        message: "Only staff or teachers can view their attendance requests.",
+      });
+    }
+    const requests = await StaffAttendanceRequest.find({ schoolId, staffId: self.staffId })
+      .sort({ date: -1, createdAt: -1 })
+      .lean();
+    return res.json({ success: true, data: requests });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const submitAttendanceRequest = async (req, res, next) => {
+  try {
+    const schoolId = req.user?.school_id;
+    const self = resolveSelfPerson(req.user);
+    if (!schoolId || !self) {
+      return res.status(403).json({
+        success: false,
+        message: "Only staff or teachers can submit an attendance request.",
+      });
+    }
+    const { date, status = "Present", note = "" } = req.body || {};
+    const start = dayStart(date || new Date());
+    if (!start) {
+      return res.status(400).json({ success: false, message: "Valid date is required." });
+    }
+    if (!["Present", "Absent", "Leave", "Half Day"].includes(status)) {
+      return res.status(400).json({ success: false, message: "Invalid attendance status." });
+    }
+    const existingRecord = await StaffAttendance.findOne({
+      schoolId, staffId: self.staffId, date: start,
+    });
+    if (existingRecord) {
+      return res.status(400).json({
+        success: false,
+        message: "Attendance is already recorded for this date.",
+      });
+    }
+    let request = await findAttendanceRequest(schoolId, self.staffId, start, null);
+    if (request && request.requestStatus !== "rejected") {
+      return res.status(400).json({
+        success: false,
+        message: "An attendance request already exists for this date.",
+        data: request,
+      });
+    }
+    const payload = {
+      schoolId,
+      staffId: self.staffId,
+      personType: self.personType,
+      date: start,
+      status,
+      note: String(note).trim(),
+      requestStatus: "pending",
+      reviewedBy: null,
+      reviewedAt: null,
+      reviewNote: "",
+    };
+    if (request) {
+      Object.assign(request, payload);
+      await request.save();
+    } else {
+      request = await StaffAttendanceRequest.create(payload);
+    }
+    await createNotificationHelper({
+      title: "Teacher Attendance Request",
+      message: `A new attendance request (${status}) is awaiting your approval.`,
+      notificationType: "attendance",
+      createdBy: req.user._id,
+      schoolId,
+      targets: [{ type: "role", roles: ["school_admin"], schoolId }],
+      systemKey: `staff-attendance-request:${request._id}:submitted`,
+      link: "/school/staff-attendance",
+    });
+    return res.status(201).json({
+      success: true,
+      message: "Attendance request submitted for admin approval.",
+      data: request,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const listAttendanceRequests = async (req, res, next) => {
+  try {
+    const schoolId = req.user?.school_id;
+    if (!["school_admin", "staff_admin"].includes(req.user?.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only school admin can review attendance requests.",
+      });
+    }
+    const { status } = req.query;
+    const requests = await StaffAttendanceRequest.find({
+      schoolId,
+      ...(status && status !== "all" ? { requestStatus: status } : {}),
+    })
+      .sort({ date: -1, createdAt: -1 })
+      .lean();
+    const teacherIds = [...new Set(requests.map((r) => String(r.staffId)))];
+    const teachers = await Teacher.find({ _id: { $in: teacherIds }, schoolId })
+      .select("fullName firstName lastName email teacherId")
+      .lean();
+    const teacherMap = new Map(teachers.map((t) => [String(t._id), t]));
+    const data = requests.map((r) => {
+      const t = teacherMap.get(String(r.staffId));
+      return {
+        ...r,
+        personName: t
+          ? t.fullName ||
+            `${t.firstName || ""} ${t.lastName || ""}`.trim() ||
+            t.email ||
+            "Teacher"
+          : "Teacher",
+        personCode: t?.teacherId || "",
+      };
+    });
+    return res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const actionAttendanceRequest = async (req, res, next) => {
+  try {
+    const schoolId = req.user?.school_id;
+    if (!["school_admin", "staff_admin"].includes(req.user?.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only school admin can review attendance requests.",
+      });
+    }
+    const { id } = req.params;
+    const { action, status, note = "" } = req.body || {};
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid request id." });
+    }
+    if (!["approve", "reject"].includes(action)) {
+      return res.status(400).json({ success: false, message: "action must be approve or reject." });
+    }
+    const request = await StaffAttendanceRequest.findOne({ _id: id, schoolId });
+    if (!request) {
+      return res.status(404).json({ success: false, message: "Attendance request not found." });
+    }
+    if (request.requestStatus !== "pending") {
+      return res.status(400).json({ success: false, message: "Request was already reviewed." });
+    }
+    if (action === "approve") {
+      const finalStatus = status || request.status;
+      if (!["Present", "Absent", "Leave", "Half Day"].includes(finalStatus)) {
+        return res.status(400).json({ success: false, message: "Invalid attendance status." });
+      }
+      const { start, end } = getDateRange(request.date);
+      const existing = await StaffAttendance.findOne({
+        schoolId, staffId: request.staffId, date: { $gte: start, $lte: end },
+      });
+      if (existing) {
+        existing.status = finalStatus;
+        existing.note = note || existing.note;
+        await existing.save();
+      } else {
+        const d = new Date(request.date);
+        await StaffAttendance.create({
+          schoolId,
+          staffId: request.staffId,
+          personType: "teacher",
+          date: start,
+          month: d.getMonth() + 1,
+          year: d.getFullYear(),
+          status: finalStatus,
+          note: note || request.note || "",
+          markedBy: req.user._id,
+          locationMode: request.locationMode || null,
+          latitude: request.latitude ?? null,
+          longitude: request.longitude ?? null,
+          accuracyM: request.accuracyM ?? null,
+          distanceFromSchoolM: request.distanceFromSchoolM ?? null,
+          markedAt: new Date(),
+        });
+      }
+      request.status = finalStatus;
+      request.requestStatus = "approved";
+    } else {
+      request.requestStatus = "rejected";
+    }
+    request.reviewedBy = req.user._id;
+    request.reviewedAt = new Date();
+    request.reviewNote = String(note).trim();
+    await request.save();
+    await notifyTeacherAttendanceDecision({
+      schoolId,
+      staffId: request.staffId,
+      date: request.date,
+      status: request.status,
+      decision: request.requestStatus,
+      note: request.reviewNote,
+      reviewedBy: req.user._id,
+    });
+    return res.json({ success: true, data: request });
   } catch (error) {
     next(error);
   }

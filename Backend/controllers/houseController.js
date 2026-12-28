@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import House from "../models/house.js";
 import Student from "../models/student.js";
 import { ensureDefaultHouses } from "../utils/ensureDefaultHouses.js";
+import { createNotificationHelper } from "./notificationController.js";
 
 const getSchoolId = (req) => req.user?.school_id;
 
@@ -330,8 +331,9 @@ export const assignStudentHouse = async (req, res, next) => {
       });
     }
 
+    let house = null;
     if (houseId) {
-      const house = await House.findOne({
+      house = await House.findOne({
         _id: houseId,
         schoolId,
         status: "Active",
@@ -348,6 +350,31 @@ export const assignStudentHouse = async (req, res, next) => {
     }
 
     await student.save();
+
+    try {
+      const studentName =
+        `${student.firstName || ""} ${student.lastName || ""}`.trim() ||
+        "Student";
+      await createNotificationHelper({
+        title: house ? "House Allocated" : "House Allocation Removed",
+        message: house
+          ? `${studentName} has been allocated to ${house.name}${house.code ? ` (${house.code})` : ""}.`
+          : `${studentName}'s house allocation has been removed.`,
+        notificationType: "general",
+        createdBy: req.user?._id || null,
+        schoolId,
+        targets: [{ type: "student", studentId: student._id }],
+        systemKey: `house-assign:${student._id}:${house?._id || "none"}:${Date.now()}`,
+        link: "/parent/house",
+        payloadExtras: {
+          studentId: student._id,
+          houseId: house?._id || null,
+          houseName: house?.name || null,
+        },
+      });
+    } catch (notifErr) {
+      console.warn("House allocation notification skipped:", notifErr?.message || notifErr);
+    }
 
     return res.json({
       success: true,

@@ -38,6 +38,7 @@ import {
   applyAcademicYearInclusive,
   sessionForWrite,
 } from "../middlewares/academicSession.js";
+import { createNotificationHelper } from "./notificationController.js";
 
 const isValidObjectId = (value) =>
   Boolean(value) && mongoose.Types.ObjectId.isValid(String(value));
@@ -66,11 +67,11 @@ const sanitizeStudentObjectIds = (safeBody) => {
   const optionalIds = new Set(["sectionId", "transport", "houseId"]);
 
   for (const key of ["classId", "sectionId", "transport", "houseId"]) {
-    if (
-      safeBody[key] === undefined ||
-      safeBody[key] === null ||
-      safeBody[key] === ""
-    ) {
+    // Do NOT wipe sectionId/transport/houseId on partial updates where the field was omitted.
+    if (safeBody[key] === undefined) {
+      continue;
+    }
+    if (safeBody[key] === null || safeBody[key] === "") {
       if (optionalIds.has(key)) safeBody[key] = null;
       continue;
     }
@@ -1679,6 +1680,17 @@ export const getStudent = async (req, res) => {
       });
     }
 
+    // Parents/students may only view their own linked student record.
+    if (
+      req.user?.role === "student_admin" &&
+      String(req.params.id) !== String(req.user.student_id)
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied",
+      });
+    }
+
     // skipSession: list/delete already include untagged admits; view must too.
     const student = await Student.findOne({
       _id: req.params.id,
@@ -1687,7 +1699,8 @@ export const getStudent = async (req, res) => {
       .setOptions({ skipSession: true })
       .populate("classId", "name className")
       .populate("sectionId", "name sectionName")
-      .populate("transport", "name routeId");
+      .populate("transport", "name routeId")
+      .populate("houseId", "name code color");
 
     if (!student) {
       return res.status(404).json({
@@ -1696,9 +1709,22 @@ export const getStudent = async (req, res) => {
       });
     }
 
+    const payload = student.toObject();
+    if (req.user?.role === "student_admin") {
+      // Never expose credential hashes/temp passwords to the portal.
+      if (payload.parentCredentials) {
+        delete payload.parentCredentials.password;
+        delete payload.parentCredentials.temp_password;
+      }
+      if (payload.studentCredentials) {
+        delete payload.studentCredentials.password;
+        delete payload.studentCredentials.temp_password;
+      }
+    }
+
     res.json({
       success: true,
-      data: student,
+      data: payload,
     });
   } catch (error) {
     console.error("Get student error:", error);
@@ -2079,10 +2105,12 @@ export const updateStudent = async (req, res) => {
       .populate("transport", "name routeId");
 
     const classChanged =
-      oldStudent.classId?.toString() !== updatedStudent.classId?.toString();
+      String(oldStudent.classId?._id || oldStudent.classId || "") !==
+      String(updatedStudent.classId?._id || updatedStudent.classId || "");
 
     const sectionChanged =
-      oldStudent.sectionId?.toString() !== updatedStudent.sectionId?.toString();
+      String(oldStudent.sectionId?._id || oldStudent.sectionId || "") !==
+      String(updatedStudent.sectionId?._id || updatedStudent.sectionId || "");
 
     if (classChanged || sectionChanged) {
       // remove from old groups
@@ -2152,6 +2180,62 @@ export const updateStudent = async (req, res) => {
           { $set: siblingSet },
         );
       }
+    }
+
+    // Notify the student/parent whenever any student data actually changes
+    try {
+      const IGNORED_DIFF_KEYS = new Set([
+        "_id", "__v", "createdAt", "updatedAt", "documents",
+        "extraDocuments", "parentCredentials", "password", "temp_password",
+      ]);
+      const nextObj = updatedStudent.toObject ? updatedStudent.toObject() : updatedStudent;
+      const serialize = (value) => {
+        if (value === null || value === undefined) return "";
+        if (value instanceof Date) return value.toISOString();
+        if (Array.isArray(value)) return JSON.stringify(value);
+        if (typeof value === "object") return String(value._id || value.name || JSON.stringify(value));
+        return String(value).trim();
+      };
+      const changedFields = [];
+      const keys = new Set([
+        ...Object.keys(oldStudent.toObject ? oldStudent.toObject() : oldStudent),
+        ...Object.keys(nextObj),
+      ]);
+      for (const key of keys) {
+        if (IGNORED_DIFF_KEYS.has(key)) continue;
+        if (serialize(oldStudent[key]) !== serialize(nextObj[key])) {
+          changedFields.push(key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase()));
+        }
+      }
+      const statusChanged =
+        (oldStudent.isActive !== false) !== (updatedStudent.isActive !== false);
+      if (changedFields.length > 0) {
+        const studentName = `${updatedStudent.firstName || ""} ${updatedStudent.lastName || ""}`.trim() || "Student";
+        const rolePrefix = req.user?.role === "school_admin" ? "School Admin" : "Staff";
+        const classLabel = updatedStudent.classId?.name || updatedStudent.classId?.className || "";
+        const sectionLabel = updatedStudent.sectionId?.name || updatedStudent.sectionId?.sectionName || "";
+        const extraPlacement =
+          classChanged || sectionChanged
+            ? ` Current class: ${classLabel}${sectionLabel ? ` - ${sectionLabel}` : ""}.`
+            : "";
+        await createNotificationHelper({
+          title: statusChanged && updatedStudent.isActive === false
+            ? "Account Marked Inactive"
+            : "Student Data is updated",
+          message: `${studentName}'s data was updated by ${rolePrefix}: ${changedFields.join(", ")}.${extraPlacement}`,
+          notificationType: "general",
+          createdBy: req.user._id || req.user.id || null,
+          schoolId,
+          targets: [{ type: "student", studentId: updatedStudent._id }],
+          systemKey: `student-update:${updatedStudent._id}:${Date.now()}`,
+          payloadExtras: {
+            studentId: updatedStudent._id,
+            actionType: "student_profile_updated",
+          },
+        });
+      }
+    } catch (notifErr) {
+      console.warn("Student update notification skipped:", notifErr?.message || notifErr);
     }
 
     res.json({
@@ -2395,6 +2479,8 @@ export const getStudentsByTeacher = async (req, res) => {
     const filter = {
       schoolId: schoolObjId,
       classId: { $in: classIdArray },
+      // Teachers should only see active students in their assigned classes.
+      isActive: { $ne: false },
     };
 
     if (classId) {

@@ -23,12 +23,25 @@ export const getTeacherClasses = async (req, res) => {
     // created with status: "Active". If you see empty results, remove the
     // status filter below temporarily to verify data exists.
     const classes = await Class.find({
-      _id: { $in: teacher.assignedClasses },
+      _id: { $in: teacher.assignedClasses || [] },
       schoolId: teacher.schoolId,
       status: "Active",
     }).sort({ name: 1 });
 
-    res.json({ success: true, data: classes });
+    // Only expose classes where the teacher actually teaches at least one
+    // subject (otherwise the assignment wizard dead-ends at "No subjects").
+    const teachingClasses = classes.filter((cls) =>
+      (cls.details || []).some((d) =>
+        (d.subjectTeachers || []).some(
+          (st) => String(st.teacherId) === String(teacherId),
+        ),
+      ),
+    );
+
+    res.json({
+      success: true,
+      data: teachingClasses.length ? teachingClasses : classes,
+    });
   } catch (err) {
     console.error("getTeacherClasses:", err);
     res.status(500).json({ success: false, message: err.message });
@@ -59,7 +72,7 @@ export const getSubjectsByClass = async (req, res) => {
     // Extract unique active subjects across all sections/details
     const subjectMap = new Map();
 
-    cls.details.forEach((d) => {
+    (cls.details || []).forEach((d) => {
       (d.subjectTeachers || []).forEach((st) => {
         if (teacherId && st.teacherId && st.teacherId.toString() !== teacherId)
           return;

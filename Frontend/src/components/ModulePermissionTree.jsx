@@ -87,12 +87,57 @@ const ModulePermissionTree = ({
 
             {isOpen && (
               <div className="px-3 py-2 pl-11 space-y-1.5 bg-white">
+                {(() => {
+                  const crudIds = ["view", "edit", "delete"]
+                    .map((act) => ({
+                      act,
+                      item: children.find((c) => c.id === `${module.key}.${act}`),
+                    }))
+                    .filter((entry) => Boolean(entry.item));
+                  if (!crudIds.length) return null;
+                  return (
+                    <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-100 bg-indigo-50/50 px-2.5 py-2">
+                      <span className="text-[10.5px] font-bold uppercase tracking-wide text-[#4834b8] mr-1">
+                        Actions:
+                      </span>
+                      {crudIds.map(({ act, item }) => {
+                        const checked = submodulePermissions.includes(item.id);
+                        return (
+                          <label
+                            key={item.id}
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold capitalize cursor-pointer transition ${
+                              checked
+                                ? "border-[#4834b8] bg-[#4834b8] text-white"
+                                : "border-slate-300 bg-white text-slate-700 hover:border-[#4834b8]"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => onToggleSubmodule(item.id)}
+                              aria-label={`${module.label} - ${act}`}
+                              className="sr-only"
+                            />
+                            {act}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
                 {children.length === 0 ? (
                   <div className="text-[11px] text-slate-400 italic">
                     No separate sub-modules configured for this module.
                   </div>
                 ) : (
-                  children.map((child) => (
+                  children
+                    .filter(
+                      (child) =>
+                        child.id !== `${module.key}.view` &&
+                        child.id !== `${module.key}.edit` &&
+                        child.id !== `${module.key}.delete`,
+                    )
+                    .map((child) => (
                     <label
                       key={child.id}
                       className="flex items-center gap-2 cursor-pointer group"

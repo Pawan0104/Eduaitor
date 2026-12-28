@@ -433,9 +433,11 @@ const buildTargetQuery = async (user) => {
       const student = await Student.findById(student_id).select('classId sectionId');
       if (student?.classId) {
         orConditions.push(
-          // legacy single classId shape — section-aware so a section-specific
-          // notification no longer over-delivers to other sections of the class
+          // legacy single classId shape — section-aware AND exclude student-specific
+          // targets so individual attendance/fee/profile alerts never leak to classmates
           {
+            type: { $ne: 'student' },
+            studentId: null,
             classId: student.classId,
             $or: [
               { sectionId: null },               // targeted the whole class
@@ -443,6 +445,8 @@ const buildTargetQuery = async (user) => {
             ],
           },
           {
+            type: { $ne: 'student' },
+            studentId: null,
             classes: {
               $elemMatch: {
                 classId: student.classId,
@@ -496,6 +500,7 @@ export const createNotificationHelper = async ({
   systemKey = null,
   eventType = null,
   payloadExtras = {},
+  link = null,
 }) => {
   const resolvedTargets = targets.map((t) => ({
     ...t,
@@ -512,6 +517,7 @@ export const createNotificationHelper = async ({
       status,
       scheduledAt,
       ...(systemKey ? { systemKey } : {}),
+      ...(link ? { link } : {}),
     });
     await notification.save();
     return notification;
@@ -533,7 +539,7 @@ export const createNotificationHelper = async ({
         notificationType,
         createdBy,
         systemKey,
-        payloadExtras,
+        payloadExtras: { ...payloadExtras, link },
       });
 
       if (result?.eventId) {
@@ -561,6 +567,7 @@ export const createNotificationHelper = async ({
     status,
     scheduledAt,
     ...(systemKey ? { systemKey } : {}),
+    ...(link ? { link } : {}),
   });
   await notification.save();
   return notification;

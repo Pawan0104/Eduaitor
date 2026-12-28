@@ -157,7 +157,7 @@ export const syncTeacherGroups = async (teacher) => {
     const classData = classMap.get(classId.toString());
     if (!classData) continue;
 
-    const section = classData.details.find(
+    const section = (classData.details || []).find(
       (d) => d.sectionId?.toString() === sectionId?.toString(),
     );
 

@@ -50,52 +50,123 @@ const buildSchedule = (assignments) =>
 const norm = (v) => String(v ?? "").trim();
 const normKey = (v) => norm(v).toLowerCase();
 
-export const downloadTimetableTemplate = (req, res) => {
+export const downloadTimetableTemplate = async (req, res) => {
   try {
-    const sampleRows = [
-      {
-        className: "Grade 1",
-        sectionName: "A",
-        day: "Monday",
-        periodName: "Period 1",
-        start: "08:00",
-        end: "08:45",
-        type: "lecture",
-        subjectName: "English",
-        teacherName: "Priya Malhotra",
-        customName: "",
-      },
-      {
-        className: "Grade 1",
-        sectionName: "A",
-        day: "Monday",
-        periodName: "Period 2",
-        start: "08:45",
-        end: "09:30",
-        type: "lunch",
-        subjectName: "",
-        teacherName: "",
-        customName: "Lunch Break",
-      },
-      {
-        className: "Grade 1",
-        sectionName: "A",
-        day: "Tuesday",
-        periodName: "Period 1",
-        start: "08:00",
-        end: "08:45",
-        type: "lecture",
-        subjectName: "Mathematics",
-        teacherName: "Rahul Desai",
-        customName: "",
-      },
-    ];
+    const schoolId = req.user?.school_id;
+    let sampleRows = [];
+    let instructions = [];
+
+    if (schoolId) {
+      const [classes, subject, teacher] = await Promise.all([
+        Class.find({ schoolId, status: "Active" })
+          .populate("details.sectionId", "name")
+          .lean(),
+        Subject.findOne({ schoolId }).select("name").lean(),
+        Teacher.findOne({ schoolId }).select("fullName").lean(),
+      ]);
+
+      const cls = classes.find((c) =>
+        (c.details || []).some((d) => d.sectionId?.name),
+      );
+      const section = cls
+        ? (cls.details || []).find((d) => d.sectionId?.name)
+        : null;
+
+      if (cls && section) {
+        const base = {
+          className: cls.name,
+          sectionName: section.sectionId?.name || "",
+        };
+        sampleRows = [
+          {
+            ...base,
+            day: "Monday",
+            periodName: "Period 1",
+            start: "08:00",
+            end: "08:45",
+            type: "lecture",
+            subjectName: subject?.name || "",
+            teacherName: teacher?.fullName || "",
+            customName: "",
+          },
+          {
+            ...base,
+            day: "Monday",
+            periodName: "Period 2",
+            start: "08:45",
+            end: "09:00",
+            type: "lunch",
+            subjectName: "",
+            teacherName: "",
+            customName: "Lunch Break",
+          },
+          {
+            ...base,
+            day: "Tuesday",
+            periodName: "Period 1",
+            start: "08:00",
+            end: "08:45",
+            type: "lecture",
+            subjectName: subject?.name || "",
+            teacherName: teacher?.fullName || "",
+            customName: "",
+          },
+        ];
+        instructions = [
+          "This template is pre-filled with real class, section, subject and teacher names from your school.",
+          "You can replace them with any existing Class / Section / Subject / Teacher. Names must match exactly (case-insensitive).",
+          `Example class: ${cls.name} - ${section.sectionId?.name || ""}`,
+          "Allowed day values: Monday, Tuesday, Wednesday, Thursday, Friday, Saturday.",
+          "Allowed type values: lecture, activity, lunch, free. Subject and teacher are optional for non-lecture rows.",
+          "Existing timetable for each class/section in the file is replaced when you upload.",
+        ];
+      }
+    }
+
+    if (!sampleRows.length) {
+      sampleRows = [
+        {
+          className: "Grade 1",
+          sectionName: "A",
+          day: "Monday",
+          periodName: "Period 1",
+          start: "08:00",
+          end: "08:45",
+          type: "lecture",
+          subjectName: "English",
+          teacherName: "Priya Malhotra",
+          customName: "",
+        },
+        {
+          className: "Grade 1",
+          sectionName: "A",
+          day: "Monday",
+          periodName: "Period 2",
+          start: "08:45",
+          end: "09:30",
+          type: "lunch",
+          subjectName: "",
+          teacherName: "",
+          customName: "Lunch Break",
+        },
+      ];
+      instructions = [
+        "Replace the sample className, sectionName, subjectName and teacherName with values that exist in your school.",
+        "Allowed day values: Monday, Tuesday, Wednesday, Thursday, Friday, Saturday.",
+        "Allowed type values: lecture, activity, lunch, free.",
+      ];
+    }
 
     const worksheet = XLSX.utils.json_to_sheet(sampleRows, {
       header: TEMPLATE_HEADERS,
     });
+    const instructionSheet = XLSX.utils.aoa_to_sheet([
+      ["Instructions"],
+      ...instructions.map((line) => [line]),
+    ]);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Timetable");
+    XLSX.utils.book_append_sheet(workbook, instructionSheet, "Instructions");
 
     const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
     res.setHeader(

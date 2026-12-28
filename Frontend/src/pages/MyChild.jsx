@@ -559,6 +559,14 @@ const MyChild = () => {
                 />
                 <InfoRow label="Roll Number" value={s.rollNo} />
                 <InfoRow label="Student ID" value={s.studentId} />
+                <InfoRow
+                  label="House"
+                  value={
+                    s.houseId?.name
+                      ? `${s.houseId.name}${s.houseId.code ? ` (${s.houseId.code})` : ""}`
+                      : "Not assigned"
+                  }
+                />
               </div>
             </Card>
 

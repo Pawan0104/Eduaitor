@@ -47,6 +47,7 @@ const notificationJobSchema = new mongoose.Schema(
     subject: { type: String, default: "" },
     body: { type: String, required: true },
     templateVersion: { type: Number, default: 1 },
+    link: { type: String, default: null },
     status: {
       type: String,
       enum: [

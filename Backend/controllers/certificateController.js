@@ -20,6 +20,8 @@ import {
   renderTemplate,
 } from "../utils/certificateDefaults.js";
 import { uploadToCloudinary } from "../utils/uploadToCloudinary.js";
+import IssuedCertificate from "../models/issuedCertificate.js";
+import { createNotificationHelper } from "./notificationController.js";
 
 const schoolOnly = (req, res) => {
   if (req.user?.role !== "school_admin") {
@@ -396,5 +398,131 @@ export const generateCertificate = async (req, res) => {
     res
       .status(500)
       .json({ success: false, message: "Failed to generate certificate" });
+  }
+};
+
+const CERT_LABELS = {
+  transfer: "Transfer Certificate",
+  character: "Character Certificate",
+  bonafide: "Bonafide Certificate",
+  fee_structure: "Fee Structure Certificate",
+  id_card: "ID Card",
+  report_card: "Report Card",
+};
+
+/* ── ADMIN: issue a certificate to a student (persisted + parent notified) ── */
+export const issueCertificate = async (req, res) => {
+  try {
+    if (!["school_admin", "staff_admin"].includes(req.user?.role)) {
+      return res.status(403).json({ success: false, message: "Admin access required" });
+    }
+    const schoolId = req.user?.school_id;
+    if (!schoolId) {
+      return res.status(403).json({ success: false, message: "School not identified" });
+    }
+    const {
+      studentId,
+      certificateType = "transfer",
+      certificateNo = "",
+      issueDate,
+      conduct = "",
+      remarks = "",
+    } = req.body || {};
+    if (!studentId) {
+      return res.status(400).json({ success: false, message: "studentId is required" });
+    }
+    const type = CERT_LABELS[certificateType] ? certificateType : "transfer";
+    const student = await Student.findOne({ _id: studentId, schoolId }).select(
+      "firstName lastName studentId classId sectionId",
+    );
+    if (!student) {
+      return res.status(404).json({ success: false, message: "Student not found" });
+    }
+    const label = CERT_LABELS[type];
+    const doc = await IssuedCertificate.create({
+      schoolId,
+      studentId: student._id,
+      certificateType: type,
+      label,
+      certificateNo: String(certificateNo || "").trim(),
+      issueDate: issueDate ? new Date(issueDate) : new Date(),
+      conduct: String(conduct || ""),
+      remarks: String(remarks || ""),
+      issuedBy: req.user?._id || null,
+      issuedByName: req.user?.name || "",
+      issuedByRole: req.user?.role || "",
+    });
+
+    try {
+      const studentName =
+        `${student.firstName || ""} ${student.lastName || ""}`.trim() || "Student";
+      await createNotificationHelper({
+        title: "Certificate Issued",
+        message: `${label}${doc.certificateNo ? ` (${doc.certificateNo})` : ""} has been issued for ${studentName}.`,
+        notificationType: "general",
+        createdBy: req.user?._id || null,
+        schoolId,
+        targets: [{ type: "student", studentId: student._id }],
+        systemKey: `certificate-issue:${doc._id}`,
+        link: "/parent/certificates",
+        payloadExtras: {
+          studentId: student._id,
+          certificateId: doc._id,
+          certificateType: type,
+        },
+      });
+    } catch (notifErr) {
+      console.warn("Certificate notification skipped:", notifErr?.message || notifErr);
+    }
+
+    return res.status(201).json({ success: true, data: doc });
+  } catch (error) {
+    console.error("issueCertificate:", error);
+    return res.status(500).json({ success: false, message: "Failed to issue certificate" });
+  }
+};
+
+/* ── ADMIN: list issued certificates ── */
+export const listIssuedCertificates = async (req, res) => {
+  try {
+    if (!["school_admin", "staff_admin"].includes(req.user?.role)) {
+      return res.status(403).json({ success: false, message: "Admin access required" });
+    }
+    const schoolId = req.user?.school_id;
+    const rows = await IssuedCertificate.find({ schoolId })
+      .populate({
+        path: "studentId",
+        select: "firstName lastName studentId classId sectionId",
+        populate: [
+          { path: "classId", select: "name" },
+          { path: "sectionId", select: "name" },
+        ],
+      })
+      .sort({ createdAt: -1 })
+      .limit(500)
+      .lean();
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: "Failed to list certificates" });
+  }
+};
+
+/* ── PARENT/STUDENT: own certificates ── */
+export const getMyCertificates = async (req, res) => {
+  try {
+    if (req.user?.role !== "student_admin") {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
+    const schoolId = req.user?.school_id;
+    const studentId = req.user?.student_id;
+    if (!schoolId || !studentId) {
+      return res.status(400).json({ success: false, message: "Student not identified" });
+    }
+    const rows = await IssuedCertificate.find({ schoolId, studentId })
+      .sort({ issueDate: -1, createdAt: -1 })
+      .lean();
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: "Failed to load certificates" });
   }
 };

@@ -1511,9 +1511,11 @@ function ChatWindow({
 
   const isAdmin = currentUser?.role === "school_admin";
   const isTeacher = currentUser?.role === "teacher_admin";
-  const isStudent = currentUser?.role === "student_admin";
+  const isParent =
+    currentUser?.role === "parent_admin" ||
+    (currentUser?.role === "student_admin" && currentUser?.loginAs === "parent");
+  const isStudent = currentUser?.role === "student_admin" && !isParent;
   const isStaff = currentUser?.role === "staff_admin";
-  const isParent = currentUser?.role === "parent_admin";
 
   const currentRoleType = isAdmin
     ? "admin"

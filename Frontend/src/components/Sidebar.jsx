@@ -120,6 +120,7 @@ const MENU_ICONS = {
   "Fee History": Receipt,
   "Fee Management": Wallet,
   "Fee Management (New)": Wallet,
+  "Fee Management (Legacy)": Wallet,
   "Modified Fee Management": Wallet,
   "Fee MIS Overview": ChartNoAxesCombined,
   "Fee Payment": Receipt,
@@ -258,6 +259,8 @@ const REFERENCE_MENU_ORDER = {
     "Combined Dashboard",
     "Student Attendance",
     "Staff Attendance",
+    "Leave Requests",
+    "Staff Leave",
     "Transport Attendance",
     "Hostel Attendance",
     "Hostel Outing",
@@ -314,7 +317,8 @@ const ITEM_GROUP_KEYS = {
   "Staff Management": "core",
   "Staff Roles": "core",
   "Staff Leave Types": "core",
-  "Staff Leave": "core",
+  "Staff Leave": "attendance",
+  "Leave Requests": "attendance",
   "Staff Leave Admin": "core",
   "Leave Management": "core",
   "Student Leave": "core",
@@ -798,6 +802,24 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       group: "attendance",
       testId: "sidebar-nav-attendance_staff",
     },
+    ...(hasStaffLeave
+      ? [
+          {
+            name: "Leave Requests",
+            path: "/school/leave-request",
+            module: "leaveRequest",
+            group: "attendance",
+            testId: "sidebar-nav-attendance_leave_requests",
+          },
+          {
+            name: "Staff Leave",
+            path: "/school/staff-leave",
+            module: "leaveRequest",
+            group: "attendance",
+            testId: "sidebar-nav-attendance_staff_leave",
+          },
+        ]
+      : []),
     {
       name: "Transport Attendance",
       path: "/school/transport-attendance",
@@ -890,14 +912,14 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
     // Finance & Office
     {
       name: "Fee Management",
-      path: "/school/fee-management-new?tab=overview",
+      path: "/school/modified-fee-management?tab=overview",
       module: "fees",
       group: "finance",
       testId: "sidebar-nav-module_fee_management",
     },
     {
-      name: "Modified Fee Management",
-      path: "/school/modified-fee-management?tab=overview",
+      name: "Fee Management (Legacy)",
+      path: "/school/fee-management-new?tab=overview",
       module: "fees",
       group: "finance",
     },
@@ -1045,6 +1067,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       module: "attendance",
       children: [
         { name: "Mark Attendance", path: "/teacher/attendance/mark" },
+        { name: "My Attendance", path: "/teacher/attendance/my" },
         { name: "Attendance Report", path: "/teacher/attendance/report" },
         { name: "Student Leave", path: "/teacher/leave-request" },
         ...(hasStaffLeave
@@ -1199,6 +1222,21 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       module: "hostel",
     },
     {
+      name: "Groups",
+      path: "/parent/group",
+      module: "groups",
+    },
+    {
+      name: "House",
+      path: "/parent/house",
+      module: "house",
+    },
+    {
+      name: "Certificates",
+      path: "/parent/certificates",
+      module: "certificates",
+    },
+    {
       name: "Attendance",
       module: "attendance",
       children: [
@@ -1288,6 +1326,16 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       name: "Group",
       path: "/student/group",
       module: "groups",
+    },
+    {
+      name: "House",
+      path: "/student/house",
+      module: "house",
+    },
+    {
+      name: "Certificates",
+      path: "/student/certificates",
+      module: "certificates",
     },
     { name: "Notices", path: "/student/notice" },
     { name: "Events", path: "/student/event" },

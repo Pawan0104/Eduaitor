@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -21,6 +22,29 @@ const ProfileSheet = ({ onClose }) => {
   const name = user?.name || user?.school_name || "User";
   const role = user?.role || "User";
   const loginAs = user?.loginAs;
+  const [teaching, setTeaching] = useState([]);
+  const [loadingTeaching, setLoadingTeaching] = useState(false);
+
+  useEffect(() => {
+    if (role !== "teacher_admin" || !user?.teacher_id) return;
+    let active = true;
+    setLoadingTeaching(true);
+    axios
+      .get(`${API}/classes/teacher/my-classes`, { withCredentials: true })
+      .then(({ data }) => {
+        if (active) setTeaching(data?.classes || []);
+      })
+      .catch(() => {
+        if (active) setTeaching([]);
+      })
+      .finally(() => {
+        if (active) setLoadingTeaching(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [role, user?.teacher_id]);
+
 
   const logout = async () => {
     try {
@@ -68,6 +92,73 @@ const ProfileSheet = ({ onClose }) => {
               </p>
             </div>
           </div>
+
+          {role === "teacher_admin" && (
+            <div className="mb-4 rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3.5">
+              <p className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-[rgb(var(--text-muted))]">
+                Teaching Profile
+              </p>
+              {(user?.designation || user?.qualification || user?.phone) && (
+                <p className="mb-2 text-[11px] text-[rgb(var(--text-muted))]">
+                  {[user?.designation, user?.qualification, user?.phone]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              )}
+              {loadingTeaching ? (
+                <p className="text-xs text-[rgb(var(--text-muted))]">
+                  Loading…
+                </p>
+              ) : teaching.length === 0 ? (
+                <p className="text-xs text-[rgb(var(--text-muted))]">
+                  No classes assigned yet.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {teaching.map((cls) => {
+                    const details = cls.details || [];
+                    const isClassTeacher = details.some(
+                      (d) =>
+                        String(d.teacherId?._id || d.teacherId || "") ===
+                        String(user?.teacher_id || ""),
+                    );
+                    const subjectMap = new Map();
+                    details.forEach((d) =>
+                      (d.subjectTeachers || []).forEach((st) => {
+                        if (
+                          String(st.teacherId?._id || st.teacherId || "") !==
+                          String(user?.teacher_id || "")
+                        )
+                          return;
+                        const sid = String(st.subjectId?._id || st.subjectId || "");
+                        if (sid)
+                          subjectMap.set(sid, st.subjectId?.name || "Subject");
+                      }),
+                    );
+                    const subjects = [...subjectMap.values()];
+                    return (
+                      <div key={cls._id} className="text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-[rgb(var(--text))]">
+                            {cls.name}
+                          </span>
+                          {isClassTeacher && (
+                            <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[9px] font-bold text-indigo-700">
+                              Class Teacher
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[rgb(var(--text-muted))]">
+                          Subjects:{" "}
+                          {subjects.length ? subjects.join(", ") : "None"}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="mb-4 space-y-4">
             <button

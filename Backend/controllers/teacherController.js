@@ -29,6 +29,7 @@ import {
   mobileLookupVariants,
 } from "../utils/identityNormalization.js";
 import { parseGovernmentId, parsePan, parseAadhaar } from "../utils/governmentId.js";
+import { createNotificationHelper } from "./notificationController.js";
 
 /** Same-school teacher lookup that tolerates stored phone formats (+91, spaces). */
 const findTeacherByPhone = async (schoolId, phone, excludeId = null) => {
@@ -627,9 +628,28 @@ export const updateTeacher = async (req, res) => {
       .populate("assignedClasses", "name className section")
       .populate("customRoleId", "name permissions submodulePermissions isActive");
 
+    const normalizeForDiff = (value) => {
+      if (value === null || value === undefined) return "";
+      if (value instanceof Date) return value.toISOString();
+      if (Array.isArray(value)) {
+        return JSON.stringify(
+          value
+            .map((item) =>
+              item && typeof item === "object"
+                ? String(item._id ?? item)
+                : String(item ?? ""),
+            )
+            .sort(),
+        );
+      }
+      if (typeof value === "object") {
+        return String(value._id ?? value.name ?? JSON.stringify(value));
+      }
+      return String(value).trim();
+    };
     const classesChanged =
-      JSON.stringify(oldTeacher.assignedClasses) !==
-      JSON.stringify(updatedTeacher.assignedClasses);
+      normalizeForDiff(oldTeacher.assignedClasses) !==
+      normalizeForDiff(updatedTeacher.assignedClasses);
 
     if (classesChanged) {
       await removeTeacherFromOldGroups(oldTeacher);
@@ -649,6 +669,46 @@ export const updateTeacher = async (req, res) => {
     const data = updatedTeacher.toObject();
     data.customRoleName = data.customRoleId?.name || null;
     data.customRoleId = data.customRoleId?._id || data.customRoleId || null;
+
+    // Notify the teacher when any profile/assignment/status/permission field changes
+    try {
+      const IGNORED = new Set([
+        "_id", "__v", "createdAt", "updatedAt", "password", "temp_password",
+        "firstTimeLogin", "lastLoginAt", "idCardIssuedAt",
+      ]);
+      const FIELD_LABELS = {
+        fullName: "Name",
+        assignedClasses: "Assigned Classes",
+        permissions: "Permissions",
+        submodulePermissions: "Permissions",
+        panNumber: "PAN Number",
+        aadhaarNumber: "Aadhaar Number",
+        customRoleId: "Access Role",
+      };
+      const oldObj = oldTeacher;
+      const newObj = updatedTeacher.toObject ? updatedTeacher.toObject() : updatedTeacher;
+      const keys = new Set([...Object.keys(oldObj), ...Object.keys(newObj)]);
+      const changedFields = [];
+      for (const key of keys) {
+        if (IGNORED.has(key)) continue;
+        if (normalizeForDiff(oldObj[key]) === normalizeForDiff(newObj[key])) continue;
+        const label = FIELD_LABELS[key] || key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
+        if (!changedFields.includes(label)) changedFields.push(label);
+      }
+      if (changedFields.length > 0) {
+        await createNotificationHelper({
+          title: "Profile Updated",
+          message: `Your teacher profile was updated: ${changedFields.join(", ")}.`,
+          notificationType: "general",
+          createdBy: req.user?._id || req.user?.id || null,
+          schoolId: safeSchoolId,
+          targets: [{ type: "teacher", teacherId: updatedTeacher._id }],
+          systemKey: `teacher-update:${updatedTeacher._id}:${Date.now()}`,
+        });
+      }
+    } catch (notifErr) {
+      console.warn("Teacher update notification skipped:", notifErr?.message || notifErr);
+    }
 
     res.json({
       success: true,

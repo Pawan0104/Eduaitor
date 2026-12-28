@@ -613,7 +613,7 @@ export const actionStaffLeave = async (req, res) => {
           action === "approved"
             ? "Staff leave approved"
             : "Staff leave rejected",
-        message: `Your ${request.leaveTypeName || "leave"} request (${request.days} day(s)) was ${action}.`,
+        message: `Your ${request.leaveTypeName || "leave"} request (${request.days} day(s)) was ${action}.${action === "rejected" && request.actionNote ? ` Reason: ${request.actionNote}` : ""}`,
         notificationType: "general",
         schoolId: request.schoolId,
         targets: [
@@ -622,6 +622,7 @@ export const actionStaffLeave = async (req, res) => {
             : { type: "staff", staffId: request.personId },
         ],
         createdBy: req.user._id || req.user.id,
+        link: request.personType === "teacher" ? "/teacher/my-leave" : "/staff/my-leave",
       });
     } catch {
       /* ignore notify errors */
@@ -741,6 +742,22 @@ export const applyStaffLeave = async (req, res) => {
       });
     }
 
+    // Prevent overlapping leave requests (pending or approved)
+    const overlapping = await StaffLeaveRequest.findOne({
+      schoolId: actor.schoolId,
+      personType: actor.personType,
+      personId: actor.personId,
+      status: { $in: ["pending", "approved"] },
+      fromDate: { $lte: new Date(toDate) },
+      toDate: { $gte: new Date(fromDate) },
+    });
+    if (overlapping) {
+      return res.status(400).json({
+        success: false,
+        message: `You already have a ${overlapping.status} leave from ${new Date(overlapping.fromDate).toLocaleDateString()} to ${new Date(overlapping.toDate).toLocaleDateString()}. You cannot apply for overlapping dates.`,
+      });
+    }
+
     const leaveType = await LeaveType.findOne({
       _id: leaveTypeId,
       isActive: true,
@@ -839,6 +856,7 @@ export const applyStaffLeave = async (req, res) => {
         schoolId: actor.schoolId,
         targets: [{ type: "role", roles: ["school_admin"], schoolId: actor.schoolId }],
         createdBy: req.user._id || req.user.id,
+        link: "/school/staff-leave",
       });
     } catch {
       /* ignore */

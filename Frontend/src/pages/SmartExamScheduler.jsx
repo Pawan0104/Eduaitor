@@ -941,8 +941,8 @@ export default function SmartExamScheduler() {
                     />
                   </div>
                 </div>
-                {form.endDate && form.startDate && form.endDate <= form.startDate && (
-                  <p className="text-xs font-medium text-red-600">End date must be greater than start date.</p>
+                {form.endDate && form.startDate && form.endDate < form.startDate && (
+                  <p className="text-xs font-medium text-red-600">End date cannot be before start date.</p>
                 )}
                 <div className="grid grid-cols-2 gap-3">
                   <div>

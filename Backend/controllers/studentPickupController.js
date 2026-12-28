@@ -341,7 +341,8 @@ const canViewQueue = (ctx) =>
 const canManageContacts = (ctx) =>
   Boolean(ctx && (ctx.isAdmin || ctx.isReception));
 
-const canOperateGate = (ctx) => Boolean(ctx && ctx.isSecurity);
+const canOperateGate = (ctx) =>
+  Boolean(ctx && (ctx.isSecurity || ctx.isAdmin));
 
 const notification = async ({
   schoolId,
@@ -352,6 +353,7 @@ const notification = async ({
   studentId = null,
   studentName: name = null,
   status = null,
+  link = null,
 }) => {
   try {
     await createNotificationHelper({
@@ -362,6 +364,7 @@ const notification = async ({
       schoolId,
       targets,
       systemKey: `student-pickup:${systemKey}:${Date.now()}`,
+      link,
       payloadExtras: {
         studentId,
         studentName: name,
@@ -384,6 +387,7 @@ const notifyParent = (schoolId, studentId, title, message, key, status) =>
     message,
     systemKey: `parent:${studentId}:${key}`,
     status,
+    link: "/parent/gatepass?tab=pickup",
   });
 
 const getSchoolStaffTargets = async (schoolId, kind) => {

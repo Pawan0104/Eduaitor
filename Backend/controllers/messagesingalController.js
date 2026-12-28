@@ -1739,8 +1739,8 @@ export const getUsersForNewMessage = async (req, res) => {
         // where this teacher appears in subjectTeachers
         const sectionIds = [];
         teacherClasses.forEach((cls) => {
-          cls.details.forEach((detail) => {
-            const isTeacherHere = detail.subjectTeachers.some(
+          (cls.details || []).forEach((detail) => {
+            const isTeacherHere = (detail.subjectTeachers || []).some(
               (st) =>
                 st.teacherId?.toString() === caller.participantId.toString()
             );
@@ -1866,7 +1866,7 @@ export const getUsersForNewMessage = async (req, res) => {
 
       if (classDoc) {
         // Step 2: find the matching section detail
-        const sectionDetail = classDoc.details.find(
+        const sectionDetail = (classDoc.details || []).find(
           (d) =>
             d.sectionId?.toString() === studentDoc.sectionId?.toString()
         );

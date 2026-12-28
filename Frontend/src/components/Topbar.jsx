@@ -22,6 +22,7 @@ import ParentChildSwitcher from "./ParentChildSwitcher";
 import AcademicSessionSwitcher from "./AcademicSessionSwitcher";
 import { clearSessionKeepPrefs } from "../utils/clearSessionKeepPrefs";
 import { applyTheme, getTheme } from "../utils/theme";
+import { getNotificationLink } from "../utils/notificationLink.js";
 
 const TYPE_COLORS = {
   general: { bg: "bg-slate-100", text: "text-slate-600", dot: "bg-slate-400" },
@@ -133,6 +134,11 @@ const Topbar = ({ menuPath = "/", onMenuClick }) => {
       handleMarkAsRead(notif._id);
     }
     setOpenNotif(false);
+    const target = getNotificationLink(notif, user);
+    if (target) {
+      navigate(target);
+      return;
+    }
     navigate(`${basePath}/notification`, { state: { selectedId: notif._id } });
   };
 

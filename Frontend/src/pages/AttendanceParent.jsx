@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
@@ -512,8 +512,9 @@ export default function AttendanceParent() {
 
   /* ── Tab ── */
   const [activeTab, setActiveTab] = useState(
-    () => localStorage.getItem(TAB_KEY) ?? "subject"
+    () => localStorage.getItem(TAB_KEY) ?? "class"
   );
+  const autoSwitchedToClass = useRef(false);
 
   /* ── Student meta ── */
   const [student,  setStudent]  = useState(null);
@@ -590,6 +591,24 @@ export default function AttendanceParent() {
 
       if (activeTab === "subject") {
         const records = attRes.data.data ?? [];
+        // Fallback: when no subject-wise attendance exists yet for this month,
+        // show class attendance (daily) if any is recorded so parents never
+        // land on an empty page that only shows the child's profile.
+        if (records.length === 0 && !autoSwitchedToClass.current) {
+          try {
+            const classRes = await axios.get(`${API}/class-attendance/parent/report`, {
+              params: { studentId: student._id, month, year },
+              withCredentials: true,
+            });
+            if ((classRes.data?.records ?? []).length > 0) {
+              autoSwitchedToClass.current = true;
+              setActiveTab("class");
+              return;
+            }
+          } catch {
+            /* no class attendance either */
+          }
+        }
         setSubjectRecords(records);
         setClassRecords([]);
         // Summary from subject records

@@ -115,7 +115,7 @@ export const getSubjects = async (req, res) => {
       const usedIn = [];
 
       classes.forEach((cls) => {
-        cls.details.forEach((detail) => {
+        (cls.details || []).forEach((detail) => {
           const hasSubject = detail.subjectTeachers?.some(
             (st) =>
               (typeof st.subjectId === "object"
@@ -305,7 +305,7 @@ export const getAllSubjects = async (req, res) => {
       const usedIn = [];
 
       classes.forEach((cls) => {
-        cls.details.forEach((detail) => {
+        (cls.details || []).forEach((detail) => {
           const hasSubject = detail.subjectTeachers?.some(
             (st) =>
               (typeof st.subjectId === "object"

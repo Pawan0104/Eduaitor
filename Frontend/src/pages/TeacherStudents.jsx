@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { sortClassesByName } from "../utils/sortClasses";
 import axios from "axios";
-import { FaArrowLeft, FaEye } from "react-icons/fa";
+import { FaArrowLeft, FaEdit, FaEye, FaTrash } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
+import { useAuth } from "../context/AuthContext";
+import { canModuleAction } from "../utils/submodulePermissions";
 import MessageButton from "../components/MessageButton";
 import UserAvatar from "../components/UserAvatar";
 import Pagination from "../components/Pagination";
@@ -14,6 +16,10 @@ const CATEGORY_OPTIONS = ["General", "OBC", "SC", "ST", "Minority"];
 
 const TeacherStudents = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const canView = canModuleAction(user, "students", "view");
+  const canEdit = canModuleAction(user, "students", "edit");
+  const canDelete = canModuleAction(user, "students", "delete");
   const [students, setStudents] = useState([]);
   const [assignedClasses, setAssignedClasses] = useState([]);
   const [selectedClass, setSelectedClass] = useState("");
@@ -78,6 +84,20 @@ const TeacherStudents = () => {
     setFilterGender("");
     setFilterCategory("");
     setPage(1);
+  };
+
+  const handleDeleteStudent = async (student) => {
+    const label = `${student.firstName || ""} ${student.lastName || ""}`.trim() || "this student";
+    if (!window.confirm(`Delete ${label}? This action cannot be undone.`)) return;
+    try {
+      await axios.delete(`${API}/students/${student._id}`, {
+        withCredentials: true,
+      });
+      toast.success("Student deleted successfully");
+      fetchStudents(page, limit);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to delete student");
+    }
   };
 
   const filteredStudents = students;
@@ -272,14 +292,36 @@ const TeacherStudents = () => {
                           iconOnly={true}
                           className="!bg-[rgb(var(--primary))]/10 !text-[rgb(var(--primary))] hover:!bg-[rgb(var(--primary))]/20 !rounded-md !p-2"
                         />
-                        <button
-                          onClick={() => navigate(`/teacher/student-view/${student._id}`)}
-                          className="bg-[rgb(var(--primary))]/10 text-[rgb(var(--primary))] p-2 rounded-md
-                            hover:bg-[rgb(var(--primary))]/20 transition-colors"
-                          title="View Student"
-                        >
-                          <FaEye />
-                        </button>
+                        {canView && (
+                          <button
+                            onClick={() => navigate(`/teacher/student-view/${student._id}`)}
+                            className="bg-[rgb(var(--primary))]/10 text-[rgb(var(--primary))] p-2 rounded-md
+                              hover:bg-[rgb(var(--primary))]/20 transition-colors"
+                            title="View Student"
+                          >
+                            <FaEye />
+                          </button>
+                        )}
+                        {canEdit && (
+                          <button
+                            onClick={() => navigate(`/teacher/student-manage/${student._id}`)}
+                            className="bg-amber-50 text-amber-600 p-2 rounded-md
+                              hover:bg-amber-100 transition-colors"
+                            title="Edit Student"
+                          >
+                            <FaEdit />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            onClick={() => handleDeleteStudent(student)}
+                            className="bg-red-50 text-red-600 p-2 rounded-md
+                              hover:bg-red-100 transition-colors"
+                            title="Delete Student"
+                          >
+                            <FaTrash />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

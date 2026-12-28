@@ -371,11 +371,12 @@ export const submitBlogForApproval = async (req, res) => {
         .json({ success: false, message: "Class not found" });
 
     // find the detail row matching student's sectionId (or first detail if no section)
+    const classDetails = cls.details || [];
     const detail = student.sectionId
-      ? cls.details.find(
+      ? classDetails.find(
           (d) => d.sectionId?.toString() === student.sectionId.toString(),
         )
-      : cls.details[0];
+      : classDetails[0];
 
     const classTeacherId = detail?.teacherId || null;
 

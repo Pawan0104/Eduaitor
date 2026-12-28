@@ -111,6 +111,11 @@ const ParentLeaveRequest = () => {
 
   useEffect(() => {
     fetchRequests();
+    // Refresh when returning to the tab so approvals made by admin/teacher
+    // in another session are reflected immediately.
+    const onFocus = () => fetchRequests();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [filterStatus]);
 
   /* ── RESET FORM ─────────────────────────────────── */

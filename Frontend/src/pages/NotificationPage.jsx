@@ -455,6 +455,7 @@ import axios from "axios";
 import { toast } from "react-toastify";
 import CreateNotification from "../components/CreateNotification.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
+import { getNotificationLink } from "../utils/notificationLink.js";
 
 const TYPE_COLORS = {
   general:    { bg: "bg-slate-100",   text: "text-slate-600"   },
@@ -476,36 +477,8 @@ const formatDate = (dateString) => {
   });
 };
 
-export const taskLinkFor = (notificationType, user) => {
-  if (!notificationType) return null;
-  const base =
-    user?.role === "teacher_admin"
-      ? "/teacher"
-      : user?.role === "staff_admin"
-        ? "/staff"
-        : user?.role === "student_admin"
-          ? user?.loginAs === "parent"
-            ? "/parent"
-            : "/student"
-          : null;
-  if (!base) return null;
-  switch (notificationType) {
-    case "assignment":
-    case "daily_learning":
-      return base === "/staff" ? "/staff/assignments" : `${base}/assignment`;
-    case "fee":
-      return base === "/parent" ? "/parent/fees" : null;
-    case "exam":
-    case "result":
-      return base === "/parent" || base === "/student" ? `${base}/exam-result` : null;
-    case "diary":
-      return base === "/student" || base === "/parent"
-        ? `${base}/diary`
-        : null;
-    default:
-      return null;
-  }
-};
+export const taskLinkFor = (notificationType, user, notif) =>
+  getNotificationLink(notif || { notificationType }, user);
 
 // Extract a clean filename for display when attachment.name is missing
 const getFileName = (att) => {
@@ -950,19 +923,14 @@ useEffect(() => {
               </h1>
 
               {(() => {
-                const link = taskLinkFor(selectedNotif.notificationType, user);
+                const link = taskLinkFor(selectedNotif.notificationType, user, selectedNotif);
                 if (!link) return null;
                 return (
                   <button
                     onClick={() => navigate(link)}
                     className="inline-flex items-center gap-1.5 text-sm font-semibold text-white bg-[rgb(var(--primary))] px-4 py-2 rounded-xl mb-4 hover:opacity-90 transition active:scale-95"
                   >
-                    Open{" "}
-                    {selectedNotif.notificationType === "daily_learning" ||
-                    selectedNotif.notificationType === "assignment"
-                      ? "Assignment"
-                      : "Page"}
-                    →
+                    Open Page →
                   </button>
                 );
               })()}

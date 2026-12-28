@@ -35,7 +35,10 @@ export const SUB_MODULES = [
 
   // â”€â”€ Students â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   { id: "students.all", label: "All Students", module: "students", routes: ["/school/students", "/teacher/students", "/staff/students"], api: ["/students/*"] },
-  { id: "students.add", label: "Add Student", module: "students", routes: ["/school/student-manage", "/school/student-manage/:id", "/staff/student-manage", "/staff/student-manage/:id"], api: ["/students/*"] },
+  { id: "students.view", label: "Students · View", module: "students", routes: [], api: [] },
+  { id: "students.edit", label: "Students · Edit", module: "students", routes: ["/teacher/student-manage/:id"], api: [] },
+  { id: "students.delete", label: "Students · Delete", module: "students", routes: [], api: [] },
+  { id: "students.add", label: "Add Student", module: "students", routes: ["/school/student-manage", "/school/student-manage/:id", "/teacher/student-manage/:id", "/staff/student-manage", "/staff/student-manage/:id"], api: ["/students/*"] },
   { id: "students.bulkUpload", label: "Bulk Upload", module: "students", routes: ["/school/students/bulk-upload"], api: ["/students/bulk*"] },
   { id: "students.documents", label: "Student Documents (Legacy)", module: "documents", routes: ["/staff/documents"], api: ["/students/documents/*"] },
   { id: "students.certificates", label: "Certificates (Legacy)", module: "certificates", routes: [], api: [] },

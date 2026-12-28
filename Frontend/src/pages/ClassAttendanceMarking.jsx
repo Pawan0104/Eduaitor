@@ -8,7 +8,9 @@ import UserAvatar from "../components/UserAvatar";
 
 const API = import.meta.env.VITE_API_URL;
 
-const TODAY = new Date().toISOString().split("T")[0];
+const TODAY = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata",
+}).format(new Date());
 
 /* ─── Status config ─────────────────────────────────────────── */
 const STATUS = {
@@ -399,21 +401,24 @@ export default function ClassAttendanceMarking() {
                   </div>
                 </div>
 
-                {/* Date picker */}
+                {/* Date picker — locked to today for class teachers */}
                 <div>
                   <label className="block text-[10px] font-bold text-[rgb(var(--text))] uppercase tracking-widest mb-1.5">
                     Date
                   </label>
                   <input
                     type="date"
-                    className="w-full rounded-lg border border-slate-200 bg-[rgb(var(--surface))] text-[rgb(var(--text))]
-                      px-3 py-2.5 text-sm outline-none transition
-                      focus:border-[rgb(var(--border-strong))] focus:ring-2 focus:ring-[rgb(var(--border-strong))]/20
-                      cursor-pointer"
-                    value={selDate}
+                    className="w-full rounded-lg border border-slate-200 bg-[rgb(var(--bg))] text-[rgb(var(--text))]
+                      px-3 py-2.5 text-sm outline-none transition opacity-80 cursor-not-allowed"
+                    value={TODAY}
+                    min={TODAY}
                     max={TODAY}
-                    onChange={(e) => setSelDate(e.target.value)}
+                    readOnly
+                    onChange={() => setSelDate(TODAY)}
                   />
+                  <p className="mt-1 text-[10px] text-[rgb(var(--text-muted))]">
+                    Class teachers can only mark/update today&apos;s attendance.
+                  </p>
                 </div>
               </div>
 

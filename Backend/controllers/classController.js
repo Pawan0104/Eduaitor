@@ -3,6 +3,9 @@ import Class from "../models/class.js";
 import Teacher from "../models/teacher.js";
 import Student from "../models/student.js";
 import Stream from "../models/stream.js";
+import Subject from "../models/subject.js";
+import Section from "../models/section.js";
+import { createNotificationHelper } from "./notificationController.js";
 import {
   autoCreateClassGroups,
   syncClassGroupsMembers,
@@ -175,7 +178,7 @@ const findRoomConflict = async (schoolId, rooms, excludeClassId = null) => {
   if (!conflicted) return null;
 
   for (const room of trimmed) {
-    const hit = conflicted.details.find(
+    const hit = (conflicted.details || []).find(
       (d) =>
         String(d.roomNumber || "").trim().toLowerCase() === room.toLowerCase(),
     );
@@ -578,7 +581,7 @@ export const getClassesFlat = async (req, res) => {
     const result = [];
 
     classes.forEach((cls) => {
-      cls.details.forEach((d) => {
+      (cls.details || []).forEach((d) => {
         result.push({
           _id: `${cls._id}_${d._id}`,
           displayName: d.sectionId
@@ -597,6 +600,36 @@ export const getClassesFlat = async (req, res) => {
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
+};
+
+/* ── Assignment helpers for teacher notifications ── */
+const collectAssignments = (details = []) => {
+  const byTeacher = new Map(); // teacherId -> Map(key -> { sectionId, subjectId, isClassTeacher })
+  const add = (teacherId, key, value) => {
+    if (!teacherId) return;
+    const tid = String(teacherId);
+    if (!byTeacher.has(tid)) byTeacher.set(tid, new Map());
+    byTeacher.get(tid).set(key, value);
+  };
+  for (const d of details || []) {
+    const sectionId = d.sectionId ? String(d.sectionId) : "";
+    if (d.teacherId) {
+      add(d.teacherId, `${sectionId}|classTeacher`, {
+        sectionId,
+        subjectId: "",
+        isClassTeacher: true,
+      });
+    }
+    for (const st of d.subjectTeachers || []) {
+      if (!st.teacherId || !st.subjectId) continue;
+      add(st.teacherId, `${sectionId}|subject|${st.subjectId}`, {
+        sectionId,
+        subjectId: String(st.subjectId),
+        isClassTeacher: false,
+      });
+    }
+  }
+  return byTeacher;
 };
 
 /* ── UPDATE CLASS ── */
@@ -674,6 +707,11 @@ export const updateClass = async (req, res) => {
 
     const sanitized = sanitizeDetails(details);
 
+    // Snapshot old vs new teaching assignments before saving so newly assigned
+    // teachers get notified and their subject profile stays in sync.
+    const oldAssignments = collectAssignments(cls.details || []);
+    const newAssignments = collectAssignments(sanitized);
+
     // 🔥 NEW TEACHERS
     const newTeacherIds = sanitized
       .flatMap((d) => [
@@ -739,6 +777,119 @@ export const updateClass = async (req, res) => {
       } catch (streamErr) {
         console.error("Stream sync failed for updated class:", streamErr);
       }
+    }
+
+    // Notify teachers about newly assigned / removed subjects or class-teacher roles.
+    try {
+      const subjectIds = new Set();
+      const sectionIds = new Set();
+      const collectNames = (map) => {
+        for (const teacherMap of map.values()) {
+          for (const item of teacherMap.values()) {
+            if (item.subjectId) subjectIds.add(item.subjectId);
+            if (item.sectionId) sectionIds.add(item.sectionId);
+          }
+        }
+      };
+      collectNames(oldAssignments);
+      collectNames(newAssignments);
+
+      const [subjectDocs, sectionDocs] = await Promise.all([
+        subjectIds.size
+          ? Subject.find({ _id: { $in: [...subjectIds] } }).select("name").lean()
+          : [],
+        sectionIds.size
+          ? Section.find({ _id: { $in: [...sectionIds] } }).select("name").lean()
+          : [],
+      ]);
+      const subjectMap = new Map(subjectDocs.map((s) => [String(s._id), s.name]));
+      const sectionMap = new Map(sectionDocs.map((s) => [String(s._id), s.name]));
+
+      const teacherIds = new Set([...oldAssignments.keys(), ...newAssignments.keys()]);
+      for (const teacherId of teacherIds) {
+        const oldMap = oldAssignments.get(teacherId) || new Map();
+        const newMap = newAssignments.get(teacherId) || new Map();
+
+        const added = [...newMap.entries()].filter(([k]) => !oldMap.has(k)).map(([, v]) => v);
+        const removed = [...oldMap.entries()].filter(([k]) => !newMap.has(k)).map(([, v]) => v);
+
+        const fmt = (v) => {
+          const sec = sectionMap.get(String(v.sectionId));
+          const label = v.isClassTeacher
+            ? "Class Teacher"
+            : subjectMap.get(String(v.subjectId)) || "Subject";
+          return sec ? `${label} (${sec})` : label;
+        };
+
+        // Keep Teacher.subjects aligned with class subject assignments.
+        const addedSubjectIds = added.filter((v) => !v.isClassTeacher && v.subjectId).map((v) => v.subjectId);
+        if (addedSubjectIds.length) {
+          await Teacher.updateOne(
+            { _id: teacherId, schoolId },
+            { $addToSet: { subjects: { $each: addedSubjectIds } } },
+          );
+        }
+        for (const v of removed) {
+          if (v.isClassTeacher || !v.subjectId) continue;
+          const stillAssigned = await Class.exists({
+            schoolId,
+            details: {
+              $elemMatch: {
+                subjectTeachers: {
+                  $elemMatch: { teacherId, subjectId: v.subjectId },
+                },
+              },
+            },
+          });
+          if (!stillAssigned) {
+            await Teacher.updateOne(
+              { _id: teacherId, schoolId },
+              { $pull: { subjects: v.subjectId } },
+            );
+          }
+        }
+
+        try {
+          if (added.length) {
+            await createNotificationHelper({
+              title: "Subject Assigned",
+              message: `You have been assigned to ${cls.name}: ${added.map(fmt).join(", ")}.`,
+              notificationType: "general",
+              createdBy: req.user?._id || null,
+              schoolId,
+              targets: [{ type: "teacher", teacherId }],
+              systemKey: `class-assign:${cls._id}:${teacherId}:${Date.now()}`,
+              link: "/teacher/class",
+              payloadExtras: {
+                classId: cls._id,
+                className: cls.name,
+                assignments: added,
+              },
+            });
+          }
+          if (removed.length) {
+            await createNotificationHelper({
+              title: "Teaching Assignment Removed",
+              message: `Your assignment was removed from ${cls.name}: ${removed.map(fmt).join(", ")}.`,
+              notificationType: "general",
+              createdBy: req.user?._id || null,
+              schoolId,
+              targets: [{ type: "teacher", teacherId }],
+              systemKey: `class-unassign:${cls._id}:${teacherId}:${Date.now()}`,
+              link: "/teacher/class",
+              payloadExtras: {
+                classId: cls._id,
+                className: cls.name,
+                assignments: removed,
+              },
+            });
+          }
+        } catch (notifErr) {
+          console.warn("Class assignment notification skipped:", notifErr?.message || notifErr);
+        }
+      }
+    } catch (syncErr) {
+      console.warn("Class assignment teacher sync skipped:", syncErr?.message || syncErr);
     }
 
     const populated = await Class.findById(cls._id)

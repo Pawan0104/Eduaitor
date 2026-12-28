@@ -6,6 +6,27 @@ import Class from "../models/class.js";
 import Subject from "../models/subject.js";
 import { createNotificationHelper } from "./notificationController.js";
 
+/* ─── Helper: today check (IST) ── */
+function todayKeyIST() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(
+    new Date(),
+  );
+}
+
+function isTodayIST(dateStr) {
+  const raw = String(dateStr || "").trim();
+  const m = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+  const key = m
+    ? m[1]
+    : (() => {
+        const d = new Date(raw);
+        return Number.isNaN(d.getTime())
+          ? ""
+          : new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(d);
+      })();
+  return Boolean(key) && key === todayKeyIST();
+}
+
 /* ─── Helper: derive month/year/academicYear from a date string ── */
 function getDateMeta(dateStr) {
   const d = new Date(dateStr);
@@ -104,7 +125,12 @@ export const getStudentsByClassAndSection = async (req, res) => {
         .status(400)
         .json({ success: false, message: "Invalid classId or sectionId" });
     }
-    const students = await Student.find({ classId, sectionId, schoolId })
+    const students = await Student.find({
+      classId,
+      sectionId,
+      schoolId,
+      isActive: { $ne: false },
+    })
       .select("firstName lastName rollNo documents.studentPhoto")
       .sort({ rollNo: 1 });
 
@@ -208,6 +234,13 @@ export const saveAttendance = async (req, res) => {
   const { classId, sectionId, subjectId, date, records } = req.body;
   const schoolId = req.user.school_id;
 
+  if (role === "teacher_admin" && !isTodayIST(date)) {
+    return res.status(403).json({
+      success: false,
+      message: "Teachers can only mark attendance for today. Only the School Admin can mark back-dated attendance.",
+    });
+  }
+
   if (
     !classId ||
     !sectionId ||
@@ -280,10 +313,25 @@ export const saveAttendance = async (req, res) => {
       eventType: "ATTENDANCE.ABSENT_MARKED",
       createdBy: req.user._id,
       schoolId,
-      targets: [{ type: "student", studentId: s.studentId, classId, sectionId }],
+      targets: [{ type: "student", studentId: s.studentId }],
       systemKey: `attendance:${s._id}:Absent`,
       payloadExtras: { studentId: s.studentId, classId, date },
     });
+    try {
+      await (await import("../models/notification.js")).default.create({
+        title: "Absent Alert",
+        message: "You were marked absent today. Please check with your school if this is incorrect.",
+        notificationType: "attendance",
+        createdBy: req.user._id,
+        targets: [{ type: "student", studentId: s.studentId, schoolId }],
+        status: "sent",
+        systemKey: `attendance-inbox:${s._id}:Absent`,
+        link:
+          req.user?.loginAs === "parent"
+            ? "/parent/attendance"
+            : "/student/attendance",
+      });
+    } catch (e) {}
   }
 }
 
@@ -323,8 +371,23 @@ export const saveAttendance = async (req, res) => {
    - If not (new student added after initial save) → upsert by studentId+date+subjectId
    ══════════════════════════════════════════════════════════════ */
 export const updateAttendance = async (req, res) => {
+  const role = req.user?.role;
+  if (!["teacher_admin", "school_admin"].includes(role)) {
+    return res.status(403).json({
+      success: false,
+      message: "Access denied — only teachers or school admin can update attendance",
+    });
+  }
+
   const { classId, sectionId, subjectId, date, records } = req.body;
   const schoolId = req.user.school_id;
+
+  if (role === "teacher_admin" && !isTodayIST(date)) {
+    return res.status(403).json({
+      success: false,
+      message: "Teachers can only update today's attendance. Only the School Admin can edit back-dated attendance.",
+    });
+  }
 
   if (
     !classId ||
@@ -529,7 +592,10 @@ export const getParentAttendanceReport = async (req, res) => {
  
       const studentId = parentDoc.children?.[0]; // single child; loop if multi-child
  
-      const student = await Student.findById(req.user.student_id)
+      const student = await Student.findOne({
+        _id: req.user.student_id,
+        schoolId: req.user.school_id,
+      })
         .populate("classId",   "name")
         .populate("sectionId", "name")
         .lean();
@@ -568,20 +634,27 @@ export const getParentAttendanceReport = async (req, res) => {
 
   export const getparentReport = async (req, res) => {
      try {
-      const { studentId, month, year, subjectId } = req.query;
- 
-      if (!studentId || !month || !year) {
+      const { studentId: requestedStudentId, month, year, subjectId } = req.query;
+
+      if (!requestedStudentId || !month || !year) {
         return res.status(400).json({ message: "studentId, month, and year are required" });
       }
- 
-      /* ── Optional: verify the logged-in parent owns this student ── */
-      // const parent = req.user;            // set by protect middleware
-      // if (!parent.children.includes(studentId)) {
-      //   return res.status(403).json({ message: "Access denied" });
-      // }
- 
+
+      // Parents/students may only read their own linked student's attendance.
+      const studentId =
+        req.user?.role === "student_admin"
+          ? req.user.student_id
+          : requestedStudentId;
+      if (
+        req.user?.role === "student_admin" &&
+        String(requestedStudentId) !== String(req.user.student_id)
+      ) {
+        return res.status(403).json({ message: "Access denied" });
+      }
+
       const filter = {
         studentId,
+        schoolId: req.user.school_id,
         month:  Number(month),
         year:   Number(year),
       };

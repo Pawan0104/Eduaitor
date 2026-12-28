@@ -448,6 +448,61 @@ export const submitClassTestMarks = async (req, res) => {
   }
 };
 
+/* ── STUDENT/PARENT: own published class test results ── */
+export const getStudentClassTestResults = async (req, res) => {
+  try {
+    if (req.user?.role !== "student_admin") {
+      return res.status(403).json({ message: "Access denied" });
+    }
+    const schoolId = req.user?.school_id;
+    const studentId = req.user?.student_id;
+    if (!schoolId || !studentId) {
+      return res.status(400).json({ message: "School/student not identified" });
+    }
+
+    const student = await Student.findOne({ _id: studentId, schoolId })
+      .select("classId sectionId")
+      .lean();
+    if (!student) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+
+    const tests = await ClassTest.find({
+      schoolId,
+      className: student.classId,
+      $or: [{ sectionId: null }, { sectionId: student.sectionId }],
+      "results.studentId": student._id,
+    })
+      .populate("subject", "name")
+      .sort({ testDate: -1 })
+      .lean();
+
+    const data = tests.map((t) => {
+      const r = (t.results || []).find(
+        (x) => String(x.studentId) === String(student._id),
+      );
+      return {
+        testId: t._id,
+        title: t.title || `${t.subject?.name || "Subject"} Class Test`,
+        subjectId: t.subject?._id || t.subject,
+        subjectName: t.subject?.name || "Subject",
+        testDate: t.testDate,
+        totalMarks: t.totalMarks,
+        passingMarks: t.passingMarks,
+        attendanceStatus: r?.attendanceStatus || "Present",
+        marksObtained: r?.marksObtained ?? null,
+        percentage: r?.percentage ?? null,
+        grade: r?.grade ?? null,
+      };
+    });
+
+    return res.json({ success: true, data });
+  } catch (error) {
+    console.error("getStudentClassTestResults Error:", error);
+    return res.status(500).json({ message: "Failed to load class test results" });
+  }
+};
+
 /* ── UPCOMING TESTS FOR A CLASS (used by timetable integration) ── */
 export const getUpcomingClassTests = async (schoolId, classId) => {
   const now = new Date();

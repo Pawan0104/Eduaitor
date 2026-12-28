@@ -169,9 +169,15 @@ export const lateFeeFor = (installment, asOf = new Date()) => {
   const overdueDays = Math.floor(overdueMs / DAY_MS);
   const value = Number(installment.lateFeeValue) || 0;
   const base = Number(installment.amountPaise || 0);
+  let multiplier = 1;
+  const repeat = installment.lateFeeRepeatFrequency || "none";
+  if (repeat === "daily") multiplier = overdueDays;
+  else if (repeat === "weekly") multiplier = Math.ceil(overdueDays / 7);
+  else if (repeat === "monthly") multiplier = Math.ceil(overdueDays / 30);
+  
   let fee = 0;
-  if (installment.lateFeeType === "fixed") fee = value;
-  else if (installment.lateFeeType === "percent") fee = Math.round((base * value) / 100);
+  if (installment.lateFeeType === "fixed") fee = value * multiplier;
+  else if (installment.lateFeeType === "percent") fee = Math.round((base * value) / 100) * multiplier;
   else if (installment.lateFeeType === "per_day") fee = value * overdueDays;
   if (Number(installment.lateFeeMaxPaise) > 0) {
     fee = Math.min(fee, Number(installment.lateFeeMaxPaise));
@@ -436,6 +442,12 @@ const normalizeLines = async (schoolId, lines) => {
       lateFeeType: allowed(line.lateFeeType, ["none", "fixed", "percent", "per_day"], "late fee type", "none"),
       lateFeeValue: Math.max(0, Number(line.lateFeeValue) || 0),
       lateFeeMaxPaise: Math.max(0, Number(line.lateFeeMaxPaise) || 0),
+      lateFeeRepeatFrequency: allowed(
+        line.lateFeeRepeatFrequency,
+        ["none", "daily", "weekly", "monthly"],
+        "late fee repeat frequency",
+        "none",
+      ),
     };
   });
   const totalPaise = normalized.reduce((sum, line) => sum + line.amountPaise, 0);
@@ -782,6 +794,7 @@ export async function assignStudents(req, body = {}) {
             lateFeeType: line.lateFeeType,
             lateFeeValue: line.lateFeeValue,
             lateFeeMaxPaise: line.lateFeeMaxPaise,
+            lateFeeRepeatFrequency: line.lateFeeRepeatFrequency || "none",
             amountPaise: amount,
             status: "pending",
           });

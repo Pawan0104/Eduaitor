@@ -235,6 +235,7 @@ import messageSingalRoute from "./routes/messageSingalRoute.js";
 import { authMiddleware } from "./auth/auth.js";
 import { startNotificationCron } from "./cron/notificationCron.js";
 import { startEventReminderCron } from "./cron/eventReminderCron.js";
+import { startHomeworkReminderCron } from "./cron/homeworkReminderCron.js";
 import { startMarketingScheduler, startDailyAutopilotCron } from "./cron/marketingScheduler.js";
 import marketingPostRoutes from "./routes/marketingPostRoute.js";
 import marketingAccountRoutes from "./routes/marketingAccountRoute.js";
@@ -245,6 +246,7 @@ import questionBankRoute from "./routes/questionBankRoute.js";
 import errorHandler from "./middlewares/errorHandler.js";
 startNotificationCron();
 startEventReminderCron();
+startHomeworkReminderCron();
 startMarketingScheduler();
 startDailyAutopilotCron();
 app.get("/api/auth/me", authMiddleware, async (req, res) => {
@@ -311,13 +313,13 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
     /* ---------- TEACHER ADMIN ---------- */
     if (req.user.role === "teacher_admin") {
       const teacherMember = await Teacher.findById(req.user.teacher_id)
-        .select("permissions submodulePermissions status customRoleId photo firstTimeLogin fullName email")
+        .select("permissions submodulePermissions status customRoleId photo firstTimeLogin fullName email phone qualification department designation")
         .populate("customRoleId", "name");
 
-      if (!teacherMember) {
+      if (!teacherMember || teacherMember.status === "Inactive") {
         return res.status(403).json({
           success: false,
-          message: "Teacher account not found.",
+          message: "Teacher account inactive or not found.",
         });
       }
 
@@ -341,6 +343,10 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
           customRoleName: teacherMember.customRoleId?.name || null,
           permissions: teacherMember.permissions || [],
           submodulePermissions: teacherMember.submodulePermissions || [],
+          phone: teacherMember.phone || "",
+          qualification: teacherMember.qualification || "",
+          department: teacherMember.department || "",
+          designation: teacherMember.designation || "",
           subscribed_modules,
           firstTimeLogin: teacherMember.firstTimeLogin ?? false,
         },
@@ -410,16 +416,20 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
       }
 
       const studentDoc = await Student.findById(req.user.student_id)
+        .setOptions({ skipSession: true })
         .populate("classId", "name className")
         .populate("sectionId", "name sectionName")
         .select(
-          "studentCredentials parentCredentials schoolId firstName lastName rollNo studentId classId sectionId documents.studentPhoto",
+          "studentCredentials parentCredentials schoolId firstName lastName rollNo studentId classId sectionId documents.studentPhoto isActive",
         );
 
-      if (!studentDoc) {
+      if (!studentDoc || studentDoc.isActive === false) {
         return res
-          .status(404)
-          .json({ success: false, message: "Student not found." });
+          .status(403)
+          .json({
+            success: false,
+            message: "Student account is inactive. Login access has been revoked.",
+          });
       }
 
       const creds =
