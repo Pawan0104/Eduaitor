@@ -1523,6 +1523,8 @@ if (form.staffRole === "other" && !form.staffRoleCustom.trim())
                   value={viewStaff.phone}/>
                 <ViewField icon={<FaIdBadge/>} label="Username"
                   value={viewStaff.username}/>
+                <ViewField icon={<FaKey/>} label="Password (initial)"
+                  value={viewStaff.temp_password}/>
                 <ViewField icon={<FaUserTie/>} label="Employment"
                   value={viewStaff.employmentType}/>
                 <ViewField icon={<FaCalendarAlt/>} label="Joining Date"

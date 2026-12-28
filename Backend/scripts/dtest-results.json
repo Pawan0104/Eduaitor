@@ -1,0 +1,325 @@
+{
+  "generatedAt": "2026-12-28T08:07:13.542Z",
+  "results": [
+    {
+      "id": "D-01",
+      "role": "All 3",
+      "area": "Authentication",
+      "testCase": "Three simultaneous authenticated sessions (school admin, teacher, parent)",
+      "steps": "Login school admin, teacher and parent; keep all 3 tokens; call /auth/me for each in parallel.",
+      "expected": "All three return 200 with correct role and active session.",
+      "actual": "admin=200/school_admin Eduaitor International School; teacher=200/teacher_admin Physics Teacher 1; parent=200/student_admin/parent Sonu  Shrivastav (Eduaitor International School)",
+      "status": "PASS",
+      "fix": ""
+    },
+    {
+      "id": "D-02",
+      "role": "School Admin → Teacher",
+      "area": "Teacher Management",
+      "testCase": "Admin updates teacher profile; teacher is notified and profile reflects the change",
+      "steps": "Admin PUT /api/teachers/:id (qualification); teacher GET /api/auth/me and /notifications/topbar.",
+      "expected": "Update 200, teacher profile (/auth/me) reflects new qualification, teacher notification includes 'Qualification'.",
+      "actual": "update=200; qualification=QA D-Test Qualification 1798445177115; notificationFound=true",
+      "status": "FIXED",
+      "fix": "Broadened updateTeacher changed-field detection and fixed false assigned-class diff. File: Backend/controllers/teacherController.js"
+    },
+    {
+      "id": "D-03",
+      "role": "School Admin → Teacher",
+      "area": "Classes & Academic Setup",
+      "testCase": "Admin assigns a subject to a teacher; teacher gets notification and sees it in My Classes / teacher profile",
+      "steps": "Admin PUT /api/classes/update/6b239281127aa16ea5834063 adds Library to Grade 2 - Tulip for Physics Teacher 1; teacher checks notifications and /classes/teacher/my-classes.",
+      "expected": "Class update 200; teacher notification 'Subject Assigned' mentions Library; My Classes returns Grade 2 - Tulip with Library for the teacher.",
+      "actual": "update=200; notificationFound=true; myClassesHasLibrary=true",
+      "status": "FIXED",
+      "fix": "Added teacher notifications + Teacher.subjects sync on subject assignment/removal in Backend/controllers/classController.js; added Teaching Profile block in Frontend/src/components/ProfileSheet.jsx."
+    },
+    {
+      "id": "D-04",
+      "role": "School Admin → Teacher",
+      "area": "Classes & Academic Setup",
+      "testCase": "Admin removes a subject from a teacher; teacher is notified and subject disappears from My Classes",
+      "steps": "Admin PUT /api/classes/update/6b239281127aa16ea5834063 restores original details (removes Library); teacher checks notifications and My Classes.",
+      "expected": "Restore 200; notification 'Teaching Assignment Removed' mentions Library; My Classes no longer lists Library for the teacher.",
+      "actual": "restore=200; removedNotification=true; stillShowsLibrary=false",
+      "status": "FIXED",
+      "fix": "Same classController notification block added for removals; Teacher.subjects is pulled only when no other class assigns that subject."
+    },
+    {
+      "id": "D-05",
+      "role": "School Admin → Teacher & Parent",
+      "area": "Notifications",
+      "testCase": "Admin sends a notification to all; both teacher and parent receive it",
+      "steps": "Admin POST /api/notifications with target [{type:'all'}]; teacher and parent GET /api/notifications/topbar.",
+      "expected": "Notification created (201); both topbars contain 'D-Test Admin Broadcast'.",
+      "actual": "create=201; teacherReceived=true; parentReceived=true",
+      "status": "PASS",
+      "fix": ""
+    },
+    {
+      "id": "D-06",
+      "role": "Teacher → School Admin → Teacher",
+      "area": "Leave Management",
+      "testCase": "Teacher applies for leave, admin sees it in Leave Management Applications, admin rejects it; teacher sees rejected status, notification and restored balance",
+      "steps": "Teacher POST /staff-leave/me/apply; admin GET /staff-leave/manage?status=pending; admin PATCH /staff-leave/manage/:id/action rejected; teacher GET /staff-leave/me + topbar.",
+      "expected": "Apply 201; request in admin pending list; reject 200; teacher status rejected; teacher notification received; CL balance restored.",
+      "actual": "apply=201; adminSeesRequest=true; balanceAfterApply=6; reject=200; teacherStatus=rejected; teacherNotified=true; balanceAfterReject=8",
+      "status": "PASS",
+      "fix": ""
+    },
+    {
+      "id": "D-07",
+      "role": "Teacher → School Admin → Teacher",
+      "area": "Leave Management",
+      "testCase": "Teacher applies for leave and admin approves it; teacher sees approved status and notification",
+      "steps": "Teacher POST /staff-leave/me/apply; admin PATCH /staff-leave/manage/:id/action approved; teacher GET /staff-leave/me + topbar.",
+      "expected": "Apply 201; approve 200; teacher status approved; teacher receives 'Staff leave approved'.",
+      "actual": "apply=201; approve=200; teacherStatus=approved; teacherNotified=true",
+      "status": "PASS",
+      "fix": ""
+    },
+    {
+      "id": "D-08",
+      "role": "Teacher → School Admin → Teacher",
+      "area": "Attendance",
+      "testCase": "Teacher submits self-attendance request; admin sees it, approves it; attendance is recorded and teacher is notified",
+      "steps": "Teacher POST /staff-attendance/me/punch (OutCampus); admin GET /staff-attendance/requests?status=pending; admin PATCH .../action approve; teacher GET /staff-attendance/me/today + topbar.",
+      "expected": "Request pending; admin sees it; approval creates attendance record Present; teacher gets 'Attendance Approved'.",
+      "actual": "punch=201/pending; adminFoundPending=true; approve=200; teacherToday=Present; teacherNotified=true",
+      "status": "PASS",
+      "fix": ""
+    },
+    {
+      "id": "D-09",
+      "role": "Teacher → Parent",
+      "area": "Diary & Homework",
+      "testCase": "Teacher adds classwork and homework in School Diary; parent receives notification and entries appear in parent diary",
+      "steps": "Teacher POST /diary (classwork, homework with dueDate) for Grade 2 - Tulip / Physics; parent GET /diary/parent/:studentId and topbar.",
+      "expected": "Both entries saved; parent diary contains both; parent gets Classwork and Homework notifications.",
+      "actual": "saved=2; parentEntries=26; parentHasClasswork=true; parentHasHomework=true; parentNotifClasswork=true; parentNotifHomework=true",
+      "status": "PASS",
+      "fix": ""
+    },
+    {
+      "id": "D-10",
+      "role": "Teacher → Parent",
+      "area": "Assignments",
+      "testCase": "Teacher creates and publishes an assignment; parent sees it in assignments and gets notification",
+      "steps": "Teacher POST /assignment/create then PATCH /assignment/publish/:id for Grade 2 - Tulip / Physics (temporary chapter); parent GET /assignment/student/list + topbar.",
+      "expected": "Assignment created (201) and published (200); parent list contains it; parent notification mentions the title.",
+      "actual": "create=201; publish=200; parentListFound=true; parentNotified=true",
+      "status": "FIXED",
+      "fix": "Moved assignment notification from draft creation to publish action in Backend/controllers/assignmentController.js so parents are notified only when the assignment is actually visible."
+    },
+    {
+      "id": "D-11",
+      "role": "Teacher → Parent",
+      "area": "Exams & Results",
+      "testCase": "Teacher uploads class test marks; parent receives notification and can find the class test result",
+      "steps": "Teacher POST /classtest/create + POST /classtest/:id/submit; parent GET /classtest/student/results + topbar.",
+      "expected": "Class test created; marks saved; parent result endpoint returns 16/20, 80%; parent notification received.",
+      "actual": "create=201; submit=200; parentResult={\"marks\":16,\"percentage\":80,\"grade\":\"A\"}; parentNotified=true",
+      "status": "FIXED",
+      "fix": "Added GET /api/classtest/student/results (Backend/controllers/classTestController.js, routes/classTestRoute.js) and Class Test Results section in Frontend/src/pages/ParentResultView.jsx."
+    },
+    {
+      "id": "D-12",
+      "role": "Parent → School Admin → Parent",
+      "area": "Leave Management",
+      "testCase": "Parent applies for student leave, admin approves it; parent sees approved status and notification",
+      "steps": "Parent POST /leave-request; admin GET /leave-request/manage + PATCH /leave-request/:id/action approved; parent GET /leave-request/my + topbar.",
+      "expected": "Request appears for admin; approval 200; parent sees approved; parent gets 'Leave Request Approved'.",
+      "actual": "create=201; adminSees=true; approve=200; parentStatus=approved; parentNotified=true",
+      "status": "PASS",
+      "fix": ""
+    },
+    {
+      "id": "D-13",
+      "role": "School Admin → Parent",
+      "area": "Student Management",
+      "testCase": "Admin updates student data; parent is notified and sees the updated value",
+      "steps": "Admin PUT /students/:id {placeOfBirth}; parent GET /students/:id + topbar.",
+      "expected": "Update 200; parent sees new value; parent notification mentions Place Of Birth.",
+      "actual": "update=200; parentSees=QA D-Test Place; parentNotified=true",
+      "status": "FIXED",
+      "fix": "Added broad student field diff + 'Student Data is updated' notification in Backend/controllers/studentController.js and fixed class/section comparison."
+    },
+    {
+      "id": "D-14",
+      "role": "School Admin → Parent",
+      "area": "Certificates & Documents",
+      "testCase": "Admin issues a certificate; parent sees it in Certificates and gets notification",
+      "steps": "Admin POST /certificates/issue; parent GET /certificates/my + topbar.",
+      "expected": "Issue 201; parent certificate list contains QA-DTEST-001; parent notification 'Certificate Issued' received.",
+      "actual": "issue=201; parentSees=true; parentNotified=true",
+      "status": "FIXED",
+      "fix": "Added IssuedCertificate model, /certificates/issue, /certificates/issued and /certificates/my; added parent Certificates page/menu (Frontend/src/pages/ParentCertificates.jsx)."
+    },
+    {
+      "id": "D-15",
+      "role": "School Admin → Parent",
+      "area": "House Management",
+      "testCase": "Admin assigns a house to a student; parent can see the house and receives notification",
+      "steps": "Admin POST /house/assign; parent GET /students/:id + /parent/house page + topbar.",
+      "expected": "Assign 200; parent student data contains house; parent receives 'House Allocated'.",
+      "actual": "assign=200; parentHouse=Red House; parentNotified=true",
+      "status": "FIXED",
+      "fix": "Populated houseId in getStudent + added ParentHouse page/route/menu and house assignment notification (Backend/controllers/houseController.js, studentController.js, Frontend/src/pages/ParentHouse.jsx)."
+    },
+    {
+      "id": "D-16",
+      "role": "Parent",
+      "area": "Portals & Parent Data",
+      "testCase": "Parent sees store products, own groups, and is denied another student's diary",
+      "steps": "Parent GET /commerce/parent/products, /groups/my-groups, /diary/parent/<other id>.",
+      "expected": "Store returns products, groups returns parent's class groups, other student's diary is denied (403/404).",
+      "actual": "store=200/6; groups=200/4; otherDiary=403",
+      "status": "PASS",
+      "fix": ""
+    },
+    {
+      "id": "D-17",
+      "role": "School Admin",
+      "area": "Attendance",
+      "testCase": "School admin Staff Attendance page can read and persist day attendance through backend APIs",
+      "steps": "Admin GET /staff-attendance/day?date=2026-12-28 and /staff-attendance/meta; mark/edit flow is now wired to POST /save or PUT /update.",
+      "expected": "Both endpoints return 200 with arrays; saving goes through backend instead of browser localStorage only.",
+      "actual": "day=200/1 records; meta=200/19 staff",
+      "status": "FIXED",
+      "fix": "Wired StaffAttendanceReference marking/check-in to /staff-attendance/save and /update, added GET /staff-attendance/day, and removed localStorage-only marks init (Frontend/src/components/StaffAttendanceReference.jsx, Backend/controllers/staffAttendanceController.js, routes/staffAttendanceRoute.js)."
+    },
+    {
+      "id": "D-18",
+      "role": "School Admin",
+      "area": "Timetable",
+      "testCase": "Timetable bulk upload template is downloadable and pre-filled with real school data",
+      "steps": "Admin GET /timetable/bulk-upload/template.",
+      "expected": "200 XLSX template >1KB.",
+      "actual": "status=200; contentType=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; bytes=19025",
+      "status": "FIXED",
+      "fix": "Template generator now reads real class/section/subject/teacher and adds Instructions sheet (Backend/controllers/timetableBulkController.js); upload result kept visible (BulkTimetableUpload.jsx)."
+    },
+    {
+      "id": "D-19",
+      "role": "School Admin",
+      "area": "Exams & Results",
+      "testCase": "Admin can create an exam schedule (including a single-day exam)",
+      "steps": "Admin POST /exam-schedule/create with startDate=endDate=2027-01-15.",
+      "expected": "Schedule created (201) instead of date validation failure.",
+      "actual": "create=201 ",
+      "status": "FIXED",
+      "fix": "Fixed parseDate(undefined) returning Invalid Date in Backend/utils/examScheduling.js and allowed end date equal to start date in Backend/controllers/examSchedulerController.js."
+    },
+    {
+      "id": "D-20",
+      "role": "Teacher",
+      "area": "Attendance",
+      "testCase": "Teacher can load class/section list and view attendance report for a section they teach",
+      "steps": "Teacher GET /classes/flat and GET /class-attendance/report for Grade 2 - Tulip.",
+      "expected": "Both 200; flat class list non-empty; report returns daily/monthly structure.",
+      "actual": "flat=200/6; report=200/monthly",
+      "status": "FIXED",
+      "fix": "Fixed .details crash in getClassesFlat (Backend/controllers/classController.js); allowed subject teachers read-only access to class attendance reports (classAttendanceController.js); report default tab changed to Class Attendance (AttendanceReportTeacher.jsx)."
+    }
+  ],
+  "evidence": {
+    "subjectAfterAssign": {
+      "notificationFound": true,
+      "myClassesHasLibrary": true,
+      "myClasses": [
+        {
+          "name": "Grade 10",
+          "sections": [
+            {
+              "section": "Tulip",
+              "subjects": [
+                "Physics",
+                "French",
+                "STEM"
+              ]
+            },
+            {
+              "section": "Orchid",
+              "subjects": [
+                "Physics",
+                "French",
+                "STEM"
+              ]
+            },
+            {
+              "section": "Daffodil",
+              "subjects": [
+                "Physics",
+                "French",
+                "STEM"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Grade 2",
+          "sections": [
+            {
+              "section": "Tulip",
+              "subjects": [
+                "STEM",
+                "Physics",
+                "French",
+                "Library"
+              ]
+            },
+            {
+              "section": "Orchid",
+              "subjects": [
+                "Physics",
+                "French"
+              ]
+            },
+            {
+              "section": "Daffodil",
+              "subjects": [
+                "Physics",
+                "French"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "teacherLeaveBefore": {
+      "balances": [
+        "Casual Leave:8",
+        "Medical / Sick Leave:10",
+        "Earned Leave:12",
+        "Official Board Duty Leave:10",
+        "Medical Leave:10"
+      ]
+    },
+    "teacherLeaveReject": {
+      "reqId": "6b32188c852a8c3a9b1d8f75",
+      "inAdmin": true,
+      "afterBal": 6,
+      "restoredBal": 8
+    },
+    "teacherLeaveApprove": {
+      "reqId": "6b321892852a8c3a9b1d8f82"
+    },
+    "diaryCreate_classwork": {
+      "status": 200,
+      "academicYear": "2026-27",
+      "id": "6b321899852a8c3a9b1d8fd1"
+    },
+    "diaryCreate_homework": {
+      "status": 200,
+      "academicYear": "2026-27",
+      "id": "6b32189a852a8c3a9b1d8fd8"
+    },
+    "assignmentCreate": {
+      "status": 201,
+      "publish": 200,
+      "id": "6b32189c852a8c3a9b1d904f",
+      "parentListFound": true,
+      "parentNotified": true
+    }
+  }
+}

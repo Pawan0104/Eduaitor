@@ -141,7 +141,7 @@ export const SUB_MODULES = [
   { id: "marketing.dashboard", label: "Marketing AI", module: "marketing", routes: ["/marketing", "/school/marketing", "/teacher/marketing", "/staff/marketing"], api: ["/marketing/*"] },
   { id: "marketing.accounts", label: "Marketing Accounts", module: "marketing", routes: ["/marketing/accounts", "/school/marketing/accounts", "/teacher/marketing/accounts", "/staff/marketing/accounts"], api: ["/marketing/accounts/*", "/marketing/oauth/*"] },
   { id: "marketing.workflow", label: "Marketing Workflow", module: "marketing", routes: ["/school/marketing/suggestions", "/school/marketing/create", "/school/marketing/approvals", "/teacher/marketing/suggestions", "/teacher/marketing/create", "/teacher/marketing/approvals", "/staff/marketing/suggestions", "/staff/marketing/create", "/staff/marketing/approvals", "/school/marketing/oauth/callback", "/teacher/marketing/oauth/callback", "/staff/marketing/oauth/callback"], api: ["/marketing/*"] },
-  { id: "house.allocation", label: "House Allocation", module: "house", routes: ["/school/house", "/staff/house"], api: ["/house/*"] },
+  { id: "house.allocation", label: "House Allocation", module: "house", routes: ["/school/house", "/staff/house", "/teacher/house"], api: ["/house/*"] },
 
   // â”€â”€ Staff, roles & access control â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   { id: "staff.management", label: "Staff Management", module: "staff", routes: ["/school/staff", "/staff/staff"], api: ["/staff/*"] },

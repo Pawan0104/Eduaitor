@@ -41,6 +41,32 @@ const fmtDate = (v) => {
   });
 };
 
+const toDayStart = (value) => {
+  if (!value) return null;
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [y, m, d] = value.split("-").map(Number);
+    return new Date(y, m - 1, d);
+  }
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+};
+
+const holidayLabel = (holiday) => {
+  const start = holiday.startDate
+    ? new Date(holiday.startDate).toLocaleDateString("en-IN", {
+        day: "2-digit", month: "short", year: "numeric",
+      })
+    : "";
+  const end = holiday.endDate
+    ? new Date(holiday.endDate).toLocaleDateString("en-IN", {
+        day: "2-digit", month: "short", year: "numeric",
+      })
+    : "";
+  const range = end && end !== start ? `${start} – ${end}` : start;
+  return `${holiday.title || "Holiday"}${range ? ` (${range})` : ""}`;
+};
+
 /* ══════════════════════════════════════════════════
    MAIN COMPONENT
 ══════════════════════════════════════════════════ */
@@ -64,6 +90,8 @@ const ParentLeaveRequest = () => {
   const [fromDate, setFromDate]         = useState("");
   const [toDate, setToDate]             = useState("");
   const [reason, setReason]             = useState("");
+  const [holidayConflicts, setHolidayConflicts] = useState([]);
+  const [checkingHolidays, setCheckingHolidays] = useState(false);
 
   // confirm cancel
   const [confirmModal, setConfirmModal] = useState(false);
@@ -118,6 +146,58 @@ const ParentLeaveRequest = () => {
     return () => window.removeEventListener("focus", onFocus);
   }, [filterStatus]);
 
+  // Check the school calendar for holidays / vacations overlapping the
+  // selected leave dates as soon as both dates are chosen.
+  useEffect(() => {
+    let cancelled = false;
+    const checkHolidays = async () => {
+      if (!fromDate || !toDate || fromDate > toDate) {
+        if (!cancelled) setHolidayConflicts([]);
+        return;
+      }
+      try {
+        if (!cancelled) setCheckingHolidays(true);
+        const res = await axios.get(`${API}/calendar`, {
+          params: { start: fromDate, end: toDate },
+          withCredentials: true,
+        });
+        if (cancelled) return;
+        const fromMs = toDayStart(fromDate)?.getTime();
+        const toMs = toDayStart(toDate)?.getTime();
+        const conflicts = (res.data?.events || [])
+          .filter((ev) => ev.type === "Holiday" && ev.startDate)
+          .filter((ev) => {
+            const hs = toDayStart(ev.startDate)?.getTime();
+            const he = toDayStart(ev.endDate || ev.startDate)?.getTime();
+            if (hs == null || he == null) return false;
+            return hs <= toMs && he >= fromMs;
+          })
+          .map((ev) => ({
+            id: ev._id,
+            title: ev.title || "Holiday",
+            startDate: ev.startDate,
+            endDate: ev.endDate || ev.startDate,
+          }));
+        setHolidayConflicts(conflicts);
+        if (conflicts.length > 0) {
+          toast.warning(
+            `Leave cannot be applied on these dates because of holiday: ${conflicts
+              .map(holidayLabel)
+              .join(", ")}`,
+          );
+        }
+      } catch {
+        if (!cancelled) setHolidayConflicts([]);
+      } finally {
+        if (!cancelled) setCheckingHolidays(false);
+      }
+    };
+    checkHolidays();
+    return () => {
+      cancelled = true;
+    };
+  }, [fromDate, toDate]);
+
   /* ── RESET FORM ─────────────────────────────────── */
   const resetForm = () => {
     setLeaveType("");
@@ -132,6 +212,11 @@ const ParentLeaveRequest = () => {
     if (!fromDate) return "Please select from date";
     if (!toDate) return "Please select to date";
     if (fromDate > toDate) return "From date cannot be after To date";
+    if (holidayConflicts.length > 0) {
+      return `Leave cannot be applied for these dates because it is a school holiday: ${holidayConflicts
+        .map(holidayLabel)
+        .join(", ")}`;
+    }
     if (!reason?.trim()) return "Please provide a reason";
     return "";
   };
@@ -470,6 +555,32 @@ const ParentLeaveRequest = () => {
                 />
               </div>
 
+              {checkingHolidays && (
+                <p className="text-xs text-[rgb(var(--text-muted))]">
+                  Checking school calendar for holidays…
+                </p>
+              )}
+              {holidayConflicts.length > 0 && (
+                <div
+                  data-testid="leave-holiday-warning"
+                  className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-700"
+                >
+                  <p className="font-semibold flex items-center gap-1.5">
+                    <FaInfoCircle /> Leave cannot be applied for these dates
+                    because they are already a holiday / vacation in the school
+                    calendar.
+                  </p>
+                  <ul className="mt-1.5 list-disc pl-5 space-y-0.5">
+                    {holidayConflicts.map((h) => (
+                      <li key={String(h.id || holidayLabel(h))}>
+                        {holidayLabel(h)}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1.5">Please choose other dates.</p>
+                </div>
+              )}
+
               {/* reason */}
               <div>
                 <label className="text-xs font-medium
@@ -504,11 +615,17 @@ const ParentLeaveRequest = () => {
               </button>
               <button
                 onClick={handleSubmit}
-                disabled={saving}
+                disabled={
+                  saving || checkingHolidays || holidayConflicts.length > 0
+                }
                 className="px-5 py-2 bg-[rgb(var(--primary))] text-white
                   rounded-lg text-sm font-medium shadow-sm
                   hover:opacity-90 transition disabled:opacity-50">
-                {saving ? "Submitting..." : "Submit Request"}
+                {saving
+                  ? "Submitting..."
+                  : holidayConflicts.length > 0
+                    ? "Holiday selected"
+                    : "Submit Request"}
               </button>
             </div>
           </div>

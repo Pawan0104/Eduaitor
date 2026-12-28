@@ -132,8 +132,8 @@ export default function StaffMenu() {
         icon: <FaWallet />,
         module: "fees",
         children: [
-          { name: "Fee Management", path: "/staff/fee-management-new?tab=overview" },
-          { name: "Fee History", path: "/staff/fee-management-new?tab=collection&screen=payments" },
+          { name: "Fee Management", path: "/staff/modified-fee-management?tab=overview" },
+          { name: "Fee History", path: "/staff/modified-fee-management?tab=payment-history" },
           { name: "Financial Report", path: "/staff/financial-report" },
           { name: "Defaulters", path: "/staff/defaulters" },
         ],

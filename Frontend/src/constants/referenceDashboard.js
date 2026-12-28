@@ -714,6 +714,16 @@ const roleSpecs = {
   },
   student_parent: {
     attendance: "view",
+    diary: "view",
+    homework: "view",
+    assignments: "view",
+    exam_management: "view",
+    fee_management: "view",
+    school_commerce: "view",
+    transport_management: "view",
+    bus_gps_tracking: "view",
+    certificates: "view",
+    parent_communication: "view",
   },
   support_staff: {
     inventory_assets: "standard",

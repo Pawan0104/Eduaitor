@@ -2,8 +2,23 @@ import { useEffect, useState, useCallback } from "react";
 import axios from "axios";
 import { useParams, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
-import { FaArrowLeft, FaIdCard, FaPrint } from "react-icons/fa";
+import {
+  FaArrowLeft,
+  FaIdCard,
+  FaPrint,
+  FaCalendarCheck,
+  FaHome,
+  FaBookOpen,
+  FaTasks,
+  FaEdit,
+  FaClock,
+  FaPhone,
+  FaEnvelope,
+  FaFileAlt,
+} from "react-icons/fa";
 import { useAuth } from "../context/AuthContext";
+import MessageButton from "./MessageButton";
+import { canModuleAction } from "../utils/submodulePermissions";
 import { feeNewApi, feeNewList } from "../lib/feeNewApi";
 import {
   effectiveDueStatus,
@@ -66,8 +81,29 @@ const StudentView = () => {
   const [photoBroken, setPhotoBroken] = useState(false);
   const [statusSaving, setStatusSaving] = useState(false);
   const [feeData, setFeeData] = useState(EMPTY_FEE_STATE);
+  const [houses, setHouses] = useState([]);
+  const [selectedHouseId, setSelectedHouseId] = useState("");
+  const [houseSaving, setHouseSaving] = useState(false);
 
+  const isTeacher = user?.role === "teacher_admin";
+  const isSchoolAdmin = ["school_admin", "staff_admin"].includes(user?.role);
+  const showQuickActions = isTeacher || isSchoolAdmin;
+  const portalBase =
+    user?.role === "teacher_admin"
+      ? "/teacher"
+      : user?.role === "staff_admin"
+        ? "/staff"
+        : "/school";
   const canViewFees = FEE_VIEW_ROLES.includes(user?.role);
+  const canEditStudent =
+    isSchoolAdmin ||
+    (isTeacher && canModuleAction(user, "students", "edit"));
+  const canChangeHouse =
+    isSchoolAdmin ||
+    (isTeacher &&
+      (Array.isArray(user?.permissions)
+        ? user.permissions.includes("house")
+        : true));
 
   const fetchFeeData = useCallback(async () => {
     if (!canViewFees || !id) {
@@ -101,6 +137,9 @@ const StudentView = () => {
         withCredentials: true,
       });
       setStudent(res.data.data);
+      setSelectedHouseId(
+        String(res.data.data?.houseId?._id || res.data.data?.houseId || ""),
+      );
       setPhotoBroken(false);
     } catch {
       toast.error("Failed to load student");
@@ -125,6 +164,48 @@ const StudentView = () => {
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [fetchStudent, fetchFeeData]);
+
+  useEffect(() => {
+    if (!canChangeHouse) return;
+    let cancelled = false;
+    axios
+      .get(`${API}/house`, { withCredentials: true })
+      .then((res) => {
+        if (!cancelled) setHouses(res.data?.data || []);
+      })
+      .catch(() => {
+        if (!cancelled) setHouses([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canChangeHouse]);
+
+  const updateHouse = async () => {
+    if (!student?._id || houseSaving) return;
+    const nextHouseId = selectedHouseId || null;
+    try {
+      setHouseSaving(true);
+      await axios.post(
+        `${API}/house/assign`,
+        { studentId: student._id, houseId: nextHouseId },
+        { withCredentials: true },
+      );
+      const house = nextHouseId
+        ? houses.find((h) => String(h._id) === String(nextHouseId)) || null
+        : null;
+      setStudent((prev) => ({ ...prev, houseId: house }));
+      toast.success(
+        house
+          ? `${student.firstName || "Student"} assigned to ${house.name}`
+          : "House cleared",
+      );
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Could not update house");
+    } finally {
+      setHouseSaving(false);
+    }
+  };
 
   const toggleActiveStatus = async () => {
     if (!student?._id || statusSaving) return;
@@ -271,6 +352,12 @@ const StudentView = () => {
     DOCUMENT_ENTRIES.filter((d) => docs[d.key]?.url).length +
     extraDocs.filter((d) => d?.url).length;
 
+  const quickActionCls =
+    "inline-flex items-center gap-1.5 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-xs font-semibold text-[rgb(var(--text))] hover:border-indigo-300 hover:bg-indigo-50 text-left";
+  const messageActionCls =
+    "!rounded-lg !border !border-[rgb(var(--border))] !bg-[rgb(var(--surface))] !px-3 !py-2 !text-xs !font-semibold !text-[rgb(var(--text))] hover:!bg-indigo-50";
+  const houseColor = student.houseId?.color || "#6366F1";
+
   return (
     <div className=" min-h-screen">
       <button
@@ -279,7 +366,9 @@ const StudentView = () => {
           navigate(
             user.role === "teacher_admin"
               ? "/teacher/students"
-              : "/school/students",
+              : user.role === "staff_admin"
+                ? "/staff/students"
+                : "/school/students",
           );
         }}
         className="flex items-center gap-2 text-[rgb(var(--text))]  bg-[rgb(var(--primary))] mb-4 cursor-pointer m-4 p-2 rounded-xl print:hidden"
@@ -447,6 +536,415 @@ const StudentView = () => {
           </div>
         </div>
 
+        {/* Role quick actions — everything for this student in one place */}
+        {showQuickActions && (
+          <div className="mb-6 bg-[rgb(var(--surface))] rounded-2xl border border-indigo-100 shadow-sm p-5 print:hidden">
+            <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
+              <div>
+                <h3 className="text-base font-semibold text-[rgb(var(--text))] flex items-center gap-2">
+                  <FaTasks className="text-[rgb(var(--primary))]" /> Quick Actions
+                  for {student.firstName || "Student"}
+                </h3>
+                <p className="text-xs text-[rgb(var(--text-muted))] mt-0.5">
+                  {isTeacher
+                    ? "All actions available to a teacher / class teacher for this student — no need to open separate menus."
+                    : "All actions available to a school admin for this student — no need to open separate menus."}
+                </p>
+              </div>
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold text-white"
+                style={{ backgroundColor: houseColor }}
+              >
+                <FaHome size={10} />
+                House: {student.houseId?.name || "Unassigned"}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {/* Attendance */}
+              <div className="rounded-xl border border-teal-100 bg-teal-50/40 p-3">
+                <p className="text-[11px] font-extrabold uppercase tracking-wide text-teal-800 mb-2 flex items-center gap-1.5">
+                  <FaCalendarCheck /> Attendance
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(
+                        isTeacher
+                          ? `/teacher/attendance/student/${student._id}`
+                          : user?.role === "school_admin"
+                            ? `/school/attendance/student/${student._id}`
+                            : "/staff/students",
+                      )
+                    }
+                    className={quickActionCls}
+                  >
+                    View Attendance
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(
+                        isTeacher
+                          ? "/teacher/attendance/mark"
+                          : user?.role === "school_admin"
+                            ? "/school/attendance/student"
+                            : "/staff/attendance",
+                      )
+                    }
+                    className={quickActionCls}
+                  >
+                    {isTeacher ? "Mark Class Attendance" : "Student Attendance"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(
+                        isTeacher
+                          ? "/teacher/attendance/report"
+                          : user?.role === "school_admin"
+                            ? "/school/attendance/dashboard"
+                            : "/staff/attendance",
+                      )
+                    }
+                    className={quickActionCls}
+                  >
+                    {isTeacher ? "Attendance Report" : "Attendance Dashboard"}
+                  </button>
+                </div>
+              </div>
+
+              {/* House */}
+              <div className="rounded-xl border border-violet-100 bg-violet-50/40 p-3">
+                <p className="text-[11px] font-extrabold uppercase tracking-wide text-violet-800 mb-2 flex items-center gap-1.5">
+                  <FaHome /> House
+                </p>
+                {canChangeHouse ? (
+                  <div className="space-y-2">
+                    <select
+                      value={selectedHouseId}
+                      onChange={(e) => setSelectedHouseId(e.target.value)}
+                      disabled={houseSaving}
+                      className="w-full rounded-lg border border-slate-200 bg-[rgb(var(--surface))] px-2.5 py-2 text-sm"
+                    >
+                      <option value="">Unassigned</option>
+                      {houses
+                        .filter(
+                          (h) =>
+                            h.status === "Active" ||
+                            String(h._id) === String(selectedHouseId),
+                        )
+                        .map((h) => (
+                          <option key={h._id} value={h._id}>
+                            {h.name}
+                            {h.code ? ` (${h.code})` : ""}
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={updateHouse}
+                      disabled={
+                        houseSaving ||
+                        String(selectedHouseId) ===
+                          String(student.houseId?._id || "")
+                      }
+                      className="w-full rounded-lg bg-violet-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                    >
+                      {houseSaving ? "Updating…" : "Update House"}
+                    </button>
+                    <p className="text-[11px] text-slate-500">
+                      The parent is notified when the house changes.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    House: {student.houseId?.name || "Unassigned"}. House editing
+                    is not enabled for this teacher.
+                  </p>
+                )}
+              </div>
+
+              {/* Daily classroom */}
+              <div className="rounded-xl border border-sky-100 bg-sky-50/40 p-3">
+                <p className="text-[11px] font-extrabold uppercase tracking-wide text-sky-800 mb-2 flex items-center gap-1.5">
+                  <FaBookOpen /> Daily Classroom
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {isTeacher ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate(
+                            `/teacher/diary?classId=${studentClassId}&sectionId=${idOf(student.sectionId)}`,
+                          )
+                        }
+                        className={quickActionCls}
+                      >
+                        Diary / Homework
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate(`/teacher/assignment?classId=${studentClassId}`)
+                        }
+                        className={quickActionCls}
+                      >
+                        Create Assignment
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate(
+                            `/teacher/subject-content?classId=${studentClassId}`,
+                          )
+                        }
+                        className={quickActionCls}
+                      >
+                        Subject Content
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate("/teacher/class-test")}
+                        className={quickActionCls}
+                      >
+                        Class Test
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate("/teacher/exam")}
+                        className={quickActionCls}
+                      >
+                        Marks Entry
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate("/teacher/report-card")}
+                        className={quickActionCls}
+                      >
+                        Report Card
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`${portalBase}/diary`)}
+                        className={quickActionCls}
+                      >
+                        School Diary
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate("/school/class-test")}
+                        className={quickActionCls}
+                      >
+                        Class Tests
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate("/school/exam-marks-entry")}
+                        className={quickActionCls}
+                      >
+                        Marks Entry
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate("/school/exam-marks")}
+                        className={quickActionCls}
+                      >
+                        Exam Marks
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`${portalBase}/report-card`)}
+                        className={quickActionCls}
+                      >
+                        Report Card
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`${portalBase}/timetable`)}
+                        className={quickActionCls}
+                      >
+                        Timetable
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`${portalBase}/syllabus`)}
+                        className={quickActionCls}
+                      >
+                        Syllabus
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Finance & office (admin/staff only) */}
+              {isSchoolAdmin && (
+                <div className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-3">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wide text-emerald-800 mb-2 flex items-center gap-1.5">
+                    <FaFileAlt /> Finance &amp; Office
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(
+                          `${portalBase}/modified-fee-management?tab=collect`,
+                        )
+                      }
+                      className={quickActionCls}
+                    >
+                      Collect Fee
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(
+                          `${portalBase}/modified-fee-management?tab=payment-history`,
+                        )
+                      }
+                      className={quickActionCls}
+                    >
+                      Payment History
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(`${portalBase}/modified-fee-management?tab=dues-list`)
+                      }
+                      className={quickActionCls}
+                    >
+                      Dues
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(`${portalBase}/modified-fee-management?tab=defaulters`)
+                      }
+                      className={quickActionCls}
+                    >
+                      Fee Defaulters
+                    </button>
+                    {user?.role === "school_admin" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => navigate("/school/certificates")}
+                          className={quickActionCls}
+                        >
+                          Issue Certificate
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => navigate("/school/certificates/settings")}
+                          className={quickActionCls}
+                        >
+                          Certificate Designs
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => navigate(`${portalBase}/documents`)}
+                      className={quickActionCls}
+                    >
+                      Student Documents
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Communication */}
+              <div className="rounded-xl border border-pink-100 bg-pink-50/40 p-3">
+                <p className="text-[11px] font-extrabold uppercase tracking-wide text-pink-800 mb-2 flex items-center gap-1.5">
+                  <FaEnvelope /> Communication
+                </p>
+                <div className="flex flex-wrap gap-2 items-center">
+                  <MessageButton
+                    targetId={student._id}
+                    targetModel="Student"
+                    label="Message Parent / Student"
+                    className={messageActionCls}
+                  />
+                  {student.fatherMobile && (
+                    <a
+                      href={`tel:${student.fatherMobile}`}
+                      className={quickActionCls}
+                    >
+                      <FaPhone size={11} /> {student.fatherMobile}
+                    </a>
+                  )}
+                  {student.fatherEmail && (
+                    <a
+                      href={`mailto:${student.fatherEmail}`}
+                      className={quickActionCls}
+                    >
+                      <FaEnvelope size={11} /> Email Parent
+                    </a>
+                  )}
+                  {user?.role === "school_admin" && (
+                    <button
+                      type="button"
+                      onClick={() => navigate("/school/notification")}
+                      className={quickActionCls}
+                    >
+                      Send Notification
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Profile & records */}
+              <div className="rounded-xl border border-amber-100 bg-amber-50/40 p-3">
+                <p className="text-[11px] font-extrabold uppercase tracking-wide text-amber-800 mb-2 flex items-center gap-1.5">
+                  <FaFileAlt /> Profile &amp; Records
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {canEditStudent && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(`${portalBase}/student-manage/${student._id}`)
+                      }
+                      className={quickActionCls}
+                    >
+                      <FaEdit size={11} /> Edit Student
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(`${portalBase}/id-card/student/${student._id}`)
+                    }
+                    className={quickActionCls}
+                  >
+                    <FaIdCard size={11} /> ID Card
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`${portalBase}/timetable`)}
+                    className={quickActionCls}
+                  >
+                    <FaClock size={11} /> Timetable
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`${portalBase}/students`)}
+                    className={quickActionCls}
+                  >
+                    Student List
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {canViewFees && (
           <div className="mb-6">
             {feeData.loading ? (
@@ -511,6 +1009,14 @@ const StudentView = () => {
               <Row label="Section" value={student.sectionId?.name} />
               <Row label="Roll Number" value={student.rollNo} />
               <Row label="Student Type" value={student.studentType} />
+              <Row
+                label="House"
+                value={
+                  student.houseId?.name
+                    ? `${student.houseId.name}${student.houseId.code ? ` (${student.houseId.code})` : ""}`
+                    : "Unassigned"
+                }
+              />
             </Section>
           )}
 

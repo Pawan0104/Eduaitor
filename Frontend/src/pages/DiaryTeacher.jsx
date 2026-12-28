@@ -1,10 +1,10 @@
 import { sortClassesByName } from "../utils/sortClasses";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { useAuth } from "../context/AuthContext";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { FaArrowLeft } from "react-icons/fa";
 
 const API = import.meta.env.VITE_API_URL;
@@ -307,6 +307,13 @@ export default function DiaryTeacher() {
   const { user, loading, setUser } = useAuth();
 
   const navigate = useNavigate();
+  const location = useLocation();
+  const queryParams = new URLSearchParams(location.search);
+  const presetClassId =
+    queryParams.get("classId") || location.state?.classId || "";
+  const presetSectionId =
+    queryParams.get("sectionId") || location.state?.sectionId || "";
+  const presetAppliedRef = useRef(false);
   const isMobile = window.innerWidth <= 768;
 
   // ── Fetch ──────────────────────────────────────────────────────────────────
@@ -336,6 +343,34 @@ export default function DiaryTeacher() {
     fetchClasses();
     fetchDiary();
   }, []);
+
+  // Pre-fill class/section when opened from a student profile shortcut.
+  useEffect(() => {
+    if (presetAppliedRef.current || !presetClassId || !classes.length) return;
+    const cls = classes.find((c) => String(c._id) === String(presetClassId));
+    if (!cls) return;
+    presetAppliedRef.current = true;
+    setForm((prev) => ({
+      ...prev,
+      classId: String(presetClassId),
+      sectionId: presetSectionId ? String(presetSectionId) : "",
+    }));
+    const clsSections = cls.details || [];
+    setSections(clsSections);
+    if (presetSectionId) {
+      const sec = clsSections.find(
+        (s) =>
+          String(s.sectionId?._id) === String(presetSectionId) ||
+          String(s.sectionId) === String(presetSectionId),
+      );
+      const filteredSubjects = (sec?.subjectTeachers || []).filter(
+        (st) =>
+          String(st.teacherId?._id || st.teacherId) ===
+          String(user?.teacher_id),
+      );
+      setSubjects(filteredSubjects);
+    }
+  }, [classes, presetClassId, presetSectionId, user?.teacher_id]);
 
   // ── Form handlers ──────────────────────────────────────────────────────────
   const handleClassChange = (classId) => {

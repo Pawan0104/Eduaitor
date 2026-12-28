@@ -1710,14 +1710,19 @@ export const getStudent = async (req, res) => {
     }
 
     const payload = student.toObject();
-    if (req.user?.role === "student_admin") {
-      // Never expose credential hashes/temp passwords to the portal.
+    // Never expose bcrypt hashes. The initial plain password is only returned
+    // to the school admin's viewing sheet.
+    if (payload.parentCredentials) {
+      delete payload.parentCredentials.password;
+    }
+    if (payload.studentCredentials) {
+      delete payload.studentCredentials.password;
+    }
+    if (req.user?.role !== "school_admin") {
       if (payload.parentCredentials) {
-        delete payload.parentCredentials.password;
         delete payload.parentCredentials.temp_password;
       }
       if (payload.studentCredentials) {
-        delete payload.studentCredentials.password;
         delete payload.studentCredentials.temp_password;
       }
     }
@@ -2268,6 +2273,14 @@ export const updateStudent = async (req, res) => {
 
 export const deleteStudent = async (req, res) => {
   try {
+    if (
+      !["school_admin", "staff_admin", "super_admin"].includes(req.user?.role)
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "Only school admin or staff can delete students",
+      });
+    }
     const schoolId = req.user?.school_id;
 
     if (!schoolId) {

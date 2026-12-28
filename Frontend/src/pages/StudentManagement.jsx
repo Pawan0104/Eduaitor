@@ -740,7 +740,17 @@ const StudentManagement = () => {
   const registrationIdParam = !isEdit
     ? searchParams.get("registrationId") || ""
     : "";
-  const basePath = user?.role === "staff_admin" ? "/staff" : "/school";
+  const basePath =
+    user?.role === "teacher_admin"
+      ? "/teacher"
+      : user?.role === "staff_admin"
+        ? "/staff"
+        : "/school";
+  const canManageFeeSection = [
+    "school_admin",
+    "staff_admin",
+    "super_admin",
+  ].includes(user?.role);
 
   const [step, setStep] = useState(1);
   const [form, setForm] = useState(emptyForm);
@@ -1137,13 +1147,15 @@ const StudentManagement = () => {
         // Keep Transport & GPS Fleet in sync with Transport Master first, so
         // routes created there are available to the admission form.
         let feeRoutes = [];
-        try {
-          const feeRes = await axios.get(`${API}/fee-pro/transport/routes`, {
-            withCredentials: true,
-          });
-          feeRoutes = feeRes.data?.data || [];
-        } catch {
-          // Admission still works with the existing transport list.
+        if (canManageFeeSection) {
+          try {
+            const feeRes = await axios.get(`${API}/fee-pro/transport/routes`, {
+              withCredentials: true,
+            });
+            feeRoutes = feeRes.data?.data || [];
+          } catch {
+            // Admission still works with the existing transport list.
+          }
         }
         setFeeTransportRoutes(feeRoutes);
         const res = await axios.get(`${API}/transport/routes`, {
@@ -1202,7 +1214,7 @@ const StudentManagement = () => {
 
   /* FETCH FEE STRUCTURE */
   useEffect(() => {
-    if (!form.classId) return;
+    if (!form.classId || !canManageFeeSection) return;
 
     const fetchFeeStructure = async () => {
       let useModified = false;
@@ -1264,7 +1276,7 @@ const StudentManagement = () => {
     };
 
     fetchFeeStructure();
-  }, [form.classId, form.sectionId]);
+  }, [form.classId, form.sectionId, canManageFeeSection]);
 
   // Per-student fee edits belong to one class selection only.
   useEffect(() => {
@@ -1274,7 +1286,7 @@ const StudentManagement = () => {
 
   // Admission-time discounts come from the Fee Pro Discount Master.
   useEffect(() => {
-    if (feeSource !== "modified") {
+    if (!canManageFeeSection || feeSource !== "modified") {
       setAdmissionDiscountRules([]);
       return;
     }
@@ -2277,7 +2289,7 @@ const StudentManagement = () => {
       if (require && !form.classId) errors.push("Class required");
     }
 
-    if (stepKey === "builtin_6") {
+    if (stepKey === "builtin_6" && canManageFeeSection) {
       if (
         require &&
         feeStructure.length > 0 &&
@@ -3744,6 +3756,11 @@ const StudentManagement = () => {
                   )}
 
                   {sectionKey === "builtin_6" && (
+                    !canManageFeeSection ? (
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
+                        Fee details are managed by the school office and are not editable from the teacher account.
+                      </div>
+                    ) : (
                     <div className="grid gap-4">
                       {feeStructure.length === 0 && form.classId && (
                         <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
@@ -3763,7 +3780,7 @@ const StudentManagement = () => {
                               navigate(
                                 feeSource === "modified"
                                   ? "/school/modified-fee-management?tab=structures"
-                                  : "/school/fee-management-new?tab=configuration&screen=structure",
+                                  : "/school/modified-fee-management?tab=structures",
                               )
                             }
                             className="mt-2 cursor-pointer rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
@@ -3938,6 +3955,7 @@ const StudentManagement = () => {
                         above changes only this student's fee assignment.
                       </p>
                     </div>
+                    )
                   )}
 
                   {sectionKey === "builtin_medical" && (

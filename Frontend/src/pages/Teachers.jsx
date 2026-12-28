@@ -191,7 +191,14 @@ const Teachers = () => {
 
             <tbody>
               {filteredTeachers.map((teacher) => (
-                <tr key={teacher._id} className="border-t">
+                <tr
+                  key={teacher._id}
+                  onClick={(event) => {
+                    if (event.target.closest("button, a, input, select, textarea")) return;
+                    navigate(`/school/teacher-view/${teacher._id}`);
+                  }}
+                  className="border-t cursor-pointer hover:bg-[rgb(var(--bg))] transition-colors"
+                >
                   {/* TEACHER */}
 
                   <td className="p-4">

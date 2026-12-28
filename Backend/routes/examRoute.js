@@ -12,6 +12,7 @@ import {
   getStudentResults,
   getClassResults,
   getReportCard,
+  getStudentUpcomingExams,
 } from "../controllers/examController.js";
 import { authMiddleware } from "../auth/auth.js";
 
@@ -25,6 +26,7 @@ router.delete("/delete/:id", authMiddleware, deleteExam);
 router.get("/teacher-exams", authMiddleware, getTeacherExams);
 
 // Static paths before /:examId
+router.get("/student/upcoming", authMiddleware, getStudentUpcomingExams);
 router.get("/report-card/:studentId", authMiddleware, getReportCard);
 router.get("/result/student/:studentId", authMiddleware, getStudentResults);
 router.get(

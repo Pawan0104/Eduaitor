@@ -524,11 +524,11 @@ export default function SchoolMenu() {
       name: "Fee Management",
       icon: <FaWallet />,
       children: [
-        { name: "Overview", path: "/school/fee-management-new?tab=overview" },
-        { name: "Fee Structure", path: "/school/fee-management-new?tab=configuration&screen=structure" },
-        { name: "Fee Collection", path: "/school/fee-management-new?tab=collection&screen=collect" },
-        { name: "Fee History", path: "/school/fee-management-new?tab=collection&screen=payments" },
-        { name: "Financial Reports", path: "/school/fee-management-new?tab=reports" },
+        { name: "Overview", path: "/school/modified-fee-management?tab=overview" },
+        { name: "Fee Structure", path: "/school/modified-fee-management?tab=structures" },
+        { name: "Fee Collection", path: "/school/modified-fee-management?tab=collect" },
+        { name: "Fee History", path: "/school/modified-fee-management?tab=payment-history" },
+        { name: "Financial Reports", path: "/school/modified-fee-management?tab=reports" },
       ],
     },
     {

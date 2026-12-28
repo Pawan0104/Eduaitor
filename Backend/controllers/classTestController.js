@@ -448,6 +448,57 @@ export const submitClassTestMarks = async (req, res) => {
   }
 };
 
+/* ── STUDENT/PARENT: upcoming class tests for own class/section ── */
+export const getStudentUpcomingClassTests = async (req, res) => {
+  try {
+    if (req.user?.role !== "student_admin") {
+      return res.status(403).json({ message: "Access denied" });
+    }
+    const schoolId = req.user?.school_id;
+    const studentId = req.user?.student_id;
+    if (!schoolId || !studentId) {
+      return res.status(400).json({ message: "School/student not identified" });
+    }
+    const student = await Student.findOne({ _id: studentId, schoolId })
+      .select("classId sectionId")
+      .lean();
+    if (!student) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 7);
+    end.setHours(23, 59, 59, 999);
+
+    const tests = await ClassTest.find({
+      schoolId,
+      className: student.classId,
+      $or: [{ sectionId: null }, { sectionId: student.sectionId }],
+      testDate: { $gte: start, $lte: end },
+    })
+      .populate("subject", "name")
+      .sort({ testDate: 1, startTime: 1 })
+      .lean();
+
+    const data = tests.map((t) => ({
+      testId: t._id,
+      title: t.title || `${t.subject?.name || "Subject"} Class Test`,
+      subjectName: t.subject?.name || "Subject",
+      testDate: t.testDate,
+      startTime: t.startTime,
+      endTime: t.endTime,
+      totalMarks: t.totalMarks,
+      passingMarks: t.passingMarks,
+      status: t.status,
+    }));
+    return res.json({ success: true, data });
+  } catch (error) {
+    console.error("getStudentUpcomingClassTests Error:", error);
+    return res.status(500).json({ message: "Failed to load upcoming class tests" });
+  }
+};
+
 /* ── STUDENT/PARENT: own published class test results ── */
 export const getStudentClassTestResults = async (req, res) => {
   try {

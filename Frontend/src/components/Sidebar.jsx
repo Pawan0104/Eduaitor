@@ -120,7 +120,6 @@ const MENU_ICONS = {
   "Fee History": Receipt,
   "Fee Management": Wallet,
   "Fee Management (New)": Wallet,
-  "Fee Management (Legacy)": Wallet,
   "Modified Fee Management": Wallet,
   "Fee MIS Overview": ChartNoAxesCombined,
   "Fee Payment": Receipt,
@@ -199,6 +198,7 @@ const MENU_ICONS = {
   Students: GraduationCap,
   "Students Directory": Users,
   Syllabus: BookOpen,
+  "Subject Content": BookOpen,
   "Syllabus & Lesson Plan": BookOpen,
   "Syllabus Books": BookCopy,
   "Syllabus Catalog": BookMarked,
@@ -745,7 +745,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
           path: "/school/student-manage",
           testId: "sidebar-nav-admission_form",
         },
-        { name: "Bulk Upload", path: "/school/students/bulk-upload" },
+        // Bulk Upload hidden for now
         {
           name: "Document Designs",
           path: "/school/certificates/settings",
@@ -918,12 +918,6 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       testId: "sidebar-nav-module_fee_management",
     },
     {
-      name: "Fee Management (Legacy)",
-      path: "/school/fee-management-new?tab=overview",
-      module: "fees",
-      group: "finance",
-    },
-    {
       name: "School Commerce",
       path: "/school/commerce-suite",
       module: "commerce",
@@ -993,12 +987,7 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       group: "operations",
       testId: "sidebar-nav-module_gate_pass",
     },
-    {
-      name: "Bulk Upload",
-      path: "/school/bulk-upload",
-      group: "operations",
-      testId: "sidebar-nav-bulk-upload",
-    },
+    // Bulk Upload hidden for now
     
     // Comm, Reports & Settings
     {
@@ -1119,9 +1108,19 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       module: "assignments",
     },
     {
+      name: "Subject Content",
+      path: "/teacher/subject-content",
+      module: "syllabus",
+    },
+    {
       name: "Group",
       path: "/teacher/group",
       module: "groups",
+    },
+    {
+      name: "House Allocation",
+      path: "/teacher/house",
+      module: "house",
     },
     {
       name: "Notices",
@@ -1383,11 +1382,11 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       name: "Fees",
       module: "fees",
       children: [
-        { name: "Fee Management", path: "/staff/fee-management-new?tab=overview" },
+        { name: "Fee Management", path: "/staff/modified-fee-management?tab=overview" },
         { name: "Modified Fee Management", path: "/staff/modified-fee-management?tab=overview" },
-        { name: "Collect Fee", path: "/staff/fee-management-new?tab=collection&screen=collect" },
-        { name: "Fee History", path: "/staff/fee-management-new?tab=collection&screen=payments" },
-        { name: "Financial Reports", path: "/staff/fee-management-new?tab=reports" },
+        { name: "Collect Fee", path: "/staff/modified-fee-management?tab=collect" },
+        { name: "Fee History", path: "/staff/modified-fee-management?tab=payment-history" },
+        { name: "Financial Reports", path: "/staff/modified-fee-management?tab=reports" },
       ],
     },
     {

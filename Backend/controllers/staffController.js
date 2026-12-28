@@ -360,15 +360,20 @@ export const createStaff = async (req, res, next) => {
 export const getStaff = async (req, res, next) => {
   try {
     const schoolId = req.user.school_id;
+    // Only the school admin viewing sheet may see the initial password.
+    const personSelect =
+      req.user?.role === "school_admin"
+        ? "-password"
+        : "-password -temp_password";
 
     const [staff, teachers, drivers] = await Promise.all([
       Staff.find({ schoolId })
-        .select("-password -temp_password")
+        .select(personSelect)
         .populate("customRoleId", "name permissions submodulePermissions isActive")
         .sort({ createdAt: -1 })
         .lean(),
       Teacher.find({ schoolId })
-        .select("-password -temp_password")
+        .select(personSelect)
         .populate("customRoleId", "name permissions submodulePermissions isActive")
         .sort({ createdAt: -1 })
         .lean(),

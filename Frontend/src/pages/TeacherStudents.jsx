@@ -19,7 +19,8 @@ const TeacherStudents = () => {
   const { user } = useAuth();
   const canView = canModuleAction(user, "students", "view");
   const canEdit = canModuleAction(user, "students", "edit");
-  const canDelete = canModuleAction(user, "students", "delete");
+  // Teachers can view/edit their students but never delete student records.
+  const canDelete = false;
   const [students, setStudents] = useState([]);
   const [assignedClasses, setAssignedClasses] = useState([]);
   const [selectedClass, setSelectedClass] = useState("");
@@ -129,10 +130,10 @@ const TeacherStudents = () => {
       {/* HEADER */}
       <div className="mb-6">
         <h1 className="text-2xl sm:text-3xl font-bold text-[rgb(var(--text))]">
-          My Students
+          Student List
         </h1>
         <p className="text-sm sm:text-base text-[rgb(var(--text-muted))]">
-          Students from your assigned classes
+          All students from your assigned classes — tap a student or View to open their full profile and actions
         </p>
       </div>
 
@@ -267,7 +268,13 @@ const TeacherStudents = () => {
                 {filteredStudents.map((student) => (
                   <tr
                     key={student._id}
-                    className="border-t border-[rgb(var(--border))] hover:bg-[rgb(var(--bg))] transition-colors"
+                    onClick={() =>
+                      canView &&
+                      navigate(`/teacher/student-view/${student._id}`)
+                    }
+                    className={`border-t border-[rgb(var(--border))] hover:bg-[rgb(var(--bg))] transition-colors ${
+                      canView ? "cursor-pointer" : ""
+                    }`}
                   >
                     <td className="p-3 font-medium text-[rgb(var(--text))]">
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -284,7 +291,10 @@ const TeacherStudents = () => {
                     <td className="p-3 text-[rgb(var(--text-muted))]">{student.classId?.name || "-"}</td>
                     <td className="p-3 text-[rgb(var(--text-muted))]">{student.fatherName}</td>
                     <td className="p-3 text-[rgb(var(--text-muted))]">{student.fatherMobile}</td>
-                    <td className="p-3">
+                    <td
+                      className="p-3"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <div className="flex justify-center gap-1">
                         <MessageButton
                           targetId={student._id}

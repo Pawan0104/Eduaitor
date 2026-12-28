@@ -211,6 +211,51 @@ const countDueFollowUps = (registrations) => {
   }).length;
 };
 
+/* ── Priority activity helpers (Today / Tomorrow / This week) ── */
+const startOfLocalDay = (d) => {
+  const x = new Date(d);
+  x.setHours(0, 0, 0, 0);
+  return x;
+};
+const endOfLocalDay = (d) => {
+  const x = new Date(d);
+  x.setHours(23, 59, 59, 999);
+  return x;
+};
+const localDateKey = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const addLocalDays = (d, n) => {
+  const x = new Date(d);
+  x.setDate(x.getDate() + n);
+  return x;
+};
+const activityBucketForDate = (date, todayStart) => {
+  const d = startOfLocalDay(date);
+  const diff = Math.round((d.getTime() - todayStart.getTime()) / 86400000);
+  if (diff === 0) return "today";
+  if (diff === 1) return "tomorrow";
+  if (diff >= 2 && diff <= 6) return "week";
+  return null;
+};
+const ACTIVITY_BUCKET_LABELS = {
+  today: "Today",
+  tomorrow: "Tomorrow",
+  week: "This week",
+};
+const ACTIVITY_BUCKET_CLASSES = {
+  today: "bg-rose-50 text-rose-700 border-rose-200",
+  tomorrow: "bg-amber-50 text-amber-800 border-amber-200",
+  week: "bg-sky-50 text-sky-800 border-sky-200",
+};
+const fmtActivityDate = (d) =>
+  d
+    ? new Date(d).toLocaleDateString("en-IN", {
+        weekday: "short",
+        day: "2-digit",
+        month: "short",
+      })
+    : "";
+
 const buttonClass =
   "flex items-center gap-2 px-3 py-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 text-slate-800 hover:text-[#4834b8] font-semibold transition cursor-pointer text-left";
 
@@ -226,6 +271,17 @@ const QUICK_ACTION_CATALOG = [
     moduleId: "attendance",
     action: "create",
     routeId: "__default_attendance__",
+  },
+  {
+    id: "attendance-overview",
+    testId: "quick-action-attendance-overview",
+    label: "Attendance Overview",
+    icon: CalendarCheck,
+    tone: "text-teal-700",
+    moduleId: "attendance",
+    action: "view",
+    routeId: "attendance_dashboard",
+    roleIds: ["school_admin", "principal_vice_principal", "erp_admin"],
   },
   {
     id: "my-attendance",
@@ -263,7 +319,7 @@ const QUICK_ACTION_CATALOG = [
   {
     id: "homework",
     testId: "quick-action-homework",
-    label: "Student Work",
+    label: "Homework / Assignment",
     icon: NotebookPen,
     tone: "text-orange-700",
     moduleIds: ["homework", "assignments"],
@@ -414,7 +470,173 @@ const QUICK_ACTION_CATALOG = [
     action: "view",
     routeId: "access_control",
   },
+  {
+    id: "students-directory",
+    testId: "quick-action-students-directory",
+    label: "Students Directory",
+    icon: Users,
+    tone: "text-indigo-700",
+    moduleId: "student_management",
+    action: "view",
+    routeId: "manage_student",
+  },
+  {
+    id: "parent-diary",
+    testId: "quick-action-parent-diary",
+    label: "Diary",
+    icon: BookMarked,
+    tone: "text-sky-700",
+    moduleId: "diary",
+    action: "view",
+    routeId: "module_diary",
+    roleIds: ["student_parent"],
+  },
+  {
+    id: "parent-assignments",
+    testId: "quick-action-parent-assignments",
+    label: "Assignments",
+    icon: FileText,
+    tone: "text-cyan-700",
+    moduleIds: ["homework", "assignments"],
+    action: "view",
+    routeIds: { homework: "module_homework", assignments: "module_assignments" },
+    roleIds: ["student_parent"],
+  },
+  {
+    id: "parent-results",
+    testId: "quick-action-parent-results",
+    label: "Exam Results",
+    icon: ClipboardCheck,
+    tone: "text-rose-700",
+    moduleId: "exam_management",
+    action: "view",
+    routeId: "module_exam_management",
+    roleIds: ["student_parent"],
+  },
+  {
+    id: "parent-fees",
+    testId: "quick-action-parent-fees",
+    label: "Pay Fee",
+    icon: CreditCard,
+    tone: "text-emerald-700",
+    moduleId: "fee_management",
+    action: "view",
+    routeId: "module_fee_management",
+    roleIds: ["student_parent"],
+  },
+  {
+    id: "parent-store",
+    testId: "quick-action-parent-store",
+    label: "School Store",
+    icon: ShoppingBag,
+    tone: "text-fuchsia-700",
+    moduleId: "school_commerce",
+    action: "view",
+    routeId: "module_school_commerce",
+    roleIds: ["student_parent"],
+  },
+  {
+    id: "parent-transport",
+    testId: "quick-action-parent-transport",
+    label: "Transport",
+    icon: Bus,
+    tone: "text-amber-700",
+    moduleIds: ["bus_gps_tracking", "transport_management"],
+    action: "view",
+    routeId: "module_bus_gps_tracking",
+    roleIds: ["student_parent"],
+  },
+  {
+    id: "parent-certificates",
+    testId: "quick-action-parent-certificates",
+    label: "Certificates",
+    icon: Award,
+    tone: "text-yellow-700",
+    moduleId: "certificates",
+    action: "view",
+    routeId: "module_certificates",
+    roleIds: ["student_parent"],
+  },
 ];
+
+// Explicit, role-specific quick action lists. A role only gets what belongs
+// to that login instead of the first generic catalog items.
+const ROLE_QUICK_ACTION_ALLOWLIST = {
+  school_admin: [
+    "students-directory",
+    "attendance-overview",
+    "admissions",
+    "fee-collection",
+    "fee-defaulters",
+    "certificates",
+    "notices",
+    "reports",
+    "staff-directory",
+    "access-control",
+    "timetable",
+  ],
+  erp_admin: [
+    "students-directory",
+    "attendance-overview",
+    "admissions",
+    "fee-collection",
+    "fee-defaulters",
+    "certificates",
+    "notices",
+    "reports",
+    "staff-directory",
+    "access-control",
+  ],
+  principal_vice_principal: [
+    "students-directory",
+    "attendance-overview",
+    "bser-exams",
+    "timetable",
+    "syllabus",
+    "homework",
+    "diary",
+    "reports",
+    "staff-directory",
+    "access-control",
+    "notices",
+  ],
+  teacher: [
+    "attendance",
+    "homework",
+    "bser-exams",
+    "timetable",
+    "syllabus",
+    "diary",
+  ],
+  subject_teacher: [
+    "attendance",
+    "homework",
+    "bser-exams",
+    "timetable",
+    "syllabus",
+    "diary",
+  ],
+  academic_coordinator: [
+    "students-directory",
+    "attendance",
+    "homework",
+    "bser-exams",
+    "timetable",
+    "syllabus",
+    "diary",
+    "reports",
+  ],
+  student_parent: [
+    "my-attendance",
+    "parent-diary",
+    "parent-assignments",
+    "parent-results",
+    "parent-fees",
+    "parent-store",
+    "parent-transport",
+    "parent-certificates",
+  ],
+};
 
 // Per-role task metrics: each role sees the numbers it is responsible for.
 const TASK_METRIC_DEFS = {
@@ -516,12 +738,25 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
   const { user } = useAuth();
   const isSuperAdmin = user?.role === "super_admin";
   const schoolKey = String(user?.school_id || user?.schoolId || "");
+  const studentKey = String(user?.student_id || "");
+  const roleBase =
+    basePath ||
+    (user?.role === "teacher_admin"
+      ? "/teacher"
+      : user?.role === "staff_admin"
+        ? "/staff"
+        : user?.role === "student_admin"
+          ? user?.loginAs === "parent"
+            ? "/parent"
+            : "/student"
+          : "/school");
 
   const [searchQuery, setSearchQuery] = useState("");
   const [groupFilter, setGroupFilter] = useState("All");
   const [expandedModuleId, setExpandedModuleId] = useState(null);
   const [counts, setCounts] = useState(EMPTY_COUNTS);
   const [countsLoading, setCountsLoading] = useState(true);
+  const [priorityItems, setPriorityItems] = useState([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -534,6 +769,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
       // Super Admin has no school_id; every school-scoped count API would
       // return 400, so skip them and show the platform shortcuts instead.
       if (isSuperAdmin) {
+        setPriorityItems([]);
         setCountsLoading(false);
         return;
       }
@@ -551,13 +787,22 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
       const requestIf = (moduleId, path) =>
         can(moduleId) ? api.get(path) : Promise.resolve(null);
 
+      const isTeacherRole = ["teacher", "subject_teacher"].includes(
+        activeRole.id,
+      );
       const [studentsRes, registrationsRes, staffRes, classesRes, subjectsRes] =
         await Promise.allSettled([
-          requestIf("students", "/students"),
-          requestIf("leads", "/registrations"),
-          requestIf("staff", "/staff"),
-          requestIf("classes", "/classes/all"),
-          requestIf("classes", "/subjects/all"),
+          requestIf(
+            "student_management",
+            isTeacherRole ? "/students/teacher/my-students" : "/students",
+          ),
+          requestIf("admissions_registrations", "/registrations"),
+          requestIf("teacher_management", "/staff"),
+          requestIf(
+            "classes_sections",
+            isTeacherRole ? "/classes/teacher/my-classes" : "/classes/all",
+          ),
+          requestIf("subjects_groups", "/subjects/all"),
         ]);
 
       if (cancelled) return;
@@ -600,29 +845,73 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
 
       // Only request task counts for modules this actor can actually open.
       if ((can("homework") || can("assignments")) && !cancelled) {
-        const homeworkRes = await api
-          .get("/homework/school")
-          .catch(() => null);
+        const homeworkRes =
+          activeRole.id === "student_parent"
+            ? await api.get("/assignment/student/list").catch(() => null)
+            : await api.get("/homework/school").catch(() => null);
         if (!cancelled && homeworkRes) {
           nextCounts.homework = extractList(homeworkRes.data).length;
         }
       }
 
       if (can("diary") && !cancelled) {
-        const diaryRes = await api.get("/diary").catch(() => null);
-        if (!cancelled && diaryRes) {
-          nextCounts.diary = extractList(diaryRes.data).length;
+        if (activeRole.id === "student_parent") {
+          const diaryRes = studentKey
+            ? await api.get(`/diary/parent/${studentKey}`).catch(() => null)
+            : null;
+          if (!cancelled && diaryRes) {
+            nextCounts.diary = extractList(diaryRes.data).length;
+          }
+        } else if (isTeacherRole) {
+          const diaryRes = await api.get("/diary").catch(() => null);
+          if (!cancelled && diaryRes) {
+            nextCounts.diary = extractList(diaryRes.data).length;
+          }
+        } else {
+          const diaryRes = await api
+            .get("/diary/principal", { params: { limit: 1 } })
+            .catch(() => null);
+          if (!cancelled && diaryRes) {
+            nextCounts.diary =
+              diaryRes.data?.stats?.total ??
+              diaryRes.data?.pagination?.total ??
+              0;
+          }
         }
       }
 
       if (can("timetable") && ids.length > 0 && !cancelled) {
         const timetableResults = await Promise.allSettled(
-          ids.slice(0, 20).map((classId) => api.get(`/timetable/${classId}`)),
+          ids
+            .slice(0, 20)
+            .map((classId) => api.get(`/timetable/preview/${classId}`)),
         );
         nextCounts.timetableSlots = timetableResults.reduce((total, result) => {
           if (result.status !== "fulfilled") return total;
-          const assignments = result.value?.data?.data?.assignments;
-          return total + (Array.isArray(assignments) ? assignments.length : 0);
+          const payload = result.value?.data?.data;
+          // Old shape: { assignments: {...} }
+          if (payload && !Array.isArray(payload) && payload.assignments) {
+            return (
+              total +
+              (Array.isArray(payload.assignments)
+                ? payload.assignments.length
+                : Object.keys(payload.assignments).length)
+            );
+          }
+          // Current shape: [{ periodConfigs, schedule: [{ day, periods: [...] }] }]
+          const timetables = Array.isArray(payload) ? payload : [];
+          return (
+            total +
+            timetables.reduce(
+              (sum, tt) =>
+                sum +
+                (tt.schedule || []).reduce(
+                  (s, day) => s + (day.periods || []).length,
+                  0,
+                ),
+              0,
+            )
+          );
         }, 0);
       }
 
@@ -654,7 +943,11 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
         if (booksRes) nextCounts.books = extractList(booksRes.data).length;
       }
 
-      if (can("fee_management") && !cancelled) {
+      if (
+        can("fee_management") &&
+        activeRole.id !== "student_parent" &&
+        !cancelled
+      ) {
         const defaultersRes = await api
           .get("/fee-new/reports", { params: { type: "defaulters" } })
           .catch(() => null);
@@ -662,6 +955,224 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
           const payload = defaultersRes.data?.data ?? defaultersRes.data;
           nextCounts.feeDefaulters = extractList(payload).length;
         }
+      }
+
+      // ── Priority activities: Today -> Tomorrow -> This week ─────────────
+      try {
+        const todayStart = startOfLocalDay(new Date());
+        const weekEnd = endOfLocalDay(addLocalDays(todayStart, 6));
+        const todayKey = localDateKey(todayStart);
+        const weekEndKey = localDateKey(weekEnd);
+        const raw = [];
+        const pushItem = (item) => {
+          if (!item?.date) return;
+          const bucket = activityBucketForDate(item.date, todayStart);
+          if (!bucket) return;
+          raw.push({ ...item, bucket });
+        };
+
+        const [eventsRes, noticesRes, calendarRes] = await Promise.all([
+          api.get("/events").catch(() => null),
+          api.get("/notices").catch(() => null),
+          api
+            .get("/calendar", {
+              params: { start: todayKey, end: weekEndKey },
+            })
+            .catch(() => null),
+        ]);
+
+        for (const ev of eventsRes?.data?.events || []) {
+          const startD = new Date(ev.startDate);
+          const endD = ev.endDate ? new Date(ev.endDate) : startD;
+          if (endD < todayStart) continue;
+          pushItem({
+            id: `event:${ev._id}`,
+            type: "event",
+            typeLabel: "Event",
+            title: ev.title || "School event",
+            detail: [ev.type, ev.time, ev.location].filter(Boolean).join(" · "),
+            date: startD < todayStart ? todayStart : startD,
+            priority: ev.priority === "High" ? 0 : 1,
+            path: `${roleBase}/event`,
+          });
+        }
+
+        for (const ev of calendarRes?.data?.events || []) {
+          const startD = new Date(ev.startDate);
+          const endD = ev.endDate ? new Date(ev.endDate) : startD;
+          if (endD < todayStart) continue;
+          pushItem({
+            id: `cal:${ev._id}`,
+            type: "event",
+            typeLabel: ev.type || "Event",
+            title: ev.title || "Calendar event",
+            detail: [ev.location, ev.isAllDay ? "All day" : ""]
+              .filter(Boolean)
+              .join(" · "),
+            date: startD < todayStart ? todayStart : startD,
+            priority: ev.type === "Exam" ? 0 : 1,
+            path: `${roleBase}/calendar`,
+          });
+        }
+
+        for (const n of noticesRes?.data?.notices || []) {
+          if (n.isActive === false) continue;
+          const publish = n.publishDate
+            ? startOfLocalDay(new Date(n.publishDate))
+            : todayStart;
+          const expiry = n.expiryDate
+            ? endOfLocalDay(new Date(n.expiryDate))
+            : weekEnd;
+          if (expiry < todayStart || publish > weekEnd) continue;
+          const effDate = publish < todayStart ? todayStart : publish;
+          if (effDate > weekEnd) continue;
+          pushItem({
+            id: `notice:${n._id}`,
+            type: "notice",
+            typeLabel: "Notice",
+            title: n.title || "Notice",
+            detail: [n.category, n.priority === "High" ? "High priority" : ""]
+              .filter(Boolean)
+              .join(" · "),
+            date: effDate,
+            priority: n.priority === "High" ? 0 : 1,
+            path: `${roleBase}/notice`,
+          });
+        }
+
+        if (activeRole.id === "student_parent") {
+          const [diaryRes, assignRes, testsRes, examsRes] =
+            await Promise.all([
+              studentKey
+                ? api.get(`/diary/parent/${studentKey}`).catch(() => null)
+                : Promise.resolve(null),
+              api.get("/assignment/student/list").catch(() => null),
+              api.get("/classtest/student/upcoming").catch(() => null),
+              api.get("/exam/student/upcoming").catch(() => null),
+            ]);
+
+          const seenHomework = new Set();
+          for (const entry of Array.isArray(diaryRes?.data)
+            ? diaryRes.data
+            : []) {
+            if (entry.type !== "homework" || !entry.dueDate) continue;
+            const due = startOfLocalDay(new Date(entry.dueDate));
+            if (due < todayStart || due > weekEnd) continue;
+            const firstLine = String(entry.content || "")
+              .split(/\r?\n/)[0]
+              .trim();
+            if (!firstLine) continue;
+            const key = `${localDateKey(due)}|${firstLine.toLowerCase()}`;
+            if (seenHomework.has(key)) continue;
+            seenHomework.add(key);
+            pushItem({
+              id: `hw:${key}`,
+              type: "homework",
+              typeLabel: "Homework",
+              title: firstLine,
+              detail: [entry.subjectId?.name, entry.teacherId?.fullName]
+                .filter(Boolean)
+                .join(" · "),
+              date: due,
+              priority: 1,
+              path: `${roleBase}/diary`,
+            });
+          }
+
+          for (const a of assignRes?.data?.data || []) {
+            if (a.mySubmission) continue;
+            const due = startOfLocalDay(new Date(a.dueDate));
+            if (due < todayStart || due > weekEnd) continue;
+            pushItem({
+              id: `assign:${a._id}`,
+              type: "assignment",
+              typeLabel: "Assignment",
+              title: a.title || "Assignment",
+              detail: a.subjectId?.name || "",
+              date: due,
+              priority: 1,
+              path: `${roleBase}/assignment`,
+            });
+          }
+
+          for (const t of testsRes?.data?.data || []) {
+            pushItem({
+              id: `ct:${t.testId}`,
+              type: "class_test",
+              typeLabel: "Class Test",
+              title: t.title || `${t.subjectName || "Subject"} Class Test`,
+              detail: [
+                t.subjectName,
+                t.startTime && t.endTime
+                  ? `${t.startTime}–${t.endTime}`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              date: new Date(t.testDate),
+              priority: 0,
+              path: `${roleBase}/exam-result`,
+            });
+          }
+
+          for (const e of examsRes?.data?.data || []) {
+            pushItem({
+              id: `exam:${e.examId}`,
+              type: "exam",
+              typeLabel: "Exam",
+              title: e.title || `${e.subjectName || "Subject"} Exam`,
+              detail: [
+                e.subjectName,
+                e.startTime && e.endTime
+                  ? `${e.startTime}–${e.endTime}`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              date: new Date(e.examDate),
+              priority: 0,
+              path: `${roleBase}/exam-result`,
+            });
+          }
+        }
+
+        const deduped = new Map();
+        for (const item of raw) {
+          if (!deduped.has(item.id)) deduped.set(item.id, item);
+        }
+        const bucketRank = { today: 1, tomorrow: 2, week: 3 };
+        const typeRank = {
+          exam: 1,
+          class_test: 1,
+          event: 2,
+          homework: 3,
+          assignment: 3,
+          notice: 4,
+        };
+        const sorted = [...deduped.values()].sort((a, b) => {
+          const br =
+            (bucketRank[a.bucket] || 9) - (bucketRank[b.bucket] || 9);
+          if (br !== 0) return br;
+          const pr = (a.priority ?? 1) - (b.priority ?? 1);
+          if (pr !== 0) return pr;
+          const tr = (typeRank[a.type] || 9) - (typeRank[b.type] || 9);
+          if (tr !== 0) return tr;
+          const dd = new Date(a.date) - new Date(b.date);
+          if (dd !== 0) return dd;
+          return String(a.title || "").localeCompare(String(b.title || ""));
+        });
+        const caps = { today: 5, tomorrow: 3, week: 4 };
+        const used = { today: 0, tomorrow: 0, week: 0 };
+        const picked = [];
+        for (const item of sorted) {
+          if ((used[item.bucket] || 0) >= (caps[item.bucket] || 2)) continue;
+          used[item.bucket] = (used[item.bucket] || 0) + 1;
+          picked.push(item);
+          if (picked.length >= 8) break;
+        }
+        if (!cancelled) setPriorityItems(picked);
+      } catch {
+        if (!cancelled) setPriorityItems([]);
       }
 
       if (!cancelled) {
@@ -673,7 +1184,7 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
     return () => {
       cancelled = true;
     };
-  }, [activeRole.id, userOverrides, activeActorStaffId, schoolKey, isSuperAdmin]);
+  }, [activeRole.id, userOverrides, activeActorStaffId, schoolKey, studentKey, isSuperAdmin]);
 
   const effectivePermissions = useMemo(
     () =>
@@ -818,13 +1329,16 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
     return { ...action, moduleId, routeId };
   }).filter(Boolean);
 
-  // Put the active role's responsibilities first, then keep the rest in order.
-  const quickActionPriority = ROLE_QUICK_ACTION_ORDER[activeRole.id] || [];
+  // Restrict to the active role's allowlist (when defined) and keep its order.
+  const roleAllowlist = ROLE_QUICK_ACTION_ALLOWLIST[activeRole.id] || null;
+  const quickActionPriority =
+    roleAllowlist || ROLE_QUICK_ACTION_ORDER[activeRole.id] || [];
   const quickActionRank = (id) => {
     const index = quickActionPriority.indexOf(id);
     return index === -1 ? quickActionPriority.length : index;
   };
   const quickActions = quickActionsForRole
+    .filter((action) => !roleAllowlist || roleAllowlist.includes(action.id))
     .slice()
     .sort((a, b) => quickActionRank(a.id) - quickActionRank(b.id))
     .slice(0, 6);
@@ -991,6 +1505,23 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
     ? "/staff/staff-roles"
     : "/school/staff-roles";
 
+  const activityIconFor = (type) => {
+    switch (type) {
+      case "exam":
+      case "class_test":
+        return ClipboardCheck;
+      case "homework":
+      case "assignment":
+        return NotebookPen;
+      case "event":
+        return CalendarDays;
+      case "notice":
+        return Bell;
+      default:
+        return Bell;
+    }
+  };
+
   const navigateToModule = (routeId, subTab) => {
     navigate(
       resolveDashboardPath({
@@ -1058,20 +1589,73 @@ export const ReferenceHomeDashboard = ({ basePath = "/school", onOpenAllMenus })
                   Manage role-based cards
                 </button>
               )}
-              {visibleTaskMetrics.length > 0 && (
-                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 font-mono tabular-nums">
-                  {visibleTaskMetrics.map((metric, index) => (
-                    <span key={metric.label} className="inline-flex items-center gap-3">
-                      {index > 0 && <span aria-hidden="true">·</span>}
-                      <span>
-                        {metric.label}:{" "}
-                        <strong className="text-slate-900">{metric.value}</strong>
+              {activeRole.id !== "student_parent" &&
+                visibleTaskMetrics.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 font-mono tabular-nums">
+                    {visibleTaskMetrics.map((metric, index) => (
+                      <span key={metric.label} className="inline-flex items-center gap-3">
+                        {index > 0 && <span aria-hidden="true">·</span>}
+                        <span>
+                          {metric.label}:{" "}
+                          <strong className="text-slate-900">{metric.value}</strong>
+                        </span>
                       </span>
-                    </span>
-                  ))}
-                </div>
-              )}
+                    ))}
+                  </div>
+                )}
             </div>
+
+            {priorityItems.length > 0 && (
+              <div data-testid="home-priority-activities" className="space-y-1.5">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  Priority for you
+                </p>
+                <div className="flex flex-wrap gap-2 text-xs">
+                  {priorityItems.map((item) => {
+                    const ActivityIcon = activityIconFor(item.type);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-testid={`priority-activity-${item.type}`}
+                        onClick={() => navigate(item.path)}
+                        title={[item.typeLabel, item.title, item.detail]
+                          .filter(Boolean)
+                          .join(": ")}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold transition hover:brightness-95 ${
+                          ACTIVITY_BUCKET_CLASSES[item.bucket] ||
+                          "bg-slate-50 text-slate-700 border-slate-200"
+                        }`}
+                      >
+                        <span className="text-[9px] font-extrabold uppercase opacity-80">
+                          {ACTIVITY_BUCKET_LABELS[item.bucket]}
+                        </span>
+                        <span className="opacity-50">·</span>
+                        <ActivityIcon className="w-3 h-3 shrink-0" />
+                        <span>{item.typeLabel}:</span>
+                        <span className="max-w-[200px] truncate">
+                          {item.title}
+                        </span>
+                        {item.bucket === "week" && (
+                          <span className="text-[9px] opacity-70">
+                            {fmtActivityDate(item.date)}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            {activeRole.id === "student_parent" &&
+              priorityItems.length === 0 && (
+                <p
+                  data-testid="home-priority-activities-empty"
+                  className="text-xs text-slate-500"
+                >
+                  No events, homework or updates for today, tomorrow or this week.
+                </p>
+              )}
 
             {quickActions.length > 0 ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5 text-xs">

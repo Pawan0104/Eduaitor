@@ -1,10 +1,53 @@
 import mongoose from "mongoose";
 import House from "../models/house.js";
 import Student from "../models/student.js";
+import Class from "../models/class.js";
 import { ensureDefaultHouses } from "../utils/ensureDefaultHouses.js";
 import { createNotificationHelper } from "./notificationController.js";
 
 const getSchoolId = (req) => req.user?.school_id;
+
+const canManageHouses = (role) =>
+  ["school_admin", "staff_admin"].includes(String(role || ""));
+
+/**
+ * Sections where this teacher is the assigned class teacher
+ * (Class.details[].teacherId).
+ */
+const getClassTeacherScopes = async (schoolId, teacherId) => {
+  if (!schoolId || !teacherId) return [];
+  const classes = await Class.find({
+    schoolId,
+    "details.teacherId": teacherId,
+  })
+    .select("_id details.sectionId details.teacherId")
+    .lean();
+  const scopes = [];
+  for (const cls of classes) {
+    for (const d of cls.details || []) {
+      if (
+        String(d.teacherId || "") === String(teacherId) &&
+        d.sectionId
+      ) {
+        scopes.push({ classId: cls._id, sectionId: d.sectionId });
+      }
+    }
+  }
+  return scopes;
+};
+
+const teacherOwnsStudent = async (req, student) => {
+  if (req.user?.role !== "teacher_admin") return true;
+  const scopes = await getClassTeacherScopes(
+    req.user.school_id,
+    req.user.teacher_id,
+  );
+  return scopes.some(
+    (s) =>
+      String(s.classId) === String(student.classId) &&
+      String(s.sectionId) === String(student.sectionId),
+  );
+};
 
 const toObjectId = (id) => {
   if (!id) return id;
@@ -89,6 +132,12 @@ export const getHouses = async (req, res, next) => {
 /* ---------------- CREATE HOUSE ---------------- */
 export const createHouse = async (req, res, next) => {
   try {
+    if (!canManageHouses(req.user?.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only school admin or staff can manage houses.",
+      });
+    }
     const schoolId = getSchoolId(req);
     if (!schoolId) {
       return res.status(403).json({
@@ -147,6 +196,12 @@ export const createHouse = async (req, res, next) => {
 /* ---------------- UPDATE HOUSE (rename etc.) ---------------- */
 export const updateHouse = async (req, res, next) => {
   try {
+    if (!canManageHouses(req.user?.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only school admin or staff can manage houses.",
+      });
+    }
     const schoolId = getSchoolId(req);
     const { name, code, color, description, status } = req.body;
 
@@ -204,6 +259,12 @@ export const updateHouse = async (req, res, next) => {
 /* ---------------- DELETE HOUSE ---------------- */
 export const deleteHouse = async (req, res, next) => {
   try {
+    if (!canManageHouses(req.user?.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only school admin or staff can manage houses.",
+      });
+    }
     const schoolId = getSchoolId(req);
     const house = await House.findOne({ _id: req.params.id, schoolId });
     if (!house) {
@@ -259,6 +320,7 @@ export const getHouseStudents = async (req, res, next) => {
 
     const { houseId, unassigned, search, classId, sectionId, gender } =
       req.query;
+    const isTeacherRole = req.user?.role === "teacher_admin";
     const filter = { schoolId };
 
     if (unassigned === "true" || unassigned === "1") {
@@ -267,12 +329,14 @@ export const getHouseStudents = async (req, res, next) => {
       filter.houseId = houseId;
     }
 
-    if (classId && mongoose.Types.ObjectId.isValid(String(classId))) {
-      filter.classId = classId;
-    }
+    if (!isTeacherRole) {
+      if (classId && mongoose.Types.ObjectId.isValid(String(classId))) {
+        filter.classId = classId;
+      }
 
-    if (sectionId && mongoose.Types.ObjectId.isValid(String(sectionId))) {
-      filter.sectionId = sectionId;
+      if (sectionId && mongoose.Types.ObjectId.isValid(String(sectionId))) {
+        filter.sectionId = sectionId;
+      }
     }
 
     if (gender === "Male" || gender === "Female") {
@@ -294,6 +358,29 @@ export const getHouseStudents = async (req, res, next) => {
       } else {
         Object.assign(filter, nameFilter);
       }
+    }
+
+    if (isTeacherRole) {
+      const scopes = await getClassTeacherScopes(
+        schoolId,
+        req.user.teacher_id,
+      );
+      if (!scopes.length) {
+        return res.json({
+          success: true,
+          data: [],
+          message: "You are not assigned as a class teacher of any section.",
+        });
+      }
+      filter.$and = [
+        ...(filter.$and || []),
+        {
+          $or: scopes.map((s) => ({
+            classId: s.classId,
+            sectionId: s.sectionId,
+          })),
+        },
+      ];
     }
 
     const students = await Student.find(filter)
@@ -329,6 +416,16 @@ export const assignStudentHouse = async (req, res, next) => {
         success: false,
         message: "Student not found.",
       });
+    }
+
+    if (req.user?.role === "teacher_admin") {
+      const owns = await teacherOwnsStudent(req, student);
+      if (!owns) {
+        return res.status(403).json({
+          success: false,
+          message: "You can only assign a house to students in your class.",
+        });
+      }
     }
 
     let house = null;
@@ -394,6 +491,12 @@ export const assignStudentHouse = async (req, res, next) => {
  */
 export const randomAllocateHouses = async (req, res, next) => {
   try {
+    if (!canManageHouses(req.user?.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only school admin or staff can manage houses.",
+      });
+    }
     const schoolId = getSchoolId(req);
     if (!schoolId) {
       return res.status(403).json({

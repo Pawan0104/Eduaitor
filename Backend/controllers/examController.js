@@ -80,6 +80,56 @@ const notifyExamScheduled = async ({
   });
 };
 
+// Upcoming exams for the logged-in parent/student
+export const getStudentUpcomingExams = async (req, res) => {
+  try {
+    if (req.user?.role !== "student_admin") {
+      return res.status(403).json({ message: "Access denied" });
+    }
+    const schoolId = req.user?.school_id;
+    const studentId = req.user?.student_id;
+    if (!schoolId || !studentId) {
+      return res.status(400).json({ message: "School/student not identified" });
+    }
+    const student = await Student.findOne({ _id: studentId, schoolId })
+      .select("classId sectionId")
+      .lean();
+    if (!student) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 7);
+    end.setHours(23, 59, 59, 999);
+
+    const exams = await Exam.find({
+      schoolId,
+      className: student.classId,
+      $or: [{ sectionId: null }, { sectionId: student.sectionId }],
+      examDate: { $gte: start, $lte: end },
+    })
+      .populate("subject", "name")
+      .sort({ examDate: 1, startTime: 1 })
+      .lean();
+
+    const data = exams.map((e) => ({
+      examId: e._id,
+      title: `${e.subject?.name || "Subject"} Exam`,
+      subjectName: e.subject?.name || "Subject",
+      examDate: e.examDate,
+      startTime: e.startTime,
+      endTime: e.endTime,
+      totalMarks: e.totalMarks,
+      passingMarks: e.passingMarks,
+    }));
+    return res.json({ success: true, data });
+  } catch (error) {
+    console.error("getStudentUpcomingExams error:", error);
+    return res.status(500).json({ message: "Failed to load upcoming exams" });
+  }
+};
+
 // Create Exam
 export const createExam = async (req, res) => {
   try {

@@ -9,12 +9,12 @@ import {
   FiEdit2,
   FiFileText,
   FiPrinter,
-  FiRefreshCw,
   FiSearch,
   FiX,
 } from "react-icons/fi";
 import MessageButton from "../components/MessageButton";
 import UserAvatar from "../components/UserAvatar";
+import { useAuth } from "../context/AuthContext";
 import Pagination from "../components/Pagination";
 import { feeNewApi, feeNewList } from "../lib/feeNewApi";
 import {
@@ -407,6 +407,7 @@ const KpiCard = ({ color, top, bottom }) => (
 /* ------------------------------------------------------------------ */
 
 const Students = () => {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -1717,15 +1718,6 @@ const Students = () => {
 
             <button
               type="button"
-              onClick={() => navigate("/school/students/bulk-upload")}
-              className="px-3.5 py-1.5 rounded bg-[#007bff] hover:bg-blue-600 text-white font-semibold text-xs inline-flex items-center gap-1.5 shadow-2xs cursor-pointer transition"
-            >
-              <FiRefreshCw className="w-3.5 h-3.5" />
-              <span>Import</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => navigate("/school/student-manage")}
               className="px-3.5 py-1.5 rounded bg-[#007bff] hover:bg-blue-600 text-white font-semibold text-xs inline-flex items-center gap-1.5 shadow-2xs cursor-pointer transition"
             >
@@ -2087,7 +2079,14 @@ const Students = () => {
                   const enrollment = enrollOf(student);
                   const facility = facilityOf(student);
                   return (
-                    <tr key={student._id} className="hover:bg-indigo-50/40 transition">
+                    <tr
+                      key={student._id}
+                      onClick={(event) => {
+                        if (event.target.closest("button, a, input, select, textarea")) return;
+                        openStudent(student);
+                      }}
+                      className="hover:bg-indigo-50/40 transition cursor-pointer"
+                    >
                       <td className="py-2.5 px-3.5">
                         <div className="flex items-center gap-2.5">
                           <UserAvatar
@@ -2434,7 +2433,79 @@ const Students = () => {
                     📄 View Full Form
                   </button>
                 </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                  {[
+                    ["Attendance", `/school/attendance/student/${drawerStudent._id}`],
+                    ["House Allocation", "/school/house"],
+                    ["Collect Fee", "/school/modified-fee-management?tab=collect"],
+                    ["Payment History", "/school/modified-fee-management?tab=payment-history"],
+                    ["Certificates", "/school/certificates"],
+                    ["Student Documents", "/school/documents"],
+                  ].map(([label, path]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => {
+                        setDrawerStudent(null);
+                        navigate(path);
+                      }}
+                      className="px-2.5 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 text-[11px] font-semibold text-slate-700 text-left cursor-pointer transition"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
+
+              {user?.role === "school_admin" &&
+                (() => {
+                  const sc = drawerStudent.studentCredentials || {};
+                  const pc = drawerStudent.parentCredentials || {};
+                  return (
+                    <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-100 space-y-2">
+                      <p className="text-[11px] font-extrabold uppercase tracking-wide text-indigo-800">
+                        Login Credentials
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
+                        <div className="rounded-lg bg-white border border-indigo-100 p-2.5">
+                          <p className="font-bold text-slate-700 mb-1">
+                            Student Login
+                          </p>
+                          <p>
+                            ID:{" "}
+                            <span className="font-mono font-semibold">
+                              {sc.username || "—"}
+                            </span>
+                          </p>
+                          <p>
+                            Password:{" "}
+                            <span className="font-mono font-semibold">
+                              {sc.temp_password || "—"}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="rounded-lg bg-white border border-indigo-100 p-2.5">
+                          <p className="font-bold text-slate-700 mb-1">
+                            Parent Login
+                          </p>
+                          <p>
+                            ID:{" "}
+                            <span className="font-mono font-semibold">
+                              {pc.username || "—"}
+                            </span>
+                          </p>
+                          <p>
+                            Password:{" "}
+                            <span className="font-mono font-semibold">
+                              {pc.temp_password || "—"}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
               <DrawerSection title="01. Student Basic & Academic Details">
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3">

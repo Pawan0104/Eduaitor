@@ -1,5 +1,5 @@
 import { sortClassesByName } from "../utils/sortClasses";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import {
@@ -22,7 +22,7 @@ import {
   FiThumbsDown,
   FiRefreshCw,
 } from "react-icons/fi";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { FaArrowLeft } from "react-icons/fa";
 
 import { HiOutlineClipboardList, HiSparkles } from "react-icons/hi";
@@ -49,6 +49,12 @@ export default function Assignment() {
   const teacherId = user?.teacher_id;
   const schoolId = user?.school_id;
   const navigate = useNavigate();
+  const location = useLocation();
+  const presetClassId =
+    new URLSearchParams(location.search).get("classId") ||
+    location.state?.classId ||
+    "";
+  const presetAppliedRef = useRef(false);
   const isMobile = window.innerWidth <= 768;
 
   const [editingAssignmentId, setEditingAssignmentId] = useState(null);
@@ -229,6 +235,24 @@ export default function Assignment() {
     }
     setStep(STEP_SUBJECT);
   };
+
+  // Pre-fill class when opened from a student profile shortcut.
+  useEffect(() => {
+    if (
+      presetAppliedRef.current ||
+      !presetClassId ||
+      !classes.length ||
+      isEditMode ||
+      step !== STEP_CLASS
+    ) {
+      return;
+    }
+    const cls = classes.find((c) => String(c._id) === String(presetClassId));
+    if (!cls) return;
+    presetAppliedRef.current = true;
+    pickClass(cls);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classes, presetClassId, step, isEditMode]);
 
   const pickSubject = async (sub) => {
     setSelectedSubject(sub);

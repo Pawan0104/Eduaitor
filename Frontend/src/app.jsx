@@ -69,6 +69,7 @@ import HostelRooms from "./pages/HostelRooms";
 import HostelResidents from "./pages/HostelResidents";
 import HostelVisitors from "./pages/HostelVisitors";
 import HouseAllocation from "./pages/HouseAllocation";
+import TeacherHouseAllocation from "./pages/TeacherHouseAllocation";
 import CommerceSuite from "./pages/CommerceSuite";
 import CommerceInventory from "./pages/CommerceInventory";
 import CommerceStore from "./pages/CommerceStore";
@@ -329,14 +330,14 @@ const App = () => {
           <Route path="settings" element={<SchoolSettings />} />
           <Route path="bulk-upload" element={<BulkUpload />} />
           <Route path="timetable" element={<TimeTable />} />
-          {/* Old fee workspaces are permanently folded into Fee Management (New). */}
+          {/* Old fee aliases now open Fee Pro (Modified Fee Management). */}
           <Route
             path="fee-management"
-            element={<Navigate to="/school/fee-management-new?tab=overview" replace />}
+            element={<Navigate to="/school/modified-fee-management?tab=overview" replace />}
           />
           <Route
             path="fees"
-            element={<Navigate to="/school/fee-management-new?tab=overview" replace />}
+            element={<Navigate to="/school/modified-fee-management?tab=overview" replace />}
           />
           <Route path="fee-management-new" element={<FeeManagementNew />} />
           <Route
@@ -345,15 +346,15 @@ const App = () => {
           />
           <Route
             path="fee-structure"
-            element={<Navigate to="/school/fee-management-new?tab=configuration&screen=structure" replace />}
+            element={<Navigate to="/school/modified-fee-management?tab=structures" replace />}
           />
           <Route
             path="fee-collection"
-            element={<Navigate to="/school/fee-management-new?tab=collection&screen=collect" replace />}
+            element={<Navigate to="/school/modified-fee-management?tab=collect" replace />}
           />
           <Route
             path="fee-history"
-            element={<Navigate to="/school/fee-management-new?tab=collection&screen=payments" replace />}
+            element={<Navigate to="/school/modified-fee-management?tab=payment-history" replace />}
           />
           <Route path="financial-report" element={<FinancialReport />} />
           <Route path="fees/receipt/:paymentId" element={<FeeReceipt />} />
@@ -461,6 +462,7 @@ const App = () => {
             element={<AttendanceReportTeacher />}
           />
           <Route path="syllabus" element={<Syllabus />} />
+          <Route path="subject-content" element={<SyllabusBooksViewer />} />
           <Route path="diary" element={<DiaryTeacher />} />
           <Route path="page-progress" element={<TeacherPageProgress />} />
           <Route path="event" element={<Event />} />
@@ -468,6 +470,7 @@ const App = () => {
           <Route path="notice" element={<Notice />} />
           <Route path="calendar" element={<TeacherCalendar />} />
           <Route path="group" element={<Group />} />
+          <Route path="house" element={<TeacherHouseAllocation />} />
           <Route path="timetable" element={<ReadTimetable />} />
           <Route path="blogs" element={<Blogs />} />
            <Route path="gatepass" element={<TeacherGatepass />} />
@@ -639,11 +642,11 @@ const App = () => {
           />
           <Route
             path="fees"
-            element={<Navigate to="/staff/fee-management-new?tab=collection&screen=collect" replace />}
+            element={<Navigate to="/staff/modified-fee-management?tab=collect" replace />}
           />
           <Route
             path="fee-history"
-            element={<Navigate to="/staff/fee-management-new?tab=collection&screen=payments" replace />}
+            element={<Navigate to="/staff/modified-fee-management?tab=payment-history" replace />}
           />
           <Route path="financial-report" element={<FinancialReport />} />
           <Route path="fees/receipt/:paymentId" element={<FeeReceipt />} />

@@ -334,7 +334,11 @@ export const getTeacher = async (req, res) => {
     }
 
     const teacher = await Teacher.findOne({ _id: req.params.id, schoolId })
-      .select("-password -temp_password")
+      .select(
+        req.user?.role === "school_admin"
+          ? "-password"
+          : "-password -temp_password",
+      )
       .populate("assignedClasses", "name className section")
       .populate("subjects", "name")
       .populate("customRoleId", "name permissions submodulePermissions isActive")

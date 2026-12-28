@@ -104,6 +104,9 @@ export const createDiary = async (req, res) => {
 
 export const getDiary = async (req, res) => {
   try {
+    if (req.user?.role !== "teacher_admin" || !req.user?.teacher_id) {
+      return res.status(403).json({ error: "Access denied" });
+    }
     const filter = withSessionInclusive(req, {
       teacherId: req.user.teacher_id,
     });

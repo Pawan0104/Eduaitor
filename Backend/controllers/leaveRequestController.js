@@ -1,4 +1,5 @@
 import LeaveRequest from "../models/leaveRequest.js";
+import Calendar from "../models/calendar.js";
 import Student from "../models/student.js";
 import Class from "../models/class.js";
 import { createNotificationHelper } from "./notificationController.js";
@@ -22,6 +23,53 @@ const getClassTeacherIds = async (schoolId, sectionId) => {
   );
 
   return section?.teacherId ? [section.teacherId] : [];
+};
+
+const dayStartOf = (value) => {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+};
+
+const fmtHolidayRange = (holiday) => {
+  const start = holiday.startDate
+    ? new Date(holiday.startDate).toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      })
+    : "";
+  const end = holiday.endDate
+    ? new Date(holiday.endDate).toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      })
+    : "";
+  const range = end && end !== start ? `${start} – ${end}` : start;
+  return `${holiday.title || "Holiday"}${range ? ` (${range})` : ""}`;
+};
+
+/** Find school calendar holidays that overlap the requested leave range. */
+const findHolidayConflicts = async (schoolId, fromDate, toDate) => {
+  const from = dayStartOf(fromDate);
+  const to = dayStartOf(toDate);
+  if (!from || !to) return [];
+
+  const holidays = await Calendar.find({
+    schoolId,
+    type: "Holiday",
+  })
+    .select("title startDate endDate")
+    .lean();
+
+  return holidays.filter((holiday) => {
+    if (!holiday?.startDate) return false;
+    const hStart = dayStartOf(holiday.startDate);
+    const hEnd = dayStartOf(holiday.endDate || holiday.startDate);
+    if (!hStart || !hEnd) return false;
+    return hStart.getTime() <= to.getTime() && hEnd.getTime() >= from.getTime();
+  });
 };
 
 /* ═══════════════════════════════════════════════════
@@ -52,6 +100,30 @@ export const createLeaveRequest = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: "From date cannot be after To date",
+      });
+    }
+
+    // Leave cannot be applied on dates already marked as a school
+    // holiday / vacation in the school calendar.
+    const holidayConflicts = await findHolidayConflicts(
+      schoolId,
+      fromDate,
+      toDate,
+    );
+    if (holidayConflicts.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Leave cannot be applied for these dates because ${
+          holidayConflicts.length > 1 ? "they are school holidays" : "it is a school holiday"
+        }: ${holidayConflicts.map(fmtHolidayRange).join(", ")}. Please choose other dates.`,
+        data: {
+          holidays: holidayConflicts.map((h) => ({
+            id: h._id,
+            title: h.title || "Holiday",
+            startDate: h.startDate,
+            endDate: h.endDate || h.startDate,
+          })),
+        },
       });
     }
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import {
   FaArrowLeft,
@@ -147,14 +147,19 @@ function ViewChapterModal({ chapter, book, onClose }) {
  */
 export default function SyllabusBooksViewer() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const isMobile = typeof window !== "undefined" && window.innerWidth <= 768;
   const isParent = user?.loginAs === "parent";
+  const isTeacher = user?.role === "teacher_admin";
 
   const [catalog, setCatalog] = useState([]);
   const [loading, setLoading] = useState(true);
   const [boardId, setBoardId] = useState("");
   const [studentClassName, setStudentClassName] = useState("");
+  const [teacherClasses, setTeacherClasses] = useState([]);
+  const [selectedTeacherClassId, setSelectedTeacherClassId] = useState("");
+  const [teacherSubjectNames, setTeacherSubjectNames] = useState([]);
 
   /** "books" | "chapters" */
   const [screen, setScreen] = useState("books");
@@ -189,11 +194,13 @@ export default function SyllabusBooksViewer() {
         const boards = res.data.data || [];
         setCatalog(boards);
         const fromApi = res.data.studentClassName || preferredClass || "";
-        setStudentClassName(fromApi);
-        if (boards[0]?._id) setBoardId(boards[0]._id);
-        if (!fromApi) {
-          toast.info("No class is linked to this account yet");
+        if (user?.role !== "teacher_admin") {
+          setStudentClassName(fromApi);
+          if (!fromApi) {
+            toast.info("No class is linked to this account yet");
+          }
         }
+        if (boards[0]?._id) setBoardId(boards[0]._id);
       } catch (err) {
         toast.error(
           err.response?.data?.message || "Failed to load syllabus books",
@@ -205,6 +212,52 @@ export default function SyllabusBooksViewer() {
     load();
   }, [user?.student_id]);
 
+  const applyTeacherClass = (cls) => {
+    if (!cls) return;
+    const match = String(cls.name || "").match(/(\d{1,2})/);
+    setStudentClassName(match ? match[1] : String(cls.name || ""));
+    const subjectNames = new Set();
+    (cls.details || []).forEach((d) =>
+      (d.subjectTeachers || []).forEach((st) => {
+        if (
+          String(st.teacherId?._id || st.teacherId || "") ===
+          String(user?.teacher_id || "")
+        ) {
+          const nm = String(st.subjectId?.name || "").trim().toLowerCase();
+          if (nm) subjectNames.add(nm);
+        }
+      }),
+    );
+    setTeacherSubjectNames([...subjectNames]);
+  };
+
+  useEffect(() => {
+    if (!isTeacher || !user?.teacher_id) return;
+    let active = true;
+    (async () => {
+      try {
+        const res = await axios.get(`${API}/classes/teacher/my-classes`, {
+          withCredentials: true,
+        });
+        if (!active) return;
+        const list = res.data?.classes || [];
+        setTeacherClasses(list);
+        const wanted = searchParams.get("classId");
+        const initial =
+          list.find((c) => String(c._id) === String(wanted)) || list[0];
+        if (initial) {
+          setSelectedTeacherClassId(String(initial._id));
+          applyTeacherClass(initial);
+        }
+      } catch {
+        if (active) setTeacherClasses([]);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isTeacher, user?.teacher_id]);
+
   const board = useMemo(
     () => catalog.find((b) => b._id === boardId),
     [catalog, boardId],
@@ -212,10 +265,34 @@ export default function SyllabusBooksViewer() {
 
   const books = useMemo(() => {
     if (!board?.books) return [];
-    // Student/parent: only books for their own class
     if (!studentClassName) return [];
-    return board.books.filter((b) => b.className === studentClassName);
-  }, [board, studentClassName]);
+    const classBooks = board.books.filter(
+      (b) => String(b.className) === String(studentClassName),
+    );
+    if (isTeacher && teacherSubjectNames.length > 0) {
+      const mine = classBooks.filter((b) =>
+        teacherSubjectNames.includes(
+          String(b.subjectName || "").trim().toLowerCase(),
+        ),
+      );
+      // Keep all class books if the catalog subject naming differs from the
+      // school's subject naming (e.g. school "Physics" vs catalog "Science").
+      if (mine.length > 0) return mine;
+    }
+    return classBooks;
+  }, [board, studentClassName, isTeacher, teacherSubjectNames]);
+
+  useEffect(() => {
+    if (!isTeacher || !catalog.length || !studentClassName) return;
+    const hasClassBooks = (boardDoc) =>
+      (boardDoc?.books || []).some(
+        (b) => String(b.className) === String(studentClassName),
+      );
+    const current = catalog.find((b) => b._id === boardId);
+    if (hasClassBooks(current)) return;
+    const next = catalog.find(hasClassBooks);
+    if (next) setBoardId(next._id);
+  }, [isTeacher, catalog, boardId, studentClassName]);
 
   const openBook = async (book) => {
     setLoadingChapters(true);
@@ -265,14 +342,22 @@ export default function SyllabusBooksViewer() {
 
       <div className="mb-5">
         <h1 className="text-xl font-semibold">
-          {screen === "chapters" ? "Book chapters" : "Syllabus Books"}
+          {screen === "chapters"
+            ? "Book chapters"
+            : isTeacher
+              ? "Subject Content"
+              : "Syllabus Books"}
         </h1>
         <p className="text-xs text-slate-500 mt-1">
           {screen === "chapters"
             ? `Chapters inside “${selectedBook?.title || "book"}”`
-            : `${isParent ? "Browse your child's" : "Browse your"} NCERT / CBSE / RBSE books${
-                studentClassName ? ` · Class ${studentClassName}` : ""
-              }`}
+            : isTeacher
+              ? `Browse NCERT / CBSE / RBSE books for the classes and subjects you teach${
+                  studentClassName ? ` · Class ${studentClassName}` : ""
+                }`
+              : `${isParent ? "Browse your child's" : "Browse your"} NCERT / CBSE / RBSE books${
+                  studentClassName ? ` · Class ${studentClassName}` : ""
+                }`}
         </p>
       </div>
 
@@ -301,13 +386,38 @@ export default function SyllabusBooksViewer() {
             </div>
             <div>
               <label className="text-xs font-medium">Class</label>
-              <div
-                className={`${fieldCls} flex items-center font-semibold text-slate-700`}
-              >
-                {studentClassName
-                  ? `Class ${studentClassName}`
-                  : "Class not linked"}
-              </div>
+              {isTeacher ? (
+                <select
+                  className={fieldCls}
+                  value={selectedTeacherClassId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedTeacherClassId(nextId);
+                    const cls = teacherClasses.find(
+                      (c) => String(c._id) === String(nextId),
+                    );
+                    applyTeacherClass(cls);
+                  }}
+                >
+                  {teacherClasses.length === 0 ? (
+                    <option value="">No classes assigned</option>
+                  ) : (
+                    teacherClasses.map((c) => (
+                      <option key={c._id} value={c._id}>
+                        {c.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              ) : (
+                <div
+                  className={`${fieldCls} flex items-center font-semibold text-slate-700`}
+                >
+                  {studentClassName
+                    ? `Class ${studentClassName}`
+                    : "Class not linked"}
+                </div>
+              )}
             </div>
           </div>
 

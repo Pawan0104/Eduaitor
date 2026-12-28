@@ -33,7 +33,7 @@ const SCHOOL_PATHS = {
   module_diary: "/school/diary",
   module_certificates: "/school/certificates",
   module_fee_management:
-    "/school/fee-management-new?tab=overview",
+    "/school/modified-fee-management?tab=overview",
   module_payroll_accounts: "/school/staff-attendance",
   module_school_commerce: "/school/commerce-suite",
   module_transport_management: "/school/transport",
@@ -63,19 +63,15 @@ const SUB_TAB_PATHS = {
       class_tests: "/school/class-test",
     },
     module_fee_management: {
-      collect_fee:
-        "/school/fee-management-new?tab=collection&screen=collect",
-      fee_structure:
-        "/school/fee-management-new?tab=configuration&screen=structure",
+      collect_fee: "/school/modified-fee-management?tab=collect",
+      fee_structure: "/school/modified-fee-management?tab=structures",
       fee_history:
-        "/school/fee-management-new?tab=collection&screen=payments",
-      defaulters: "/school/fee-management-new?tab=reports",
+        "/school/modified-fee-management?tab=payment-history",
+      defaulters: "/school/modified-fee-management?tab=defaulters",
       reference_workspace:
-        "/school/fee-management-new?tab=overview",
-      mis_fee_overview:
-        "/school/fee-management-new?tab=reports",
-      gateway_reports:
-        "/school/fee-management-new?tab=reports",
+        "/school/modified-fee-management?tab=dashboard",
+      mis_fee_overview: "/school/modified-fee-management?tab=reports",
+      gateway_reports: "/school/modified-fee-management?tab=reports",
     },
     module_certificates: {
       generator: "/school/certificates",
@@ -181,7 +177,7 @@ const STAFF_PATHS = {
   module_assignments: "/staff/assignments",
   module_diary: "/staff/diary",
   module_certificates: "/staff/documents",
-  module_fee_management: "/staff/fee-management-new?tab=overview",
+  module_fee_management: "/staff/modified-fee-management?tab=overview",
   module_payroll_accounts: "/staff/attendance/manage",
   module_school_commerce: "/staff/menu",
   module_transport_management: "/staff/transport",
@@ -211,7 +207,7 @@ const STUDENT_PATHS = {
   module_homework: "/student/assignment",
   module_assignments: "/student/assignment",
   module_diary: "/student/diary",
-  module_certificates: "/student/menu",
+  module_certificates: "/student/certificates",
   module_fee_management: "/student/menu",
   module_payroll_accounts: "/student/menu",
   module_school_commerce: "/student/menu",
@@ -242,7 +238,7 @@ const PARENT_PATHS = {
   module_homework: "/parent/assignment",
   module_assignments: "/parent/assignment",
   module_diary: "/parent/diary",
-  module_certificates: "/parent/menu",
+  module_certificates: "/parent/certificates",
   module_fee_management: "/parent/fees",
   module_payroll_accounts: "/parent/menu",
   module_school_commerce: "/parent/store",
