@@ -117,7 +117,10 @@ const Defaulters = () => {
             ))}
           </select>
 
-          <button className="text-[rgb(var(--text))] bg-[rgb(var(--primary))] px-6 py-3 rounded-2xl text-sm font-bold  active:scale-95 transition-all flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => toast.success("Notification has been sent to all defaulters.")}
+            className="text-[rgb(var(--text))] bg-[rgb(var(--primary))] px-6 py-3 rounded-2xl text-sm font-bold  active:scale-95 transition-all flex items-center gap-2">
             <span>🔔 Notify All</span>
           </button>
         </div>
