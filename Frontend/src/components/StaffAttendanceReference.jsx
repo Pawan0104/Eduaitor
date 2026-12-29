@@ -969,15 +969,6 @@ export default function StaffAttendanceReference() {
 
   const persistAttendance = async ({ member, targetDate, payload }) => {
     if (!member) return false;
-    if (
-      member.personType === "teacher" &&
-      !hasPendingTeacherRequest(member, targetDate)
-    ) {
-      toast.error(
-        "Teacher must submit an attendance request before admin can mark/update attendance for this date.",
-      );
-      return false;
-    }
     const backendStatus =
       payload.status === "Late" ? "Present" : payload.status;
     if (!["Present", "Absent", "Leave", "Half Day"].includes(backendStatus)) {
