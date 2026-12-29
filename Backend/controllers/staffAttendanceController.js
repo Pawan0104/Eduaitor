@@ -399,6 +399,7 @@ export const saveStaffAttendance = async (req, res, next) => {
 
     // Admin can mark teacher attendance directly; no prior teacher request
     // is required.
+    let approvedRequest = null;
 
     const existing = await StaffAttendance.findOne({
       schoolId,
