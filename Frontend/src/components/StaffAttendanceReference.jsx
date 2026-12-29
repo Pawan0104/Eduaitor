@@ -764,9 +764,8 @@ export default function StaffAttendanceReference() {
       await loadAttendanceRequests();
       return res.data;
     } catch (error) {
-      toast.error(
-        error?.response?.data?.message || "Failed to update attendance request",
-      );
+      const msg = error?.response?.data?.message || "Failed to update attendance request";
+      if (msg !== "Attendance request not found.") toast.error(msg);
     }
   };
 
