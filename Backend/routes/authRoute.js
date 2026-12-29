@@ -27,6 +27,11 @@ router.post(
   authMiddleware,
   updateStudentPasswordByParent,
 );
+router.post(
+  "/admin/student-password",
+  authMiddleware,
+  updateStudentPasswordByAdmin,
+);
 router.get("/parent/children", authMiddleware, getParentChildren);
 router.post("/parent/switch-child", authMiddleware, switchParentChild);
 

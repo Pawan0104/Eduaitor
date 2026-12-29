@@ -1466,6 +1466,31 @@ const CredentialsCard = ({ title, icon, creds }) => (
         <p className="text-base font-semibold text-[rgb(var(--text))] tracking-widest">
           {creds.temp_password || "—"}
         </p>
+        {user?.role === "school_admin" && (
+          <button
+            type="button"
+            onClick={async () => {
+              const np = window.prompt("Enter new password for student (min 4 chars):");
+              if (!np) return;
+              if (np.length < 4) return toast.error("Password too short");
+              try {
+                await axios.post(
+                  `${API}/auth/admin/student-password`,
+                  { newPassword: np, studentId: student._id },
+                  { withCredentials: true },
+                );
+                toast.success("Student password updated");
+                // refresh student
+                if (typeof fetchStudent === "function") fetchStudent();
+              } catch (e) {
+                toast.error(e?.response?.data?.message || "Failed to update password");
+              }
+            }}
+            className="mt-2 text-xs font-bold text-white bg-[rgb(var(--primary-dark, var(--primary)))] px-3 py-1 rounded-lg"
+          >
+            Update Password
+          </button>
+        )}
       </div>
     </div>
 

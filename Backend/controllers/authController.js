@@ -1506,6 +1506,51 @@ export const dismissPasswordPrompt = async (req, res) => {
  * POST /auth/parent/student-password
  * Parent sets/resets the active (or specified) child's student login password.
  */
+export const updateStudentPasswordByAdmin = async (req, res) => {
+  try {
+    if (req.user?.role !== "school_admin") {
+      return res.status(403).json({ success: false, message: "School admin only" });
+    }
+    const { newPassword, studentId: bodyStudentId } = req.body || {};
+    if (!newPassword || String(newPassword).length < 4) {
+      return res.status(400).json({ success: false, message: "Password too short" });
+    }
+    const schoolId = req.user.school_id;
+    const targetId = bodyStudentId || req.user.student_id;
+    if (!targetId) {
+      return res.status(400).json({ success: false, message: "studentId is required" });
+    }
+    const student = await Student.findOne({ _id: targetId, schoolId });
+    if (!student) {
+      return res.status(404).json({ success: false, message: "Student not found" });
+    }
+    const hashed = await bcrypt.hash(String(newPassword), 10);
+    const updated = await Student.findByIdAndUpdate(
+      student._id,
+      {
+        $set: {
+          "studentCredentials.password": hashed,
+          "studentCredentials.temp_password": String(newPassword),
+          "studentCredentials.firstTimeLogin": false,
+        },
+      },
+      { new: true },
+    ).select("studentCredentials.username firstName lastName studentId");
+    return res.json({
+      success: true,
+      message: "Student password updated",
+      data: {
+        studentId: updated?.studentId,
+        username: updated?.studentCredentials?.username,
+        name: `${updated?.firstName || ""} ${updated?.lastName || ""}`.trim(),
+      },
+    });
+  } catch (err) {
+    console.error("updateStudentPasswordByAdmin error:", err);
+    return res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
 export const updateStudentPasswordByParent = async (req, res) => {
   try {
     if (req.user?.role !== "student_admin" || req.user?.loginAs !== "parent") {
