@@ -397,19 +397,8 @@ export const saveStaffAttendance = async (req, res, next) => {
       });
     }
 
-    let approvedRequest = null;
-    if (type === "teacher") {
-      approvedRequest = await findAttendanceRequest(
-        schoolId, staffId, attendanceDate, "pending",
-      );
-      if (!approvedRequest) {
-        return res.status(403).json({
-          success: false,
-          message:
-            "Teacher must submit an attendance request before admin can mark their attendance for this date.",
-        });
-      }
-    }
+    // Admin can mark teacher attendance directly; no prior teacher request
+    // is required.
 
     const existing = await StaffAttendance.findOne({
       schoolId,
@@ -491,19 +480,8 @@ export const updateStaffAttendance = async (req, res, next) => {
       });
     }
 
+    // Admin can update teacher attendance directly; no prior request required.
     let approvedRequest = null;
-    if (record.personType === "teacher") {
-      approvedRequest = await findAttendanceRequest(
-        schoolId, record.staffId, record.date, "pending",
-      );
-      if (!approvedRequest) {
-        return res.status(403).json({
-          success: false,
-          message:
-            "Teacher must submit an attendance request before admin can update their attendance for this date.",
-        });
-      }
-    }
 
     record.status = status;
     record.note = note || record.note;
