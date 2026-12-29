@@ -20,7 +20,6 @@ const TABS = [
   { key: "payment-history", label: "Payment History" },
   { key: "dues-list", label: "Dues" },
   { key: "defaulters", label: "Defaulters" },
-  { key: "late-fee", label: "Late Fee" },
   { key: "discounts", label: "Discount Master" },
   { key: "transport-master", label: "Transport Master" },
   { key: "transport-assign", label: "Assign Transport" },
