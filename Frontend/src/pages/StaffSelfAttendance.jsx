@@ -66,6 +66,11 @@ export default function StaffSelfAttendance() {
   const [todayRequest, setTodayRequest] = useState(null);
   const [liveLoc, setLiveLoc] = useState(null);
   const [locError, setLocError] = useState("");
+  const today = new Date();
+  const [viewMonth, setViewMonth] = useState(today.getMonth() + 1);
+  const [viewYear, setViewYear] = useState(today.getFullYear());
+  const [records, setRecords] = useState([]);
+  const [loadingRecords, setLoadingRecords] = useState(false);
 
   const loadToday = useCallback(async () => {
     try {
@@ -96,9 +101,28 @@ export default function StaffSelfAttendance() {
     }
   }, [isTeacher]);
 
+  const fetchRecords = useCallback(async () => {
+    try {
+      setLoadingRecords(true);
+      const { data } = await axios.get(`${API}/staff-attendance/records`, {
+        params: { month: viewMonth, year: viewYear },
+        withCredentials: true,
+      });
+      setRecords(data.data || []);
+    } catch (err) {
+      setRecords([]);
+    } finally {
+      setLoadingRecords(false);
+    }
+  }, [viewMonth, viewYear]);
+
   useEffect(() => {
     loadToday();
   }, [loadToday]);
+
+  useEffect(() => {
+    fetchRecords();
+  }, [fetchRecords]);
 
   const refreshLocation = async () => {
     try {
@@ -368,6 +392,70 @@ export default function StaffSelfAttendance() {
                   : "Mark Present"}
             </button>
           </>
+        )}
+      </div>
+
+      {/* Detailed day-wise attendance report */}
+      <div className="max-w-lg mx-auto mt-6 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold">My attendance report</h2>
+          <div className="flex items-center gap-2">
+            <select
+              value={viewMonth}
+              onChange={(e) => setViewMonth(Number(e.target.value))}
+              className="rounded-lg border px-2 py-1 text-xs bg-[rgb(var(--surface))]"
+            >
+              {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                <option key={m} value={m}>
+                  {new Date(2020, m - 1, 1).toLocaleString("en-IN", {
+                    month: "short",
+                  })}
+                </option>
+              ))}
+            </select>
+            <select
+              value={viewYear}
+              onChange={(e) => setViewYear(Number(e.target.value))}
+              className="rounded-lg border px-2 py-1 text-xs bg-[rgb(var(--surface))]"
+            >
+              {Array.from({ length: 5 }, (_, i) => today.getFullYear() - 2 + i).map(
+                (y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ),
+              )}
+            </select>
+          </div>
+        </div>
+        {loadingRecords ? (
+          <p className="text-xs text-[rgb(var(--text-muted))]">
+            Loading report…
+          </p>
+        ) : records.length === 0 ? (
+          <p className="text-xs text-[rgb(var(--text-muted))]">
+            No attendance records for this month.
+          </p>
+        ) : (
+          <div className="grid grid-cols-7 gap-1 text-xs">
+            {records.map((r) => (
+              <div
+                key={r._id}
+                className={`rounded-lg border p-1 text-center ${
+                  r.status === "Present"
+                    ? "bg-emerald-50 border-emerald-200"
+                    : r.status === "Absent"
+                      ? "bg-rose-50 border-rose-200"
+                      : "bg-amber-50 border-amber-200"
+                }`}
+              >
+                <div className="font-bold">
+                  {new Date(r.date).getDate()}
+                </div>
+                <div className="text-[10px]">{r.status}</div>
+              </div>
+            ))}
+          </div>
         )}
       </div>
     </div>

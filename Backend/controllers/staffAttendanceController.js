@@ -268,7 +268,9 @@ export const getStaffAttendanceRecords = async (req, res, next) => {
     const self = resolveSelfPerson(req.user);
     // Teachers may only inspect their own attendance records.
     const staffId =
-      req.user?.role === "teacher_admin" ? self?.staffId : requestedStaffId;
+      req.user?.role === "teacher_admin" || req.user?.role === "staff_admin"
+        ? self?.staffId
+        : requestedStaffId;
 
     if (!staffId || !month || !year) {
       return res.status(400).json({
