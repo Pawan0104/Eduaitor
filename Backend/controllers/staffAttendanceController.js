@@ -767,56 +767,8 @@ export const selfPunchStaffAttendance = async (req, res, next) => {
       });
     }
 
-    // Teachers must submit an attendance request; school admin approves it.
-    if (self.personType === "teacher") {
-      let request = await findAttendanceRequest(schoolId, self.staffId, start, null);
-      if (request && request.requestStatus !== "rejected") {
-        return res.status(400).json({
-          success: false,
-          message: "Attendance request already submitted for today.",
-          data: request,
-        });
-      }
-      const payload = {
-        schoolId,
-        staffId: self.staffId,
-        personType: "teacher",
-        date: start,
-        status,
-        note,
-        requestStatus: "pending",
-        locationMode,
-        latitude,
-        longitude,
-        accuracyM: Number.isFinite(accuracyM) ? accuracyM : null,
-        distanceFromSchoolM,
-        reviewedBy: null,
-        reviewedAt: null,
-        reviewNote: "",
-      };
-      if (request) {
-        Object.assign(request, payload);
-        await request.save();
-      } else {
-        request = await StaffAttendanceRequest.create(payload);
-      }
-      await createNotificationHelper({
-        title: "Teacher Attendance Request",
-        message: `A new attendance request (${status}) is awaiting your approval.`,
-        notificationType: "attendance",
-        createdBy: req.user._id,
-        schoolId,
-        targets: [{ type: "role", roles: ["school_admin"], schoolId }],
-        systemKey: `staff-attendance-request:${request._id}:submitted`,
-        link: "/school/staff-attendance",
-      });
-      return res.status(201).json({
-        success: true,
-        message: "Attendance request submitted for admin approval.",
-        data: request,
-      });
-    }
-
+    // Staff and teachers mark their own attendance directly; no admin
+    // approval step is required.
     const record = await StaffAttendance.create({
       schoolId,
       staffId: self.staffId,
