@@ -1438,7 +1438,9 @@ const StatCard = ({ label, value, color }) => (
   </div>
 );
 
-const CredentialsCard = ({ title, icon, creds }) => (
+const CredentialsCard = ({ title, icon, creds }) => {
+  const { user } = useAuth();
+  return (
   <div className="bg-[rgb(var(--surface))] rounded-2xl border border-gray-100 shadow-sm p-5">
     <div className="flex items-center gap-2 mb-4">
       <span className="text-base">{icon}</span>
@@ -1502,6 +1504,7 @@ const CredentialsCard = ({ title, icon, creds }) => (
     </div>
   </div>
 );
+};
 
 const Loader = () => (
   <div className="min-h-screen flex items-center justify-center text-[rgb(var(--text-muted))]">
