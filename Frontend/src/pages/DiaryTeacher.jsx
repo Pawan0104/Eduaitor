@@ -13,6 +13,7 @@ const EMPTY_FORM = {
   classId: "",
   sectionId: "",
   subjectId: "",
+  date: new Date().toISOString().slice(0, 10),
   classwork: "",
   homework: "",
   remarks: "",
@@ -407,6 +408,7 @@ export default function DiaryTeacher() {
         payload.append("classId", form.classId);
         payload.append("sectionId", form.sectionId);
         payload.append("subjectId", form.subjectId);
+        if (form.date) payload.append("date", form.date);
         payload.append("type", entry.type);
         payload.append("content", entry.content);
         if (entry.dueDate) payload.append("dueDate", entry.dueDate);
@@ -543,6 +545,15 @@ export default function DiaryTeacher() {
                   </option>
                 ))}
               </select>
+            </Field>
+
+            <Field label="Date">
+              <input
+                type="date"
+                className={fieldCls()}
+                value={form.date}
+                onChange={(e) => setForm({ ...form, date: e.target.value })}
+              />
             </Field>
 
             {/* Step indicator */}
