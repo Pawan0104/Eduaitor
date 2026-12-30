@@ -473,6 +473,11 @@ export default function CompulsorySubjects() {
                 })}
                 {subjects.length === 0 && <p className="text-xs text-slate-400 col-span-full text-center py-4">No subjects found.</p>}
               </div>
+              <div className="flex justify-end pt-2">
+                <button type="button" onClick={saveCommonSubjects} className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer text-xs">
+                  Save Common Subjects ({commonSelected.size})
+                </button>
+              </div>
             </div>
 
             {/* B. Stream Compulsory */}
