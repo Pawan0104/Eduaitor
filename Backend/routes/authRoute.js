@@ -4,6 +4,7 @@ import {
   changePassWord,
   dismissPasswordPrompt,
   updateStudentPasswordByParent,
+  updateStudentPasswordByAdmin,
   lookupParentSchools,
   getParentChildren,
   switchParentChild,
