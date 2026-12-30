@@ -58,31 +58,27 @@ export const createDiary = async (req, res) => {
         "",
     });
 
-    // 🔴 NOTIFICATION LOGIC
-    let title = "New Diary Update 📘";
-    let message = data.content;
-
-    if (data.type === "homework") {
-      title = "New Homework 📚";
-      message = `Homework assigned. Due: ${data.dueDate ? new Date(data.dueDate).toLocaleDateString() : "N/A"
-        }`;
-    }
-
-    if (data.type === "classwork") {
-      title = "Classwork Update 📝";
-      message = "New classwork has been added.";
-    }
-
-    if (data.type === "remark") {
-      title = "Teacher Remark 💬";
-      message = data.content;
-    }
+    // 🔴 NOTIFICATION LOGIC — single entry per diary update
+    let teacherName = "";
+    try {
+      const t = await (await import("../models/teacher.js")).default.findById(req.user.teacher_id).select("fullName name").lean();
+      teacherName = t?.fullName || t?.name || "";
+    } catch (_) {}
+    let subjectName = "";
+    try {
+      if (data.subjectId) {
+        const s = await (await import("../models/subject.js")).default.findById(data.subjectId).select("name").lean();
+        subjectName = s?.name || "";
+      }
+    } catch (_) {}
+    const title = "Diary updated";
+    const message = `Diary updated by (${teacherName || "Teacher"} - ${subjectName || "Subject"})`;
 
     await createNotificationHelper({
       title,
       message,
       notificationType: "diary",
-      eventType: data.type === "homework" ? "DIARY.HOMEWORK_ASSIGNED" : "DIARY.DIARY_NOTE",
+      eventType: "DIARY.DIARY_NOTE",
       createdBy: req.user._id,
       schoolId: req.user.school_id,
       targets: [
