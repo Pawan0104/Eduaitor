@@ -293,6 +293,7 @@ export default function DiaryTeacher() {
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [attachments, setAttachments] = useState([]);
+  const [attachmentFor, setAttachmentFor] = useState("classwork");
   const [fileInputKey, setFileInputKey] = useState(0);
 
   // List state
@@ -412,7 +413,9 @@ export default function DiaryTeacher() {
         payload.append("type", entry.type);
         payload.append("content", entry.content);
         if (entry.dueDate) payload.append("dueDate", entry.dueDate);
-        attachments.forEach((file) => payload.append("attachments", file));
+        if (entry.type === attachmentFor) {
+          attachments.forEach((file) => payload.append("attachments", file));
+        }
 
         await axios.post(`${API}/diary`, payload, { withCredentials: true });
       }
@@ -637,6 +640,15 @@ export default function DiaryTeacher() {
 
             {/* Attachment */}
             <Field label="Attachment (optional)">
+              <select
+                className={fieldCls()}
+                value={attachmentFor}
+                onChange={(e) => setAttachmentFor(e.target.value)}
+              >
+                <option value="classwork">Classwork</option>
+                <option value="homework">Homework</option>
+                <option value="remark">Remarks</option>
+              </select>
               <input
                 key={fileInputKey}
                 type="file"
