@@ -1,279 +1,851 @@
 import { sortClassesByName } from "../utils/sortClasses";
-import { useEffect, useRef, useState } from "react";
+import { sortByName } from "../utils/sortOptions";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate, useLocation } from "react-router-dom";
-import { FaArrowLeft } from "react-icons/fa";
+import {
+  FaArrowLeft,
+  FaCalendarAlt,
+  FaTimes,
+  FaPaperclip,
+  FaPencilAlt,
+  FaPlus,
+} from "react-icons/fa";
 
 const API = import.meta.env.VITE_API_URL;
 
-const EMPTY_FORM = {
-  classId: "",
-  sectionId: "",
-  subjectId: "",
-  date: new Date().toISOString().slice(0, 10),
-  classwork: "",
-  homework: "",
-  remarks: "",
-  dueDate: "",
+const MONTHS_SHORT = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+const pad = (n) => String(n).padStart(2, "0");
+const startOfDay = (d) => {
+  const x = new Date(d);
+  x.setHours(0, 0, 0, 0);
+  return x;
+};
+const endOfDay = (d) => {
+  const x = new Date(d);
+  x.setHours(23, 59, 59, 999);
+  return x;
+};
+const fmtShort = (d) =>
+  d ? `${pad(d.getDate())} ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}` : "";
+const dateKey = (d) =>
+  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+const expandAcademicYear = (ay) => {
+  const raw = String(ay || "").trim();
+  const m = raw.match(/^(\d{4})-(\d{2}|\d{4})$/);
+  if (!m) return raw;
+  const start = m[1];
+  const end = m[2].length === 2 ? `${start.slice(0, 2)}${m[2]}` : m[2];
+  return `${start}-${end}`;
 };
 
-const TYPE_STYLES = {
-  homework: {
-    badge: "bg-amber-50 text-amber-700 border border-amber-200",
-    accent: "border-l-amber-400",
-  },
-  classwork: {
-    badge: "bg-blue-50 text-blue-700 border border-blue-200",
-    accent: "border-l-blue-400",
-  },
-  remark: {
-    badge: "bg-violet-50 text-violet-700 border border-violet-200",
-    accent: "border-l-violet-400",
-  },
+const deriveAcademicYear = (date, ay) => {
+  if (ay) return expandAcademicYear(ay);
+  const d = date || new Date();
+  const y = d.getFullYear();
+  const m = d.getMonth() + 1;
+  const start = m >= 4 ? y : y - 1;
+  return `${start}-${start + 1}`;
 };
 
-// ─── Validation ────────────────────────────────────────────────────────────────
-function validate(form) {
-  const errors = {};
-  if (!form.classId) errors.classId = "Please select a class";
-  if (!form.sectionId) errors.sectionId = "Please select a section";
-  if (!form.subjectId) errors.subjectId = "Please select a subject";
-  // Content is optional now (classwork/homework/remarks can be left blank)
-  const isHomework = form.type === "homework" || (form.homework && form.homework.trim());
-  if (isHomework && !form.dueDate)
-    errors.dueDate = "Due date is required for homework";
-  return errors;
-}
+const joinText = (list) =>
+  (list || [])
+    .map((t) => String(t || "").trim())
+    .filter(Boolean)
+    .join("\n\n");
 
-// ─── Field wrapper ─────────────────────────────────────────────────────────────
-function Field({ label, error, children }) {
+const fieldCls = (err) =>
+  `w-full text-sm border rounded-lg px-3 py-2 bg-[rgb(var(--surface))] text-[rgb(var(--text))] focus:outline-none focus:ring-2 focus:ring-slate-400 disabled:opacity-40 transition ${
+    err ? "border-red-300" : "border-slate-200"
+  }`;
+
+const cellLink =
+  "block max-w-[170px] truncate text-[#099743] hover:underline cursor-pointer text-left";
+
+function Field({ label, error, children, hint }) {
   return (
     <div className="flex flex-col gap-1">
-      {label && <label className="text-xs font-medium ">{label}</label>}
+      {label && <label className="text-xs font-semibold text-slate-600">{label}</label>}
       {children}
+      {hint && !error && <p className="text-[11px] text-slate-400">{hint}</p>}
       {error && <p className="text-xs text-red-500">{error}</p>}
     </div>
   );
 }
 
-// ─── Select / Input shared style ───────────────────────────────────────────────
-const fieldCls = (err) =>
-  `w-full text-sm border rounded-xl px-3 py-2.5 bg-[rgb(var(--surface))] text-[rgb(var(--text))] focus:outline-none focus:ring-2 focus:ring-slate-400 disabled:opacity-40 transition ${
-    err ? "border-red-300" : "border-slate-200"
-  }`;
+const getSectionsForClass = (classes, classId) => {
+  const cls = (classes || []).find((c) => String(c._id) === String(classId));
+  const list = (cls?.details || [])
+    .map((d) => ({
+      id: String(d.sectionId?._id || d.sectionId || ""),
+      name: d.sectionId?.name || "Section",
+      roomNumber: d.roomNumber || "",
+    }))
+    .filter((s) => s.id);
+  return sortByName(list, (s) => s.name);
+};
 
-// ─── Edit Modal ────────────────────────────────────────────────────────────────
-function EditModal({ entry, classes, onClose, onSaved }) {
-  const [form, setForm] = useState({ ...EMPTY_FORM });
-  const [sections, setSections] = useState([]);
-  const [subjects, setSubjects] = useState([]);
+const getSubjectsForSection = (classes, classId, sectionId, teacherId) => {
+  const cls = (classes || []).find((c) => String(c._id) === String(classId));
+  const sec = (cls?.details || []).find(
+    (s) => String(s.sectionId?._id || s.sectionId || "") === String(sectionId),
+  );
+  const sts = sec?.subjectTeachers || [];
+  const tKey = String(teacherId || "");
+  let mine = sts.filter(
+    (st) => String(st.teacherId?._id || st.teacherId || "") === tKey,
+  );
+  if (!mine.length) mine = sts;
+  const seen = new Set();
+  const unique = [];
+  for (const st of mine) {
+    const sid = String(st.subjectId?._id || st.subjectId || "");
+    if (!sid || seen.has(sid)) continue;
+    seen.add(sid);
+    unique.push({ _id: sid, name: st.subjectId?.name || "Unknown" });
+  }
+  return sortByName(unique, (s) => s.name);
+};
+
+const resolveSectionName = (entry, classes) => {
+  if (
+    entry.sectionId &&
+    typeof entry.sectionId === "object" &&
+    entry.sectionId.name
+  ) {
+    return entry.sectionId.name;
+  }
+  const secRaw = String(entry.sectionId?._id || entry.sectionId || "");
+  const clsId = String(entry.classId?._id || entry.classId || "");
+  const cls = (classes || []).find((c) => String(c._id) === clsId);
+  const details = cls?.details || [];
+  const match = details.find(
+    (d) =>
+      String(d.sectionId?._id || d.sectionId || "") === secRaw ||
+      String(d._id || "") === secRaw,
+  );
+  return match?.sectionId?.name || "";
+};
+
+// Render a single file picker (one attachment per section)
+function SingleFileInput({ value, onChange, id }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <input
+        id={id}
+        type="file"
+        accept="image/*,.pdf"
+        onChange={(e) => onChange(e.target.files?.[0] || null)}
+        className="block text-xs text-slate-600 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 cursor-pointer"
+      />
+      {value && (
+        <button
+          type="button"
+          onClick={() => onChange(null)}
+          className="text-[11px] text-red-500 hover:underline"
+        >
+          Clear
+        </button>
+      )}
+    </div>
+  );
+}
+
+function AttachmentLinks({ entries }) {
+  const seen = new Set();
+  const atts = [];
+  for (const e of entries || []) {
+    for (const a of e.attachments || []) {
+      if (!a?.url || seen.has(a.url)) continue;
+      seen.add(a.url);
+      atts.push(a);
+      break;
+    }
+  }
+  const single = atts.slice(0, 1);
+  if (!single.length) return null;
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-3">
+      {single.map((att, ai) => (
+        <a
+          key={`${att.url}-${ai}`}
+          href={att.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-xs text-blue-600 underline flex items-center gap-1"
+        >
+          <FaPaperclip size={10} />
+          {att.name || "Attachment"}
+        </a>
+      ))}
+    </div>
+  );
+}
+
+// ─── Edit Modal (edits Classwork, Homework & Remarks together for one row) ────
+function EditDiaryModal({ row, onClose, onSaved }) {
+  const [form, setForm] = useState(() => ({
+    date: dateKey(row.date),
+    classwork: row.classworkText || "",
+    homework: row.homeworkText || "",
+    remarks: row.remarkText || "",
+    dueDate: row.dueDate || "",
+  }));
+  const [files, setFiles] = useState({
+    classwork: null,
+    homework: null,
+    remark: null,
+  });
+  const [removedAtt, setRemovedAtt] = useState({
+    classwork: false,
+    homework: false,
+    remark: false,
+  });
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // Pre-fill form when entry loads
-  useEffect(() => {
-    if (!entry) return;
-    setForm({
-      classId: entry.classId?._id || entry.classId || "",
-      sectionId: entry.sectionId?._id || entry.sectionId || "",
-      subjectId: entry.subjectId?._id || entry.subjectId || "",
-      type: entry.type || "homework",
-      content: entry.content || "",
-      dueDate: entry.dueDate ? entry.dueDate.split("T")[0] : "",
-    });
-  }, [entry]);
+  const set = (k, v) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    setErrors((e) => ({ ...e, [k]: undefined }));
+  };
 
-  // Populate sections when classId is set
-  useEffect(() => {
-    if (!form.classId) {
-      setSections([]);
-      setSubjects([]);
-      return;
-    }
-    const cls = classes.find((c) => c._id === form.classId);
-    setSections(cls?.details || []);
-  }, [form.classId, classes]);
-
-  // Populate subjects when sectionId is set
-  useEffect(() => {
-    if (!form.sectionId) {
-      setSubjects([]);
-      return;
-    }
-    const sec = sections.find(
-      (s) => s.sectionId?._id?.toString() === form.sectionId,
-    );
-    const seen = new Set();
-    setSubjects((sec?.subjectTeachers || []).filter((st) => {
-      const sid = String(st.subjectId?._id || st.subjectId || "");
-      if (!sid || seen.has(sid)) return false;
-      seen.add(sid);
-      return true;
-    }));
-  }, [form.sectionId, sections]);
-
-  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const sections = [
+    {
+      type: "classwork",
+      field: "classwork",
+      label: "Classwork",
+      placeholder: "Describe the classwork…",
+      entries: row.classworkEntries,
+    },
+    {
+      type: "homework",
+      field: "homework",
+      label: "Homework",
+      placeholder: "Describe the homework…",
+      entries: row.homeworkEntries,
+    },
+    {
+      type: "remark",
+      field: "remarks",
+      label: "Remarks",
+      placeholder: "Write a remark…",
+      entries: row.remarkEntries,
+    },
+  ];
 
   const handleSave = async () => {
-    const errs = validate(form);
+    const errs = {};
+    if (!form.date) errs.date = "Date is required";
+    if (form.homework.trim() && !form.dueDate) {
+      errs.dueDate = "Due date is required for homework";
+    }
     setErrors(errs);
-    if (Object.keys(errs).length) return;
+    if (Object.keys(errs).length) {
+      toast.error("Please fix the errors before saving");
+      return;
+    }
+
     setSaving(true);
     try {
-      await axios.put(`${API}/diary/${entry._id}`, form, {
-        withCredentials: true,
-      });
-      toast.success("Diary entry updated");
-      onSaved();
+      for (const sec of sections) {
+        const text = String(form[sec.field] || "").trim();
+        const file = files[sec.type];
+        const removedFlag = removedAtt[sec.type];
+        const list = [...(sec.entries || [])].sort(
+          (a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0),
+        );
+        const primary = list[0];
+        const extras = list.slice(1);
+        const keepExistingAtt =
+          primary &&
+          (primary.attachments || []).length > 0 &&
+          !removedFlag;
+        const shouldExist =
+          Boolean(text) || Boolean(file) || Boolean(keepExistingAtt);
+
+        if (shouldExist) {
+          const baseFields = {
+            classId: row.classId,
+            sectionId: row.sectionId,
+            subjectId: row.subjectId || undefined,
+            type: sec.type,
+            content: text,
+            date: form.date,
+          };
+          if (sec.type === "homework") {
+            baseFields.dueDate = form.dueDate || undefined;
+          }
+
+          if (file) {
+            const fd = new FormData();
+            Object.entries(baseFields).forEach(([k, v]) => {
+              if (v !== undefined && v !== null) fd.append(k, v);
+            });
+            fd.append("attachments", file);
+            if (primary) {
+              await axios.put(`${API}/diary/${primary._id}`, fd, {
+                withCredentials: true,
+              });
+            } else {
+              await axios.post(`${API}/diary`, fd, { withCredentials: true });
+            }
+          } else {
+            const payload = { ...baseFields };
+            if (removedFlag && !file) payload.removeAttachment = true;
+            if (primary) {
+              await axios.put(`${API}/diary/${primary._id}`, payload, {
+                withCredentials: true,
+              });
+            } else {
+              await axios.post(`${API}/diary`, payload, {
+                withCredentials: true,
+              });
+            }
+          }
+
+          // Merge duplicate entries of the same type into this single row entry
+          for (const ex of extras) {
+            await axios.delete(`${API}/diary/${ex._id}`, {
+              withCredentials: true,
+            });
+          }
+        } else {
+          // Section cleared (no text and no attachment) → remove its entry
+          for (const ex of list) {
+            await axios.delete(`${API}/diary/${ex._id}`, {
+              withCredentials: true,
+            });
+          }
+        }
+      }
+
+      toast.success("Diary updated successfully");
+      await onSaved(form.date);
+      onClose();
+    } catch (err) {
+      await onSaved(form.date, true);
+      toast.error(
+        err?.response?.data?.error ||
+          err?.response?.data?.message ||
+          "Failed to update diary",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteRow = async () => {
+    setSaving(true);
+    try {
+      for (const entry of row.entries || []) {
+        await axios.delete(`${API}/diary/${entry._id}`, { withCredentials: true });
+      }
+      toast.success("Diary entry deleted");
+      await onSaved(form.date, true);
       onClose();
     } catch {
-      toast.error("Failed to update entry");
+      toast.error("Failed to delete diary entry");
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/30 backdrop-blur-sm p-0 sm:p-4 overflow-y-auto">
-      <div className="bg-[rgb(var(--surface))]  w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-xl max-h-[90vh] flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-          <h2 className="text-sm font-semibold text-[rgb(var(--text))]">
-            Edit Diary Entry
-          </h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+      <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-lg bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <h3 className="font-semibold text-slate-800 flex items-center gap-2">
+            <FaPencilAlt size={12} className="text-[#099743]" /> Edit Diary
+          </h3>
           <button
+            type="button"
             onClick={onClose}
-            className="w-7 h-7 flex items-center justify-center rounded-lg  cursor-pointer text-[rgb(var(--text))] text-lg"
+            disabled={saving}
+            className="text-slate-400 hover:text-slate-700"
+            aria-label="Close"
           >
-            ×
+            <FaTimes />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="overflow-y-auto flex-1 px-5 py-4 space-y-3">
-          {/* Class */}
-          <Field label="Class" error={errors.classId}>
-            <select
-              className={fieldCls(errors.classId)}
-              value={form.classId}
-              onChange={(e) => {
-                set("classId", e.target.value);
-                set("sectionId", "");
-                set("subjectId", "");
-              }}
-            >
-              <option value="">Select class</option>
-              {classes.map((c) => (
-                <option key={c._id} value={c._id}>
-                  Class {c.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+        <div className="p-4 space-y-4 text-sm text-slate-700">
+          <div className="overflow-x-auto">
+            <table className="erp-raw-table w-full text-sm">
+              <tbody>
+                <tr className="border-b border-slate-100">
+                  <td className="py-2 pr-3 font-semibold w-[15%]">Class</td>
+                  <td className="py-2 pr-3 w-[35%]">{row.className || "—"}</td>
+                  <td className="py-2 pr-3 font-semibold w-[15%]">Section</td>
+                  <td className="py-2">{row.sectionName || "—"}</td>
+                </tr>
+                <tr>
+                  <td className="py-2 pr-3 font-semibold">Subject</td>
+                  <td className="py-2 pr-3">{row.subjectName || "—"}</td>
+                  <td className="py-2 pr-3 font-semibold align-top pt-2">Date</td>
+                  <td className="py-2">
+                    <input
+                      type="date"
+                      value={form.date}
+                      onChange={(e) => set("date", e.target.value)}
+                      className="rounded border border-slate-300 px-2 py-1 text-sm w-full max-w-[180px]"
+                    />
+                    {errors.date && (
+                      <p className="text-xs text-red-500 mt-1">{errors.date}</p>
+                    )}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
-          {/* Section */}
-          <Field label="Section" error={errors.sectionId}>
-            <select
-              className={fieldCls(errors.sectionId)}
-              value={form.sectionId}
-              disabled={!sections.length}
-              onChange={(e) => {
-                set("sectionId", e.target.value);
-                set("subjectId", "");
-              }}
-            >
-              <option value="">Select section</option>
-              {sections.map((s) => (
-                <option key={s._id} value={s.sectionId?._id}>
-                  {s.sectionId?.name} (Room {s.roomNumber})
-                </option>
-              ))}
-            </select>
-          </Field>
+          {sections.map((sec) => {
+            const existingAtts = (sec.entries || []).flatMap((e) =>
+              (e.attachments || []).slice(0, 1),
+            );
+            return (
+              <div
+                key={sec.type}
+                className="rounded-lg border border-slate-200 p-3 space-y-2 bg-slate-50/50"
+              >
+                <p className="font-semibold text-slate-800">{sec.label}</p>
+                <textarea
+                  rows={3}
+                  placeholder={sec.placeholder}
+                  value={form[sec.field]}
+                  onChange={(e) => set(sec.field, e.target.value)}
+                  className={fieldCls() + " resize-none bg-white"}
+                />
 
-          {/* Subject */}
-          <Field label="Subject" error={errors.subjectId}>
-            <select
-              className={fieldCls(errors.subjectId)}
-              value={form.subjectId}
-              disabled={!subjects.length}
-              onChange={(e) => set("subjectId", e.target.value)}
-            >
-              <option value="">Select subject</option>
-              {subjects.map((s) => (
-                <option key={s.subjectId?._id} value={s.subjectId?._id}>
-                  {s.subjectId?.name || "Unknown"}
-                </option>
-              ))}
-            </select>
-          </Field>
+                {sec.type === "homework" && (
+                  <Field label="Due date (required when homework is filled)" error={errors.dueDate}>
+                    <input
+                      type="date"
+                      value={form.dueDate}
+                      onChange={(e) => set("dueDate", e.target.value)}
+                      className={fieldCls(errors.dueDate) + " max-w-[220px]"}
+                    />
+                  </Field>
+                )}
 
-          {/* Type */}
-          <Field label="Entry type">
-            <div className="grid grid-cols-3 gap-2">
-              {["homework", "classwork", "remark"].map((t) => (
+                <div className="pt-1">
+                  <p className="text-[11px] font-semibold text-slate-500 mb-1">
+                    Attachment (single file, shown only under {sec.label})
+                  </p>
+                  {existingAtts.length > 0 && !removedAtt[sec.type] && (
+                    <div className="mb-1.5 flex flex-wrap items-center gap-3">
+                      {existingAtts.map((att, ai) => (
+                        <a
+                          key={ai}
+                          href={att.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs text-blue-600 underline flex items-center gap-1"
+                        >
+                          <FaPaperclip size={10} />
+                          {att.name || "Attachment"}
+                        </a>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRemovedAtt((s) => ({ ...s, [sec.type]: true }))
+                        }
+                        className="text-[11px] text-red-500 hover:underline"
+                      >
+                        Remove attachment
+                      </button>
+                    </div>
+                  )}
+                  {existingAtts.length > 0 && removedAtt[sec.type] && (
+                    <div className="mb-1.5 flex items-center gap-2 text-[11px] text-slate-500">
+                      <span>Existing attachment will be removed.</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRemovedAtt((s) => ({ ...s, [sec.type]: false }))
+                        }
+                        className="text-blue-600 hover:underline"
+                      >
+                        Undo
+                      </button>
+                    </div>
+                  )}
+                  <SingleFileInput
+                    id={`edit-file-${sec.type}`}
+                    value={files[sec.type]}
+                    onChange={(f) =>
+                      setFiles((s) => ({ ...s, [sec.type]: f }))
+                    }
+                  />
+                  {files[sec.type] && existingAtts.length > 0 && (
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      New file will replace the existing attachment.
+                    </p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="border-t border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            {!confirmDelete ? (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setConfirmDelete(true)}
+                className="rounded px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+              >
+                Delete row
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-red-600 font-medium">
+                  Delete classwork, homework & remarks of this row?
+                </span>
                 <button
-                  key={t}
                   type="button"
-                  onClick={() => set("type", t)}
-                  className={`py-2 text-xs font-medium rounded-xl border capitalize transition-all ${
-                    form.type === t
-                      ? TYPE_STYLES[t].badge +
-                        " ring-2 ring-offset-1 ring-current/20"
-                      : "border-slate-200  hover:bg-[rgb(var(--primary))]"
-                  }`}
+                  disabled={saving}
+                  onClick={handleDeleteRow}
+                  className="rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
                 >
-                  {t}
+                  Yes, delete
                 </button>
-              ))}
-            </div>
-          </Field>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="rounded px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+              className="rounded bg-slate-200 px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-300 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className="rounded bg-[#099743] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#08853b] disabled:opacity-60"
+            >
+              {saving ? "Saving…" : "Save Changes"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
-          {/* Content */}
-          <Field label="Content" error={errors.content}>
-            <textarea
-              rows={3}
-              placeholder="Describe the task…"
-              className={fieldCls(errors.content) + " resize-none"}
-              value={form.content}
-              onChange={(e) => set("content", e.target.value)}
-            />
-          </Field>
+// ─── Add Diary Modal (Date first, then class/section/subject, then 3 sections) ─
+function AddDiaryModal({
+  classes,
+  teacherId,
+  initialClassId = "",
+  initialSectionId = "",
+  onClose,
+  onSaved,
+}) {
+  const [form, setForm] = useState(() => ({
+    date: dateKey(new Date()),
+    classId: initialClassId || "",
+    sectionId: initialSectionId || "",
+    subjectId: "",
+    classwork: "",
+    homework: "",
+    remarks: "",
+    dueDate: "",
+  }));
+  const [files, setFiles] = useState({
+    classwork: null,
+    homework: null,
+    remark: null,
+  });
+  const [errors, setErrors] = useState({});
+  const [submitting, setSubmitting] = useState(false);
 
-          {/* Due Date */}
-          {form.type === "homework" && (
-            <Field label="Due date" error={errors.dueDate}>
+  const sections = useMemo(
+    () => getSectionsForClass(classes, form.classId),
+    [classes, form.classId],
+  );
+  const subjects = useMemo(
+    () =>
+      getSubjectsForSection(
+        classes,
+        form.classId,
+        form.sectionId,
+        teacherId,
+      ),
+    [classes, form.classId, form.sectionId, teacherId],
+  );
+
+  const set = (k, v) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    setErrors((e) => ({ ...e, [k]: undefined, form: undefined }));
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const errs = {};
+    if (!form.date) errs.date = "Please select a date";
+    if (!form.classId) errs.classId = "Please select a class";
+    if (!form.sectionId) errs.sectionId = "Please select a section";
+    if (!form.subjectId) errs.subjectId = "Please select a subject";
+
+    const hasAny =
+      form.classwork.trim() ||
+      form.homework.trim() ||
+      form.remarks.trim() ||
+      files.classwork ||
+      files.homework ||
+      files.remark;
+    if (!hasAny) {
+      errs.form = "Please fill at least one of classwork, homework or remarks";
+    }
+    if ((form.homework.trim() || files.homework) && !form.dueDate) {
+      errs.dueDate = "Due date is required for homework";
+    }
+
+    setErrors(errs);
+    if (Object.keys(errs).length) {
+      toast.error("Please fix the errors before submitting");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const tasks = [
+        { type: "classwork", text: form.classwork.trim() },
+        { type: "homework", text: form.homework.trim(), dueDate: form.dueDate },
+        { type: "remark", text: form.remarks.trim() },
+      ];
+
+      for (const t of tasks) {
+        const file = files[t.type];
+        if (!t.text && !file) continue;
+        const payload = new FormData();
+        payload.append("classId", form.classId);
+        payload.append("sectionId", form.sectionId);
+        payload.append("subjectId", form.subjectId);
+        payload.append("date", form.date);
+        payload.append("type", t.type);
+        payload.append("content", t.text);
+        if (t.type === "homework" && t.dueDate) {
+          payload.append("dueDate", t.dueDate);
+        }
+        // Single attachment, attached ONLY to its own section
+        if (file) payload.append("attachments", file);
+        await axios.post(`${API}/diary`, payload, { withCredentials: true });
+      }
+
+      toast.success("Diary entry added successfully");
+      await onSaved(form.date);
+      onClose();
+    } catch (err) {
+      await onSaved(form.date, true);
+      toast.error(
+        err?.response?.data?.error ||
+          err?.response?.data?.message ||
+          "Failed to create diary entry",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+      <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-lg bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <h3 className="font-semibold text-slate-800">Add Diary Entry</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            className="text-slate-400 hover:text-slate-700"
+            aria-label="Close"
+          >
+            <FaTimes />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} noValidate className="p-4 space-y-4 text-sm">
+          {/* 1. Date FIRST */}
+          <div className="rounded-lg border border-green-200 bg-green-50/50 p-3">
+            <Field
+              label="Date"
+              error={errors.date}
+              hint="Pehle date select karein — uske baad classwork, homework aur remarks usi din ke liye save honge. Pichle din ki entry bhi kar sakte hain."
+            >
               <input
                 type="date"
-                className={fieldCls(errors.dueDate)}
-                value={form.dueDate}
-                onChange={(e) => set("dueDate", e.target.value)}
+                value={form.date}
+                onChange={(e) => set("date", e.target.value)}
+                className={fieldCls(errors.date) + " max-w-[240px] bg-white"}
               />
             </Field>
-          )}
-        </div>
+          </div>
 
-        {/* Footer */}
-        <div className="px-5 py-4 border-t border-slate-100 flex gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 py-2.5 rounded-xl text-sm font-medium bg-[rgb(var(--primary))] text-[rgb(var(--text))]transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving}
-            className="flex-1 py-2.5 rounded-xl text-sm font-medium bg-[rgb(var(--primary))]  disabled:opacity-60 transition-colors"
-          >
-            {saving ? "Saving…" : "Save Changes"}
-          </button>
-        </div>
+          {/* 2. Class / Section / Subject */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Field label="Class" error={errors.classId}>
+              <select
+                className={fieldCls(errors.classId)}
+                value={form.classId}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    classId: e.target.value,
+                    sectionId: "",
+                    subjectId: "",
+                  }))
+                }
+              >
+                <option value="">Select class</option>
+                {classes.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            <Field label="Section" error={errors.sectionId}>
+              <select
+                className={fieldCls(errors.sectionId)}
+                value={form.sectionId}
+                disabled={!form.classId}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    sectionId: e.target.value,
+                    subjectId: "",
+                  }))
+                }
+              >
+                <option value="">Select section</option>
+                {sections.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            <Field label="Subject" error={errors.subjectId}>
+              <select
+                className={fieldCls(errors.subjectId)}
+                value={form.subjectId}
+                disabled={!form.sectionId}
+                onChange={(e) => set("subjectId", e.target.value)}
+              >
+                <option value="">Select subject</option>
+                {subjects.map((s) => (
+                  <option key={s._id} value={s._id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+
+          {/* 3. Classwork */}
+          <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+            <p className="font-semibold text-slate-800">Classwork</p>
+            <textarea
+              rows={3}
+              placeholder="Describe the classwork…"
+              value={form.classwork}
+              onChange={(e) => set("classwork", e.target.value)}
+              className={fieldCls() + " resize-none"}
+            />
+            <SingleFileInput
+              id="add-file-classwork"
+              value={files.classwork}
+              onChange={(f) => setFiles((s) => ({ ...s, classwork: f }))}
+            />
+          </div>
+
+          {/* 4. Homework */}
+          <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+            <p className="font-semibold text-slate-800">Homework</p>
+            <textarea
+              rows={3}
+              placeholder="Describe the homework…"
+              value={form.homework}
+              onChange={(e) => set("homework", e.target.value)}
+              className={fieldCls() + " resize-none"}
+            />
+            <Field label="Due date (for homework)" error={errors.dueDate}>
+              <input
+                type="date"
+                value={form.dueDate}
+                onChange={(e) => set("dueDate", e.target.value)}
+                className={fieldCls(errors.dueDate) + " max-w-[220px]"}
+              />
+            </Field>
+            <SingleFileInput
+              id="add-file-homework"
+              value={files.homework}
+              onChange={(f) => setFiles((s) => ({ ...s, homework: f }))}
+            />
+          </div>
+
+          {/* 5. Remarks */}
+          <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+            <p className="font-semibold text-slate-800">Remarks</p>
+            <textarea
+              rows={3}
+              placeholder="Write a remark…"
+              value={form.remarks}
+              onChange={(e) => set("remarks", e.target.value)}
+              className={fieldCls() + " resize-none"}
+            />
+            <SingleFileInput
+              id="add-file-remark"
+              value={files.remark}
+              onChange={(f) => setFiles((s) => ({ ...s, remark: f }))}
+            />
+          </div>
+
+          {errors.form && <p className="text-xs text-red-500">{errors.form}</p>}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className="rounded bg-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-300 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="rounded bg-[#099743] px-5 py-2 text-xs font-semibold text-white hover:bg-[#08853b] disabled:opacity-60"
+            >
+              {submitting ? "Saving…" : "Save Diary"}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );
@@ -281,63 +853,79 @@ function EditModal({ entry, classes, onClose, onSaved }) {
 
 // ─── Main Page ─────────────────────────────────────────────────────────────────
 export default function DiaryTeacher() {
-  // Shared state
-  const [classes, setClasses] = useState([]);
-  const [diaryList, setDiaryList] = useState([]);
-
-  // Add form state
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [step, setStep] = useState(0); // 0=classwork, 1=homework, 2=remarks
-  const [sections, setSections] = useState([]);
-  const [subjects, setSubjects] = useState([]);
-  const [errors, setErrors] = useState({});
-  const [submitting, setSubmitting] = useState(false);
-  const [attachments, setAttachments] = useState([]);
-  const [attachmentFor, setAttachmentFor] = useState("classwork");
-  const [fileInputKey, setFileInputKey] = useState(0);
-
-  // List state
-  const [deleteId, setDeleteId] = useState(null);
-  const [deleting, setDeleting] = useState(false);
-  const [editEntry, setEditEntry] = useState(null);
-  const { user, loading, setUser } = useAuth();
-
+  const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const isMobile = window.innerWidth <= 768;
+
   const queryParams = new URLSearchParams(location.search);
   const presetClassId =
     queryParams.get("classId") || location.state?.classId || "";
   const presetSectionId =
     queryParams.get("sectionId") || location.state?.sectionId || "";
   const presetAppliedRef = useRef(false);
-  const isMobile = window.innerWidth <= 768;
 
-  // ── Fetch ──────────────────────────────────────────────────────────────────
-  const fetchClasses = async () => {
+  const today = useMemo(() => startOfDay(new Date()), []);
+  const [startDate, setStartDate] = useState(() => {
+    const d = startOfDay(new Date());
+    d.setDate(d.getDate() - 6);
+    return d;
+  });
+  const [endDate, setEndDate] = useState(today);
+
+  const [classes, setClasses] = useState([]);
+  const [diaryList, setDiaryList] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showPicker, setShowPicker] = useState(false);
+  const [viewRowKey, setViewRowKey] = useState(null);
+  const [editRowKey, setEditRowKey] = useState(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [addPreset, setAddPreset] = useState({ classId: "", sectionId: "" });
+  const pickerRef = useRef(null);
+
+  const fetchClasses = useCallback(async () => {
     try {
       const res = await axios.get(`${API}/classes/teacher/my-classes`, {
         withCredentials: true,
       });
-      console.log("Classes:", res.data.classes);
-      setClasses(sortClassesByName(res.data.classes));
+      setClasses(sortClassesByName(res.data.classes || []));
     } catch {
       toast.error("Failed to load classes");
     }
-  };
+  }, []);
 
-  const fetchDiary = async () => {
+  const fetchDiary = useCallback(async () => {
+    setLoading(true);
     try {
       const res = await axios.get(`${API}/diary`, { withCredentials: true });
-      console.log("Diary entries:", res.data);
-      setDiaryList(res.data);
+      setDiaryList(Array.isArray(res.data) ? res.data : []);
     } catch {
       toast.error("Failed to load diary entries");
+      setDiaryList([]);
+    } finally {
+      setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchClasses();
     fetchDiary();
+  }, [fetchClasses, fetchDiary]);
+
+  useEffect(() => {
+    const onFocus = () => fetchDiary();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [fetchDiary]);
+
+  useEffect(() => {
+    const onDown = (e) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target)) {
+        setShowPicker(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
   }, []);
 
   // Pre-fill class/section when opened from a student profile shortcut.
@@ -346,567 +934,544 @@ export default function DiaryTeacher() {
     const cls = classes.find((c) => String(c._id) === String(presetClassId));
     if (!cls) return;
     presetAppliedRef.current = true;
-    setForm((prev) => ({
-      ...prev,
+    setAddPreset({
       classId: String(presetClassId),
       sectionId: presetSectionId ? String(presetSectionId) : "",
-    }));
-    const clsSections = cls.details || [];
-    setSections(clsSections);
-    if (presetSectionId) {
-      const sec = clsSections.find(
-        (s) =>
-          String(s.sectionId?._id) === String(presetSectionId) ||
-          String(s.sectionId) === String(presetSectionId),
-      );
-      const filteredSubjects = (sec?.subjectTeachers || []).filter(
-        (st) =>
-          String(st.teacherId?._id || st.teacherId) ===
-          String(user?.teacher_id),
-      );
-      setSubjects(filteredSubjects);
+    });
+    setShowAdd(true);
+  }, [classes, presetClassId, presetSectionId]);
+
+  const ensureDateInRange = useCallback((ymd) => {
+    if (!ymd) return;
+    const d = startOfDay(new Date(`${ymd}T00:00:00`));
+    if (Number.isNaN(d.getTime())) return;
+    setStartDate((prev) => (d < prev ? d : prev));
+    setEndDate((prev) => (d > prev ? d : prev));
+  }, []);
+
+  const applyQuickRange = (key) => {
+    const t = startOfDay(new Date());
+    let from = t;
+    let to = t;
+    if (key === "yesterday") {
+      from = new Date(t);
+      from.setDate(from.getDate() - 1);
+      to = from;
+    } else if (key === "last7") {
+      from = new Date(t);
+      from.setDate(from.getDate() - 6);
+    } else if (key === "last30") {
+      from = new Date(t);
+      from.setDate(from.getDate() - 29);
+    } else if (key === "thisMonth") {
+      from = new Date(t.getFullYear(), t.getMonth(), 1);
+    } else if (key === "lastMonth") {
+      from = new Date(t.getFullYear(), t.getMonth() - 1, 1);
+      to = new Date(t.getFullYear(), t.getMonth(), 0);
     }
-  }, [classes, presetClassId, presetSectionId, user?.teacher_id]);
-
-  // ── Form handlers ──────────────────────────────────────────────────────────
-  const handleClassChange = (classId) => {
-    setForm({ ...form, classId, sectionId: "", subjectId: "" });
-    setErrors((e) => ({ ...e, classId: undefined }));
-    const cls = classes.find((c) => c._id === classId);
-    setSections(cls?.details || []);
-    setSubjects([]);
+    setStartDate(startOfDay(from));
+    setEndDate(startOfDay(to));
+    setShowPicker(false);
   };
 
-  const handleSectionChange = (sectionId) => {
-    setForm({ ...form, sectionId, subjectId: "" });
-    setErrors((e) => ({ ...e, sectionId: undefined }));
-    const sec = sections.find(
-      (s) => s.sectionId?._id?.toString() === sectionId,
-    );
-    const filteredSubjects = sec?.subjectTeachers?.filter(
-      (st) => st.teacherId?._id?.toString() === user?.teacher_id?.toString(),
-    );
-    setSubjects(filteredSubjects || []);
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    const errs = validate(form);
-    setErrors(errs);
-    if (Object.keys(errs).length) {
-      toast.error("Please fix the errors before submitting");
+  const handleSearch = async () => {
+    if (startDate > endDate) {
+      toast.warning("Start date cannot be after end date");
       return;
     }
-    setSubmitting(true);
-    try {
-      const entries = [];
-      if (form.classwork.trim()) entries.push({ type: "classwork", content: form.classwork.trim() });
-      if (form.homework.trim()) entries.push({ type: "homework", content: form.homework.trim(), dueDate: form.dueDate });
-      if (form.remarks.trim()) entries.push({ type: "remark", content: form.remarks.trim() });
+    await fetchDiary();
+  };
 
-      for (const entry of entries) {
-        const payload = new FormData();
-        payload.append("classId", form.classId);
-        payload.append("sectionId", form.sectionId);
-        payload.append("subjectId", form.subjectId);
-        if (form.date) payload.append("date", form.date);
-        payload.append("type", entry.type);
-        payload.append("content", entry.content);
-        if (entry.dueDate) payload.append("dueDate", entry.dueDate);
-        if (entry.type === attachmentFor) {
-          attachments.forEach((file) => payload.append("attachments", file));
-        }
+  const visibleEntries = useMemo(() => {
+    const from = startOfDay(startDate).getTime();
+    const to = endOfDay(endDate).getTime();
+    return diaryList
+      .filter((entry) => {
+        const t = new Date(entry.date || entry.createdAt).getTime();
+        return Number.isFinite(t) && t >= from && t <= to;
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.date || b.createdAt) - new Date(a.date || a.createdAt),
+      );
+  }, [diaryList, startDate, endDate]);
 
-        await axios.post(`${API}/diary`, payload, { withCredentials: true });
+  /**
+   * Merge entries into ONE table row per (date + class + section + subject),
+   * exactly like the parent diary view instead of separate cards.
+   */
+  const rows = useMemo(() => {
+    const map = new Map();
+    for (const entry of visibleEntries) {
+      const d = startOfDay(entry.date || entry.createdAt);
+      const cid = String(entry.classId?._id || entry.classId || "no-class");
+      const secid = String(
+        entry.sectionId?._id || entry.sectionId || "no-section",
+      );
+      const subjectId = String(
+        entry.subjectId?._id || entry.subjectId || "no-subject",
+      );
+      const key = `${dateKey(d)}|${cid}|${secid}|${subjectId}`;
+      if (!map.has(key)) {
+        const className = entry.classId?.name || entry.classId?.className || "";
+        const sectionName = resolveSectionName(entry, classes);
+        map.set(key, {
+          key,
+          date: d,
+          dateLabel: fmtShort(d),
+          classId: cid === "no-class" ? "" : cid,
+          sectionId: secid === "no-section" ? "" : secid,
+          subjectId: subjectId === "no-subject" ? "" : subjectId,
+          className,
+          sectionName,
+          academicYear: deriveAcademicYear(d, entry.academicYear),
+          subjectName: entry.subjectId?.name || "—",
+          memberName:
+            entry.teacherId?.fullName ||
+            entry.teacherId?.name ||
+            user?.fullName ||
+            "—",
+          classwork: [],
+          homework: [],
+          remark: [],
+          classworkEntries: [],
+          homeworkEntries: [],
+          remarkEntries: [],
+          dueDate: "",
+          entries: [],
+        });
       }
-      toast.success("Diary entry added successfully");
-      setForm(EMPTY_FORM);
-      setStep(0);
-      setSections([]);
-      setSubjects([]);
-      setAttachments([]);
-      setFileInputKey((k) => k + 1);
-      setErrors({});
-      fetchDiary();
-    } catch {
-      toast.error("Failed to create diary entry");
-    } finally {
-      setSubmitting(false);
+      const row = map.get(key);
+      if (!row.sectionName) row.sectionName = resolveSectionName(entry, classes);
+      const text = String(entry.content || "").trim();
+      if (entry.type === "classwork") {
+        row.classworkEntries.push(entry);
+        if (text) row.classwork.push(text);
+      } else if (entry.type === "homework") {
+        row.homeworkEntries.push(entry);
+        if (text) row.homework.push(text);
+        if (!row.dueDate && entry.dueDate) {
+          row.dueDate = dateKey(startOfDay(entry.dueDate));
+        }
+      } else {
+        row.remarkEntries.push(entry);
+        if (text) row.remark.push(text);
+      }
+      row.entries.push(entry);
     }
-  };
 
-  // ── Delete ─────────────────────────────────────────────────────────────────
-  const confirmDelete = async () => {
-    setDeleting(true);
-    try {
-      await axios.delete(`${API}/diary/${deleteId}`, { withCredentials: true });
-      toast.success("Entry deleted");
-      setDeleteId(null);
-      fetchDiary();
-    } catch {
-      toast.error("Failed to delete entry");
-    } finally {
-      setDeleting(false);
-    }
-  };
+    return [...map.values()]
+      .map((row) => ({
+        ...row,
+        groupLabel: [row.academicYear, row.className, row.sectionName]
+          .filter(Boolean)
+          .join(" "),
+        classworkText: joinText(row.classwork),
+        homeworkText: joinText(row.homework),
+        remarkText: joinText(row.remark),
+      }))
+      .sort(
+        (a, b) =>
+          b.date - a.date || a.subjectName.localeCompare(b.subjectName),
+      );
+  }, [visibleEntries, classes, user?.fullName]);
 
-  // ── Format date ────────────────────────────────────────────────────────────
-  const fmtDate = (d) =>
-    d
-      ? new Date(d).toLocaleDateString("en-IN", {
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-        })
-      : "";
+  const hasRemarks = rows.some((r) => r.remarkText || r.remarkEntries.length > 0);
+  const viewRow = useMemo(
+    () => rows.find((r) => r.key === viewRowKey) || null,
+    [rows, viewRowKey],
+  );
+  const editRow = useMemo(
+    () => rows.find((r) => r.key === editRowKey) || null,
+    [rows, editRowKey],
+  );
+
+  const quickRanges = [
+    { key: "today", label: "Today" },
+    { key: "yesterday", label: "Yesterday" },
+    { key: "last7", label: "Last 7 Days" },
+    { key: "last30", label: "Last 30 Days" },
+    { key: "thisMonth", label: "This Month" },
+    { key: "lastMonth", label: "Last Month" },
+  ];
+
+  const openEditForRow = (row) => {
+    setViewRowKey(null);
+    setEditRowKey(row.key);
+  };
 
   return (
-    <div className="min-h-screen ">
-      {/* 🔙 BACK BUTTON */}
+    <div className="min-h-screen bg-[rgb(var(--bg))]">
       {isMobile && (
         <div className="px-4 pt-4">
           <button
             onClick={() => navigate(-1)}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-xl
-                 bg-white shadow-sm border border-slate-100
-                 text-sm font-bold text-[rgb(var(--text))] active:scale-95 transition-transform mb-2.5"
+            className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white shadow-sm border border-slate-100 text-sm font-bold text-[rgb(var(--text))] active:scale-95 transition-transform mb-2.5"
           >
-            <FaArrowLeft size={16} />
-            Back
+            <FaArrowLeft size={16} /> Back
           </button>
         </div>
       )}
 
-      <div className="max-w-2xl mx-auto px-4 py-6 space-y-6">
-        {/* ── Add Form ───────────────────────────────────────────────────────── */}
-        <div className="bg-[rgb(var(--surface))] text-[rgb(var(--text))] rounded-2xl border border-slate-200 overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100">
-            <h2 className="text-sm font-semibold text-[rgb(var(--text))]">
-              Add new entry
-            </h2>
+      <div className="max-w-6xl mx-auto px-4 py-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl sm:text-3xl font-light text-[rgb(var(--text))]">
+            Diary Search
+          </h1>
+          <button
+            type="button"
+            onClick={() => {
+              setAddPreset({ classId: "", sectionId: "" });
+              setShowAdd(true);
+            }}
+            className="flex items-center gap-1.5 rounded bg-[#099743] px-4 py-2 text-sm font-semibold text-white hover:bg-[#08853b]"
+          >
+            <FaPlus size={12} /> Add Diary
+          </button>
+        </div>
+
+        {/* Search card — identical layout to parent diary */}
+        <div className="bg-[rgb(var(--surface))] rounded-md border border-slate-200 p-4 sm:p-6 space-y-4">
+          <div className="relative" ref={pickerRef}>
+            <div className="flex items-center gap-2">
+              <span className="text-slate-400">
+                <FaCalendarAlt />
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowPicker((v) => !v)}
+                className="flex-1 text-left border border-slate-200 rounded px-3 py-2.5 text-sm bg-[rgb(var(--surface))] text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-300"
+              >
+                {fmtShort(startDate)} - {fmtShort(endDate)}
+              </button>
+            </div>
+
+            {showPicker && (
+              <div className="absolute left-0 right-0 z-30 mt-2 rounded-lg border border-slate-200 bg-[rgb(var(--surface))] p-3 shadow-xl">
+                <div className="flex flex-wrap gap-1.5 mb-3">
+                  {quickRanges.map((r) => (
+                    <button
+                      key={r.key}
+                      type="button"
+                      onClick={() => applyQuickRange(r.key)}
+                      className="rounded-full border border-slate-200 px-3 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                    >
+                      {r.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[11px] font-semibold text-slate-500">
+                    From
+                    <input
+                      type="date"
+                      value={dateKey(startDate)}
+                      onChange={(e) =>
+                        e.target.value &&
+                        setStartDate(
+                          startOfDay(new Date(`${e.target.value}T00:00:00`)),
+                        )
+                      }
+                      className="mt-1 w-full rounded border border-slate-200 px-2 py-1.5 text-sm text-slate-700"
+                    />
+                  </label>
+                  <label className="text-[11px] font-semibold text-slate-500">
+                    To
+                    <input
+                      type="date"
+                      value={dateKey(endDate)}
+                      onChange={(e) =>
+                        e.target.value &&
+                        setEndDate(
+                          startOfDay(new Date(`${e.target.value}T00:00:00`)),
+                        )
+                      }
+                      className="mt-1 w-full rounded border border-slate-200 px-2 py-1.5 text-sm text-slate-700"
+                    />
+                  </label>
+                </div>
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowPicker(false)}
+                    className="rounded bg-slate-700 px-4 py-1.5 text-xs font-semibold text-white"
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (step === 2) handleSubmit(e);
-            }}
-            noValidate
-            className="px-5 py-4 space-y-4"
-          >
-            {/* Class + Section + Subject (shared, at top) */}
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Class" error={errors.classId}>
-                <select
-                  className={`${fieldCls(errors.classId)} text-[rgb(var(--text))] bg-[rgb(var(--surface))] `}
-                  value={form.classId}
-                  onChange={(e) => handleClassChange(e.target.value)}
-                >
-                  <option value="">Select class</option>
-                  {classes.map((c) => (
-                    <option
-                      key={c._id}
-                      value={c._id}
-                      className="bg-[rgb(var(--surface))] text-[rgb(var(--text))]"
-                    >
-                      Class {c.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+          <div>
+            <button
+              type="button"
+              onClick={handleSearch}
+              disabled={loading}
+              className="rounded bg-slate-700 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+            >
+              {loading ? "Searching…" : "Search"}
+            </button>
+          </div>
+        </div>
 
-              <Field label="Section" error={errors.sectionId}>
-                <select
-                  className={fieldCls(errors.sectionId)}
-                  value={form.sectionId}
-                  disabled={!sections.length}
-                  onChange={(e) => handleSectionChange(e.target.value)}
-                >
-                  <option value="">Select section</option>
-                  {sections.map((s) => (
-                    <option key={s._id} value={s.sectionId?._id}>
-                      {s.sectionId?.name} (Room {s.roomNumber})
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-
-            <Field label="Subject" error={errors.subjectId}>
-              <select
-                className={fieldCls(errors.subjectId)}
-                value={form.subjectId}
-                disabled={!subjects.length}
-                onChange={(e) =>
-                  setForm({ ...form, subjectId: e.target.value })
-                }
-              >
-                <option value="">Select subject</option>
-                {subjects.map((s) => (
-                  <option key={s.subjectId?._id} value={s.subjectId?._id}>
-                    {s.subjectId?.name || "Unknown"}
-                  </option>
+        {/* Results table — same as parent view + pencil edit column */}
+        {loading && !diaryList.length ? (
+          <div className="bg-[rgb(var(--surface))] border border-slate-200 rounded-md p-8 text-center text-sm text-slate-500">
+            Loading diary…
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="bg-[rgb(var(--surface))] border-t-2 border-t-green-500 border-x border-b border-slate-200 rounded-md p-8 text-center text-sm text-slate-500">
+            No Diary Found
+          </div>
+        ) : (
+          <div className="bg-[rgb(var(--surface))] rounded-md border border-slate-200 border-t-2 border-t-green-500 overflow-x-auto">
+            <table
+              id="diaryTable"
+              className={`erp-raw-table w-full table-fixed border-collapse text-[13px] text-slate-600 ${
+                hasRemarks ? "min-w-[880px]" : "min-w-[780px]"
+              }`}
+            >
+              <thead>
+                <tr className="border-b border-slate-200 bg-[rgb(var(--surface))]">
+                  <th className="w-[11%] px-3 py-3 text-left text-[13px] font-semibold text-slate-600 bg-transparent">
+                    Date
+                  </th>
+                  <th className="w-[15%] px-3 py-3 text-left text-[13px] font-semibold text-slate-600 bg-transparent">
+                    Group
+                  </th>
+                  <th className="w-[10%] px-3 py-3 text-left text-[13px] font-semibold text-slate-600 bg-transparent">
+                    Subject
+                  </th>
+                  <th className="w-[14%] px-3 py-3 text-left text-[13px] font-semibold text-slate-600 bg-transparent">
+                    Member
+                  </th>
+                  <th className="w-[21%] px-3 py-3 text-left text-[13px] font-semibold text-slate-600 bg-transparent">
+                    Classwork
+                  </th>
+                  <th className="w-[21%] px-3 py-3 text-left text-[13px] font-semibold text-slate-600 bg-transparent">
+                    Homework
+                  </th>
+                  {hasRemarks && (
+                    <th className="w-[16%] px-3 py-3 text-left text-[13px] font-semibold text-slate-600 bg-transparent">
+                      Remarks
+                    </th>
+                  )}
+                  <th className="w-[7%] px-3 py-3 text-center text-[13px] font-semibold text-slate-600 bg-transparent">
+                    Edit
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr
+                    key={row.key}
+                    className="border-b border-slate-100 hover:bg-slate-50/70 align-top"
+                  >
+                    <td className="px-3 py-3 text-[13px]">{row.dateLabel}</td>
+                    <td className="px-3 py-3 text-[13px]">
+                      {row.groupLabel || "—"}
+                    </td>
+                    <td className="px-3 py-3 text-[13px]">{row.subjectName}</td>
+                    <td className="px-3 py-3 text-[13px]">{row.memberName}</td>
+                    <td className="px-3 py-3">
+                      {row.classworkText ? (
+                        <button
+                          type="button"
+                          title={row.classworkText}
+                          onClick={() => setViewRowKey(row.key)}
+                          className={cellLink}
+                        >
+                          {row.classworkText}
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                    </td>
+                    <td className="px-3 py-3">
+                      {row.homeworkText ? (
+                        <button
+                          type="button"
+                          title={row.homeworkText}
+                          onClick={() => setViewRowKey(row.key)}
+                          className={cellLink}
+                        >
+                          {row.homeworkText}
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                    </td>
+                    {hasRemarks && (
+                      <td className="px-3 py-3">
+                        {row.remarkText ? (
+                          <button
+                            type="button"
+                            title={row.remarkText}
+                            onClick={() => setViewRowKey(row.key)}
+                            className={cellLink}
+                          >
+                            {row.remarkText}
+                          </button>
+                        ) : (
+                          <span />
+                        )}
+                      </td>
+                    )}
+                    <td className="px-3 py-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => openEditForRow(row)}
+                        title="Edit classwork, homework or remarks"
+                        aria-label="Edit diary row"
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-600 hover:text-[#099743] hover:bg-green-50 border border-slate-200 bg-white transition-colors"
+                      >
+                        <FaPencilAlt size={13} />
+                      </button>
+                    </td>
+                  </tr>
                 ))}
-              </select>
-            </Field>
-
-            <Field label="Date">
-              <input
-                type="date"
-                className={fieldCls()}
-                value={form.date}
-                onChange={(e) => setForm({ ...form, date: e.target.value })}
-              />
-            </Field>
-
-            {/* Step indicator */}
-            <div className="flex items-center gap-2 mb-2">
-              {["Classwork", "Homework", "Remarks"].map((label, i) => (
-                <div key={label} className="flex items-center gap-1">
-                  <span
-                    className={`text-xs font-semibold px-2 py-1 rounded-full ${
-                      step === i
-                        ? "bg-blue-600 text-white"
-                        : step > i
-                          ? "bg-emerald-100 text-emerald-700"
-                          : "bg-slate-100 text-slate-400"
-                    }`}
-                  >
-                    {label}
-                  </span>
-                  {i < 2 && <span className="text-slate-300">→</span>}
-                </div>
-              ))}
-            </div>
-
-            {/* Step content */}
-            {step === 0 && (
-              <Field label="Classwork" error={errors.content}>
-                <textarea
-                  rows={3}
-                  placeholder="Describe the classwork…"
-                  className={fieldCls(errors.content) + " resize-none"}
-                  value={form.classwork}
-                  onChange={(e) => {
-                    setForm({ ...form, classwork: e.target.value });
-                    if (errors.content)
-                      setErrors((er) => ({ ...er, content: undefined }));
-                  }}
-                />
-              </Field>
-            )}
-
-            {step === 1 && (
-              <>
-                <Field label="Homework" error={errors.content}>
-                  <textarea
-                    rows={3}
-                    placeholder="Describe the homework…"
-                    className={fieldCls(errors.content) + " resize-none"}
-                    value={form.homework}
-                    onChange={(e) => {
-                      setForm({ ...form, homework: e.target.value });
-                      if (errors.content)
-                        setErrors((er) => ({ ...er, content: undefined }));
-                    }}
-                  />
-                </Field>
-                <Field label="Due date" error={errors.dueDate}>
-                  <input
-                    type="date"
-                    className={fieldCls(errors.dueDate)}
-                    value={form.dueDate}
-                    onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
-                  />
-                </Field>
-              </>
-            )}
-
-            {step === 2 && (
-              <Field label="Remarks" error={errors.content}>
-                <textarea
-                  rows={3}
-                  placeholder="Write a remark…"
-                  className={fieldCls(errors.content) + " resize-none"}
-                  value={form.remarks}
-                  onChange={(e) => {
-                    setForm({ ...form, remarks: e.target.value });
-                    if (errors.content)
-                      setErrors((er) => ({ ...er, content: undefined }));
-                  }}
-                />
-              </Field>
-            )}
-
-            {/* Attachment */}
-            <Field label="Attachment (optional)">
-              <select
-                className={fieldCls()}
-                value={attachmentFor}
-                onChange={(e) => setAttachmentFor(e.target.value)}
-              >
-                <option value="classwork">Classwork</option>
-                <option value="homework">Homework</option>
-                <option value="remark">Remarks</option>
-              </select>
-              <input
-                key={fileInputKey}
-                type="file"
-                multiple
-                accept="image/*,.pdf"
-                onChange={(e) =>
-                  setAttachments(Array.from(e.target.files || []))
-                }
-                className="block w-full text-xs text-[rgb(var(--text))] file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-[rgb(var(--primary))] file:text-white cursor-pointer"
-              />
-              {attachments.length > 0 && (
-                <p className="mt-1 text-[11px] text-slate-500">
-                  {attachments.map((f) => f.name).join(", ")}
-                </p>
-              )}
-            </Field>
-
-            {/* Due Date — only for homework */}
-            {form.type === "homework" && (
-              <Field label="Due date" error={errors.dueDate}>
-                <input
-                  type="date"
-                  className={fieldCls(errors.dueDate)}
-                  value={form.dueDate}
-                  onChange={(e) => {
-                    setForm({ ...form, dueDate: e.target.value });
-                    if (errors.dueDate)
-                      setErrors((er) => ({ ...er, dueDate: undefined }));
-                  }}
-                />
-              </Field>
-            )}
-
-            <div className="flex gap-2">
-              {step > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setStep(step - 1)}
-                  className="flex-1 py-3 rounded-xl text-sm font-medium text-[rgb(var(--text))] bg-[rgb(var(--primary))] active:scale-[0.98] transition-all"
-                >
-                  ← Back
-                </button>
-              )}
-              {step < 2 ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setStep(step + 1);
-                  }}
-                  className="flex-1 py-3 rounded-xl text-sm font-medium text-[rgb(var(--text))] bg-[rgb(var(--primary))] active:scale-[0.98] transition-all"
-                >
-                  Next →
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="flex-1 py-3 rounded-xl text-sm font-medium text-[rgb(var(--text))] bg-[rgb(var(--primary))] active:scale-[0.98] disabled:opacity-60 transition-all"
-                >
-                  {submitting ? "Adding…" : "Add Entry"}
-                </button>
-              )}
-            </div>
-          </form>
-        </div>
-
-        {/* ── Diary List ────────────────────────────────────────────────────── */}
-        <div>
-          <h2 className="text-xs font-semibold text-[rgb(var(--text))] uppercase tracking-widest mb-3 px-1">
-            All entries
-          </h2>
-
-          {diaryList.length === 0 ? (
-            <div className="bg-[rgb(var(--surface))] rounded-2xl border border-slate-200 py-12 text-center">
-              <p className="text-sm text-[rgb(var(--text))]">
-                No diary entries yet
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {diaryList.map((d) => {
-                const ts = TYPE_STYLES[d.type] || TYPE_STYLES.remark;
-                return (
-                  <div
-                    key={d._id}
-                    className={`bg-[rgb(var(--surface))] rounded-2xl border border-slate-200 border-l-4 ${ts.accent} p-4`}
-                  >
-                    {/* Top row */}
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2 mb-2">
-                        <span
-                          className={`text-xs font-medium px-2.5 py-0.5 rounded-full capitalize ${ts.badge}`}
-                        >
-                          {d.type}
-                        </span>
-                        {d.classId?.name && (
-                          <span className="text-xs text-[rgb(var(--text))]">
-                            Class {d.classId.name}
-                            {d.sectionId?.name
-                              ? ` · Sec ${d.sectionId.name}`
-                              : ""}
-                          </span>
-                        )}
-                        {d.subjectId?.name && (
-                          <span className="text-xs px-2 py-0.5 rounded-full">
-                            {d.subjectId.name}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Actions */}
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          onClick={() => setEditEntry(d)}
-                          className="p-1.5 rounded-lg text-[rgb(var(--text))] hover:text-blue-600 hover:bg-blue-50 transition-colors"
-                          title="Edit"
-                        >
-                          <svg
-                            className="w-4 h-4"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
-                            />
-                          </svg>
-                        </button>
-                        <button
-                          onClick={() => setDeleteId(d._id)}
-                          className="p-1.5 rounded-lg text-[rgb(var(--text))] hover:text-red-600 hover:bg-red-50 transition-colors"
-                          title="Delete"
-                        >
-                          <svg
-                            className="w-4 h-4"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                            />
-                          </svg>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Content */}
-                    <p className="text-sm text-[rgb(var(--text))] leading-relaxed">
-                      {d.content}
-                    </p>
-
-                    {(d.attachments || []).length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {d.attachments.map((a, i) => (
-                          <a
-                            key={`${a.url}-${i}`}
-                            href={a.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-xs px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-blue-700 hover:underline"
-                          >
-                            {a.name || "Attachment"}
-                          </a>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Footer */}
-                    {d.type === "homework" && d.dueDate && (
-                      <div className="mt-2 flex items-center gap-1.5">
-                        <svg
-                          className="w-3.5 h-3.5 text-amber-500"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={2}
-                            d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-                          />
-                        </svg>
-                        <span className="text-xs text-amber-700 font-medium">
-                          Due {fmtDate(d.dueDate)}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
-      {/* ── Edit Modal ──────────────────────────────────────────────────────── */}
-      {editEntry && (
-        <EditModal
-          entry={editEntry}
-          classes={classes}
-          onClose={() => setEditEntry(null)}
-          onSaved={fetchDiary}
+      {/* Diary details modal — same single popup as parent login */}
+      {viewRow && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setViewRowKey(null)}
+        >
+          <div
+            className="w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-lg bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+              <h3 className="font-semibold text-slate-800">Diary details</h3>
+              <button
+                type="button"
+                onClick={() => setViewRowKey(null)}
+                className="text-slate-400 hover:text-slate-700"
+                aria-label="Close"
+              >
+                <FaTimes />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-4 text-sm text-slate-700">
+              <div className="overflow-x-auto">
+                <table className="erp-raw-table w-full text-sm">
+                  <tbody>
+                    <tr className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-semibold w-[15%]">Date</td>
+                      <td className="py-2 pr-3 w-[35%]">{viewRow.dateLabel}</td>
+                      <td className="py-2 pr-3 font-semibold w-[15%]">Member</td>
+                      <td className="py-2">{viewRow.memberName}</td>
+                    </tr>
+                    <tr className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-semibold">Session</td>
+                      <td className="py-2 pr-3">{viewRow.academicYear}</td>
+                      <td className="py-2 pr-3 font-semibold">Subject</td>
+                      <td className="py-2">{viewRow.subjectName}</td>
+                    </tr>
+                    <tr className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-semibold">Class</td>
+                      <td className="py-2 pr-3">{viewRow.className || "—"}</td>
+                      <td className="py-2 pr-3 font-semibold">Slot</td>
+                      <td className="py-2">—</td>
+                    </tr>
+                    <tr>
+                      <td className="py-2 pr-3 font-semibold">Group</td>
+                      <td className="py-2 pr-3">{viewRow.groupLabel || "—"}</td>
+                      <td className="py-2 pr-3" />
+                      <td className="py-2" />
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div>
+                <p className="font-semibold text-slate-700">Classwork</p>
+                <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                  {viewRow.classworkText || ""}
+                </p>
+                <AttachmentLinks entries={viewRow.classworkEntries} />
+              </div>
+
+              <div>
+                <p className="font-semibold text-slate-700">Homework</p>
+                <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                  {viewRow.homeworkText || ""}
+                </p>
+                {viewRow.dueDate && (
+                  <p className="mt-1 text-xs text-amber-700 font-medium">
+                    Due date:{" "}
+                    {fmtShort(
+                      startOfDay(new Date(`${viewRow.dueDate}T00:00:00`)),
+                    )}
+                  </p>
+                )}
+                <AttachmentLinks entries={viewRow.homeworkEntries} />
+              </div>
+
+              {(viewRow.remarkText || viewRow.remarkEntries.length > 0) && (
+                <div>
+                  <p className="font-semibold text-slate-700">Remarks</p>
+                  <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                    {viewRow.remarkText}
+                  </p>
+                  <AttachmentLinks entries={viewRow.remarkEntries} />
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-slate-200 px-4 py-3 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => openEditForRow(viewRow)}
+                className="flex items-center gap-1.5 rounded bg-[#099743] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#08853b]"
+              >
+                <FaPencilAlt size={11} /> Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewRowKey(null)}
+                className="rounded bg-slate-700 px-4 py-1.5 text-xs font-semibold text-white"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit pencil modal */}
+      {editRow && (
+        <EditDiaryModal
+          key={editRow.key}
+          row={editRow}
+          onClose={() => setEditRowKey(null)}
+          onSaved={async (savedDate) => {
+            ensureDateInRange(savedDate);
+            await fetchDiary();
+          }}
         />
       )}
 
-      {/* ── Delete Confirm ──────────────────────────────────────────────────── */}
-      {deleteId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm overflow-y-auto">
-          <div className="bg-[rgb(var(--surface))] text-[rgb(var(--text))] rounded-2xl shadow-xl p-6 w-full max-w-xs my-auto max-h-[min(92vh,880px)] overflow-y-auto">
-            <div className="w-10 h-10 rounded-full bg-red-50 flex items-center justify-center mb-3">
-              <svg
-                className="w-5 h-5 text-red-500"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                />
-              </svg>
-            </div>
-            <h3 className="text-sm font-semibold text-[rgb(var(--text))] mb-1">
-              Delete entry?
-            </h3>
-            <p className="text-xs text-[rgb(var(--text))] mb-5 leading-relaxed">
-              This will permanently remove the diary entry. Students and parents
-              will no longer see it.
-            </p>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setDeleteId(null)}
-                disabled={deleting}
-                className="flex-1 py-2.5 rounded-xl text-xs font-medium bg-[rgb(var(--bg))] text-[rgb(var(--text))] hover:bg-[rgb(var(--surface))] transition-colors disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={confirmDelete}
-                disabled={deleting}
-                className="flex-1 py-2.5 rounded-xl text-xs font-medium bg-red-600 text-white hover:bg-red-700 transition-colors disabled:opacity-50"
-              >
-                {deleting ? "Deleting…" : "Delete"}
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* Add diary modal */}
+      {showAdd && (
+        <AddDiaryModal
+          classes={classes}
+          teacherId={user?.teacher_id}
+          initialClassId={addPreset.classId}
+          initialSectionId={addPreset.sectionId}
+          onClose={() => setShowAdd(false)}
+          onSaved={async (savedDate) => {
+            ensureDateInRange(savedDate);
+            await fetchDiary();
+          }}
+        />
       )}
     </div>
   );

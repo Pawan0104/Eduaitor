@@ -42,7 +42,8 @@ const diarySchema = new mongoose.Schema(
 
     content: {
       type: String,
-      required: true,
+      required: false,
+      default: "",
     },
 
     dueDate: Date,

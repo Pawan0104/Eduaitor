@@ -2,7 +2,7 @@ import Diary from "../models/diary.js";
 import Class from "../models/class.js";
 import Student from "../models/student.js";
 import mongoose from "mongoose";
-import { createNotificationHelper } from "./notificationController.js"; // Import the helper function
+import Notification from "../models/notification.js";
 import { uploadToCloudinary } from "../utils/uploadToCloudinary.js";
 import { getSessionContext } from "../utils/sessionContext.js";
 /* Include untagged/empty academicYear entries alongside the active session. */
@@ -27,6 +27,18 @@ const withSessionInclusive = (req, base = {}) => {
 
 export const createDiary = async (req, res) => {
   try {
+    if (!req.user?.teacher_id) {
+      return res.status(403).json({ error: "Only teachers can create diary entries" });
+    }
+    if (!req.body.classId || !req.body.sectionId || !req.body.type) {
+      return res.status(400).json({ error: "classId, sectionId and type are required" });
+    }
+
+    // Enforce due date for homework
+    if (req.body.type === "homework" && !req.body.dueDate) {
+      return res.status(400).json({ error: "Due date is required for homework" });
+    }
+
     const files = Array.isArray(req.files) ? req.files : [];
     const attachments = [];
     for (const file of files) {
@@ -39,14 +51,15 @@ export const createDiary = async (req, res) => {
       });
     }
 
-    // Enforce due date for homework
-    if (req.body.type === "homework" && !req.body.dueDate) {
-      return res.status(400).json({ error: "Due date is required for homework" });
-    }
-
     const data = await Diary.create({
-      ...req.body,
-      attachments,
+      classId: req.body.classId,
+      sectionId: req.body.sectionId,
+      subjectId: req.body.subjectId || undefined,
+      type: req.body.type,
+      content: String(req.body.content ?? ""),
+      dueDate: req.body.dueDate || undefined,
+      ...(req.body.date ? { date: req.body.date } : {}),
+      attachments: attachments.slice(0, 1),
       schoolId: req.user.school_id,
       teacherId: req.user.teacher_id,
       // Multipart requests can lose AsyncLocalStorage, so prefer req.academicYear
@@ -58,7 +71,7 @@ export const createDiary = async (req, res) => {
         "",
     });
 
-    // 🔴 NOTIFICATION LOGIC — single entry per diary update
+    // 🔴 NOTIFICATION LOGIC — single notification per teacher/class/section/subject/day
     let teacherName = "";
     try {
       const t = await (await import("../models/teacher.js")).default.findById(req.user.teacher_id).select("fullName name").lean();
@@ -74,23 +87,45 @@ export const createDiary = async (req, res) => {
     const title = "Diary updated";
     const message = `Diary updated by (${teacherName || "Teacher"} - ${subjectName || "Subject"})`;
 
-    await createNotificationHelper({
-      title,
-      message,
-      notificationType: "diary",
-      eventType: "DIARY.DIARY_NOTE",
-      createdBy: req.user._id,
-      schoolId: req.user.school_id,
-      targets: [
+    const dObj = data.date ? new Date(data.date) : new Date();
+    const rawDate = String(req.body.date || "");
+    const dayKey = /^\d{4}-\d{2}-\d{2}/.test(rawDate)
+      ? rawDate.slice(0, 10)
+      : `${dObj.getFullYear()}-${String(dObj.getMonth() + 1).padStart(2, "0")}-${String(dObj.getDate()).padStart(2, "0")}`;
+    const diaryBatchKey = `diary:${req.user.school_id}:${req.user.teacher_id}:${data.classId}:${data.sectionId}:${data.subjectId || "nosubject"}:${dayKey}`;
+
+    try {
+      await Notification.findOneAndUpdate(
+        { systemKey: diaryBatchKey },
         {
-          type: "class",
-          classId: data.classId,
-          sectionId: data.sectionId
-        }
-      ],
-      systemKey: `diary:${data._id}:create`,
-      payloadExtras: { message, classId: data.classId },
-    });
+          $setOnInsert: {
+            title,
+            message,
+            notificationType: "diary",
+            createdBy: req.user._id,
+            status: "sent",
+            scheduledAt: null,
+            readBy: [],
+            dismissedBy: [],
+            link: "/parent/diary",
+            targets: [
+              {
+                type: "class",
+                classId: data.classId,
+                sectionId: data.sectionId,
+                schoolId: req.user.school_id,
+              },
+            ],
+          },
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true },
+      );
+    } catch (notifyErr) {
+      // Concurrent upsert race on unique systemKey is harmless — single notification stays.
+      if (notifyErr?.code !== 11000) {
+        console.error("diary notification failed:", notifyErr?.message || notifyErr);
+      }
+    }
 
     res.json(data);
   } catch (err) {
@@ -105,13 +140,15 @@ export const getDiary = async (req, res) => {
     }
     const filter = withSessionInclusive(req, {
       teacherId: req.user.teacher_id,
+      ...(req.user.school_id ? { schoolId: req.user.school_id } : {}),
     });
     const data = await Diary.find(filter)
       .setOptions({ skipSession: true })
-      .populate("teacherId", "fullName email")
+      .populate("teacherId", "fullName name email")
       .populate("subjectId", "name code")
       .populate("classId", "name")
-      .sort({ createdAt: -1 });
+      .populate("sectionId", "name")
+      .sort({ date: -1, createdAt: -1 });
 
     res.json(data);
   } catch (err) {
@@ -127,6 +164,8 @@ export const updateDiary = async (req, res) => {
     };
     if (req.user?.role === "teacher_admin") {
       filter.teacherId = req.user.teacher_id;
+    } else if (req.user?.role !== "school_admin") {
+      return res.status(403).json({ error: "Access denied" });
     }
     // Allowlist editable fields (never trust school/teacher/owner ids from client).
     const allowed = [
@@ -140,10 +179,42 @@ export const updateDiary = async (req, res) => {
     ];
     const update = {};
     for (const key of allowed) {
-      if (req.body?.[key] !== undefined) update[key] = req.body[key];
+      if (req.body?.[key] !== undefined) {
+        if (key === "dueDate") {
+          update.dueDate = req.body.dueDate ? req.body.dueDate : null;
+        } else if (key === "content") {
+          update.content = String(req.body.content ?? "");
+        } else if (key === "date") {
+          if (req.body.date) update.date = req.body.date;
+        } else {
+          update[key] = req.body[key];
+        }
+      }
     }
-    const data = await Diary.findOneAndUpdate(filter, update, {
+
+    const files = Array.isArray(req.files) ? req.files : [];
+    if (files.length > 0) {
+      const uploadedList = [];
+      for (const file of files.slice(0, 1)) {
+        const uploaded = await uploadToCloudinary(file, "diary");
+        uploadedList.push({
+          url: uploaded.url,
+          public_id: uploaded.public_id,
+          name: file.originalname || "Attachment",
+          type: file.mimetype || "",
+        });
+      }
+      update.attachments = uploadedList;
+    } else if (
+      req.body?.removeAttachment === true ||
+      req.body?.removeAttachment === "true"
+    ) {
+      update.attachments = [];
+    }
+
+    const data = await Diary.findOneAndUpdate(filter, { $set: update }, {
       new: true,
+      runValidators: true,
     });
 
     if (!data) {
@@ -157,6 +228,9 @@ export const updateDiary = async (req, res) => {
 
 export const deleteDiary = async (req, res) => {
   try {
+    if (req.user?.role !== "teacher_admin" && req.user?.role !== "school_admin") {
+      return res.status(403).json({ error: "Access denied" });
+    }
     const filter = {
       _id: req.params.id,
       schoolId: req.user.school_id,

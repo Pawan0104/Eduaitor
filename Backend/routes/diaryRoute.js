@@ -25,7 +25,13 @@ router.get("/", authMiddleware, getDiary);
 router.get("/principal/filters", authMiddleware, getPrincipalDiaryFilters);
 router.get("/principal", authMiddleware, getPrincipalDiary);
 router.get("/parent/:studentId", authMiddleware, getStudentDiary);
-router.put("/:id", authMiddleware, updateDiary);
+router.put(
+  "/:id",
+  authMiddleware,
+  upload.array("attachments", 3),
+  handleUploadError,
+  updateDiary,
+);
 router.delete("/:id", authMiddleware, deleteDiary);
 
 export default router;

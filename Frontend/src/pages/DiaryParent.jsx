@@ -52,6 +52,26 @@ const joinText = (list) =>
     .filter(Boolean)
     .join("\n\n");
 
+function SectionAttachment({ entries }) {
+  const att = (entries || [])
+    .flatMap((e) => e.attachments || [])
+    .find((a) => a?.url);
+  if (!att) return null;
+  return (
+    <div className="mt-1.5">
+      <a
+        href={att.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-xs text-blue-600 underline inline-flex items-center gap-1"
+      >
+        <FaPaperclip size={10} />
+        {att.name || "Attachment"}
+      </a>
+    </div>
+  );
+}
+
 function DiaryParent() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -498,6 +518,9 @@ function DiaryParent() {
                 <p className="mt-1 whitespace-pre-wrap text-slate-700">
                   {viewRow.classworkText || ""}
                 </p>
+                <SectionAttachment
+                  entries={viewRow.entries.filter((e) => e.type === "classwork")}
+                />
               </div>
 
               <div>
@@ -505,6 +528,9 @@ function DiaryParent() {
                 <p className="mt-1 whitespace-pre-wrap text-slate-700">
                   {viewRow.homeworkText || ""}
                 </p>
+                <SectionAttachment
+                  entries={viewRow.entries.filter((e) => e.type === "homework")}
+                />
               </div>
 
               {viewRow.remarkText && (
@@ -513,28 +539,9 @@ function DiaryParent() {
                   <p className="mt-1 whitespace-pre-wrap text-slate-700">
                     {viewRow.remarkText}
                   </p>
-                </div>
-              )}
-
-              {viewRow.entries.some((e) => e.attachments?.length > 0) && (
-                <div>
-                  <p className="font-semibold text-slate-700">Attachments</p>
-                  <div className="mt-1 flex flex-wrap gap-3">
-                    {viewRow.entries.flatMap((e) => e.attachments || []).map(
-                      (att, ai) => (
-                        <a
-                          key={ai}
-                          href={att.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-xs text-blue-600 underline flex items-center gap-1"
-                        >
-                          <FaPaperclip size={10} />
-                          {att.name || "Attachment"}
-                        </a>
-                      ),
-                    )}
-                  </div>
+                  <SectionAttachment
+                    entries={viewRow.entries.filter((e) => e.type === "remark")}
+                  />
                 </div>
               )}
             </div>
