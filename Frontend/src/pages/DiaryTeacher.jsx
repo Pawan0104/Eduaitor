@@ -40,13 +40,7 @@ function validate(form) {
   if (!form.classId) errors.classId = "Please select a class";
   if (!form.sectionId) errors.sectionId = "Please select a section";
   if (!form.subjectId) errors.subjectId = "Please select a subject";
-  // Support both new combined form (classwork/homework/remarks) and legacy single entry (content)
-  const hasContent = form.content
-    ? form.content.trim()
-    : (form.classwork || "").trim() ||
-      (form.homework || "").trim() ||
-      (form.remarks || "").trim();
-  if (!hasContent) errors.content = "Content is required";
+  // Content is optional now (classwork/homework/remarks can be left blank)
   const isHomework = form.type === "homework" || (form.homework && form.homework.trim());
   if (isHomework && !form.dueDate)
     errors.dueDate = "Due date is required for homework";
