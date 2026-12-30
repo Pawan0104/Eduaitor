@@ -163,6 +163,7 @@ const upsertStudentNotification = async ({
   title,
   message,
   systemKey,
+  link,
 }) => {
   if (!schoolId || !targets?.length) return null;
 
@@ -177,6 +178,7 @@ const upsertStudentNotification = async ({
     readBy: [],
     dismissedBy: [],
     createdAt: now,
+    link: link || undefined,
   };
 
   try {
@@ -265,5 +267,6 @@ export const notifyGroupStudentsOfMessage = async ({
     title: `New message in ${group.name || "Group"}`,
     message: `${senderName ? `${senderName}: ` : ""}${preview || "New message."}`,
     systemKey,
+    link: "/parent/groups",
   });
 };
