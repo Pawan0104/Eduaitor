@@ -615,6 +615,10 @@ export const streamTemplateChapterPdf = async (req, res) => {
         .json({ success: false, message: "No PDF linked to this chapter" });
     }
 
+    if (/^https?:\/\/[^/]*cloudinary\.com\//i.test(pdfUrl)) {
+      return res.redirect(302, pdfUrl);
+    }
+
     await streamPdfFromUrl(res, pdfUrl);
   } catch (err) {
     console.error("streamTemplateChapterPdf:", err);

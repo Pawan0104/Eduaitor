@@ -133,6 +133,12 @@ export const streamSchoolChapterPdf = async (req, res) => {
         .json({ success: false, message: "No PDF linked to this chapter" });
     }
 
+    // Cloudinary-hosted PDFs can be redirected directly; avoids server-side
+    // TLS/certificate issues when fetching from the Node process.
+    if (/^https?:\/\/[^/]*cloudinary\.com\//i.test(pdfUrl)) {
+      return res.redirect(302, pdfUrl);
+    }
+
     await streamPdfFromUrl(res, pdfUrl);
   } catch (err) {
     console.error("streamSchoolChapterPdf:", err);
