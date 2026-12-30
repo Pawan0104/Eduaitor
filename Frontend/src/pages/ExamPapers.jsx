@@ -151,6 +151,8 @@ export default function ExamPapers() {
       examName: sch.examName,
       classId: asg.classId,
       subjectId: asg.subjectId,
+      className: asg.className || "",
+      subjectName: asg.subjectName || "",
       teacherId: asg.teacherId || user?.id,
       examDate: asg.examDate ? String(asg.examDate).slice(0, 10) : "",
       durationMinutes: asg.durationMinutes || d.durationMinutes,
@@ -412,8 +414,8 @@ export default function ExamPapers() {
       const cls = classes.find((c) => (c._id || c.id) === paper.classId);
       const sub = subjects.find((s) => (s._id || s.id) === paper.subjectId);
       const { data } = await axios.post(`${API}/exam-papers/generate-ai`, {
-        className: cls?.name || cls?.className || "",
-        subjectName: sub?.name || sub?.subjectName || "",
+        className: paper.className || cls?.name || cls?.className || "",
+        subjectName: paper.subjectName || sub?.name || sub?.subjectName || "",
         chapters: paper.syllabusChapters.map((c) => c.chapterName),
         questionTypes: types,
         difficulty: aiDifficulty,
