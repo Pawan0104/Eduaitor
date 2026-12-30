@@ -162,7 +162,6 @@ export const SUB_MODULES = [
   { id: "assignments.teacherResult", label: "Assignment Result", module: "assignments", routes: ["/teacher/assignment/result"], api: ["/assignment/*"] },
   { id: "assignments.studentList", label: "My Assignments", module: "assignments", routes: ["/student/assignment", "/parent/assignment"], api: ["/assignment/*"] },
   { id: "assignments.studentResult", label: "Assignment Result", module: "assignments", routes: ["/student/assignment/result", "/parent/assignment/result"], api: ["/assignment/*"] },
-  { id: "assignments.pagesTaught", label: "Pages Taught", module: "assignments", routes: ["/teacher/page-progress"], api: ["/learning-progress/*"] },
   { id: "assignments.staff", label: "Assignments", module: "assignments", routes: ["/staff/assignments"], api: ["/assignment/*"] },
 
   // â”€â”€ Leads, registration & ID cards â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
