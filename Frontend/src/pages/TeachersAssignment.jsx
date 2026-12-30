@@ -519,6 +519,16 @@ export default function TeachersAssignment() {
                     </tbody>
                   </table>
                 </div>
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="button"
+                    onClick={saveAssignments}
+                    disabled={!activeDetail || saving}
+                    className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {saving ? "Saving…" : "Save Assignments"}
+                  </button>
+                </div>
               </div>
             </div>
 
