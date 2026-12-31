@@ -99,7 +99,16 @@ export default function GroupDetailPanel({
       <div className="flex-1 min-h-0 overflow-y-auto">
         {activeTab === "messages" && renderMessages()}
         {activeTab === "overview" && (
-          <OverviewTab group={group} academicRange={academicRange} />
+          <OverviewTab
+            group={group}
+            academicRange={academicRange}
+            studentId={currentUser?.id}
+            isParent={
+              currentUser?.role === "parent_admin" ||
+              (currentUser?.role === "student_admin" &&
+                currentUser?.loginAs === "parent")
+            }
+          />
         )}
         {activeTab === "documents" && (
           <DocumentsTab group={group} canPost={canPost} />
@@ -145,10 +154,97 @@ export default function GroupDetailPanel({
   );
 }
 
+// ─── Attendance overview (parent/student) ──────────────────────────────────────
+function AttendanceOverview({ studentId }) {
+  const [months, setMonths] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const now = new Date();
+  const startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+
+  useEffect(() => {
+    if (!studentId) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      const results = [];
+      for (let i = 0; i < 12; i++) {
+        const m = ((3 + i) % 12) + 1; // Apr..Mar
+        const y = m >= 4 ? startYear : startYear + 1;
+        try {
+          const { data } = await api.get("/class-attendance/parent/report", {
+            params: { studentId, month: m, year: y },
+          });
+          if (data.success) {
+            results.push({
+              month: m,
+              year: y,
+              label: new Date(y, m - 1, 1).toLocaleString("en-IN", {
+                month: "short",
+              }),
+              present: data.present ?? 0,
+              absent: data.absent ?? 0,
+              late: data.late ?? 0,
+              total: data.total ?? 0,
+              percentage: data.percentage ?? 0,
+            });
+          } else {
+            results.push({ month: m, year: y, label: new Date(y, m - 1, 1).toLocaleString("en-IN", { month: "short" }), present: 0, absent: 0, late: 0, total: 0, percentage: 0 });
+          }
+        } catch {
+          results.push({ month: m, year: y, label: new Date(y, m - 1, 1).toLocaleString("en-IN", { month: "short" }), present: 0, absent: 0, late: 0, total: 0, percentage: 0 });
+        }
+      }
+      if (!cancelled) {
+        setMonths(results);
+        setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [studentId, startYear]);
+
+  if (loading) return <p className="text-sm text-gray-500">Loading attendance…</p>;
+  if (!studentId) return null;
+
+  const totalPresent = months.reduce((s, m) => s + m.present + m.late, 0);
+  const totalDays = months.reduce((s, m) => s + m.total, 0);
+  const overall = totalDays ? Math.round((totalPresent / totalDays) * 100) : 0;
+
+  return (
+    <div className="rounded-xl border border-gray-200 p-4">
+      <p className="text-xs font-bold uppercase text-gray-500 mb-2">
+        Attendance overview — academic year {startYear}–{startYear + 1}
+      </p>
+      <p className="text-sm font-semibold mb-3">
+        Overall: {overall}% ({totalPresent}/{totalDays} days)
+      </p>
+      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
+        {months.map((m) => (
+          <div
+            key={`${m.month}-${m.year}`}
+            className="rounded-lg border border-gray-200 p-2 text-center"
+          >
+            <p className="text-[11px] font-bold text-gray-700">{m.label}</p>
+            <p className="text-lg font-bold text-emerald-600">{m.percentage}%</p>
+            <p className="text-[9px] text-gray-500">
+              P{m.present} A{m.absent} L{m.late}
+            </p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ─── Overview ─────────────────────────────────────────────────────────────────
-function OverviewTab({ group, academicRange }) {
+function OverviewTab({ group, academicRange, studentId, isParent }) {
   return (
     <div className="p-4 space-y-4">
+      {isParent && studentId && <AttendanceOverview studentId={studentId} />}
       <div className="rounded-xl border border-gray-200 p-4">
         <p className="text-xs font-bold uppercase text-gray-500 mb-2">
           Group info
