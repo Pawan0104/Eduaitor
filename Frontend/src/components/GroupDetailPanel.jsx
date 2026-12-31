@@ -178,17 +178,18 @@ function AttendanceOverview({ studentId }) {
             params: { studentId, month: m, year: y },
           });
           if (data.success) {
+            const s = data.summary || {};
             results.push({
               month: m,
               year: y,
               label: new Date(y, m - 1, 1).toLocaleString("en-IN", {
                 month: "short",
               }),
-              present: data.present ?? 0,
-              absent: data.absent ?? 0,
-              late: data.late ?? 0,
-              total: data.total ?? 0,
-              percentage: data.percentage ?? 0,
+              present: s.present ?? 0,
+              absent: s.absent ?? 0,
+              late: s.late ?? 0,
+              total: s.total ?? 0,
+              percentage: s.percentage ?? 0,
             });
           } else {
             results.push({ month: m, year: y, label: new Date(y, m - 1, 1).toLocaleString("en-IN", { month: "short" }), present: 0, absent: 0, late: 0, total: 0, percentage: 0 });
