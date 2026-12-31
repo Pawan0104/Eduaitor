@@ -159,15 +159,43 @@ export const getDiary = async (req, res) => {
 
 export const updateDiary = async (req, res) => {
   try {
-    const filter = {
-      _id: req.params.id,
-      schoolId: req.user.school_id,
-    };
-    if (req.user?.role === "teacher_admin") {
-      filter.teacherId = req.user.teacher_id;
-    } else if (req.user?.role !== "school_admin") {
+    if (!mongoose.Types.ObjectId.isValid(String(req.params.id || ""))) {
+      return res.status(400).json({ error: "Invalid diary id" });
+    }
+    if (!req.user?.school_id) {
       return res.status(403).json({ error: "Access denied" });
     }
+    // Look up the existing document first so we can give a precise error and
+    // avoid silent 404s caused by teacherId casting / stale ids.
+    const existing = await Diary.findOne({
+      _id: req.params.id,
+      schoolId: req.user.school_id,
+    }).lean();
+    if (!existing) {
+      console.error(
+        "[updateDiary] not found. id=",
+        req.params.id,
+        "schoolId=",
+        req.user.school_id,
+        "teacherId=",
+        req.user.teacher_id,
+      );
+      return res.status(404).json({ error: "Diary entry not found" });
+    }
+    if (
+      req.user?.role === "teacher_admin" &&
+      String(existing.teacherId) !== String(req.user.teacher_id)
+    ) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    if (
+      req.user?.role !== "teacher_admin" &&
+      req.user?.role !== "school_admin"
+    ) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const filter = { _id: req.params.id, schoolId: req.user.school_id };
     // Allowlist editable fields (never trust school/teacher/owner ids from client).
     const allowed = [
       "classId",

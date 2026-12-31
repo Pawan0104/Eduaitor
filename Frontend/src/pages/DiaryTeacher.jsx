@@ -292,20 +292,39 @@ function EditDiaryModal({ row, onClose, onSaved }) {
               if (v !== undefined && v !== null) fd.append(k, v);
             });
             fd.append("attachments", file);
-            if (primary) {
-              await axios.put(`${API}/diary/${primary._id}`, fd, {
-                withCredentials: true,
-              });
+            if (primary && primary._id) {
+              try {
+                await axios.put(`${API}/diary/${primary._id}`, fd, {
+                  withCredentials: true,
+                  headers: { "Content-Type": "multipart/form-data" },
+                });
+              } catch (putErr) {
+                if (putErr?.response?.status === 404) {
+                  await axios.post(`${API}/diary`, fd, { withCredentials: true });
+                } else {
+                  throw putErr;
+                }
+              }
             } else {
               await axios.post(`${API}/diary`, fd, { withCredentials: true });
             }
           } else {
             const payload = { ...baseFields };
             if (removedFlag && !file) payload.removeAttachment = true;
-            if (primary) {
-              await axios.put(`${API}/diary/${primary._id}`, payload, {
-                withCredentials: true,
-              });
+            if (primary && primary._id) {
+              try {
+                await axios.put(`${API}/diary/${primary._id}`, payload, {
+                  withCredentials: true,
+                });
+              } catch (putErr) {
+                if (putErr?.response?.status === 404) {
+                  await axios.post(`${API}/diary`, payload, {
+                    withCredentials: true,
+                  });
+                } else {
+                  throw putErr;
+                }
+              }
             } else {
               await axios.post(`${API}/diary`, payload, {
                 withCredentials: true,
