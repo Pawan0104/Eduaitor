@@ -156,10 +156,18 @@ export default function GroupDetailPanel({
 
 // ─── Attendance overview (parent/student) ──────────────────────────────────────
 function AttendanceOverview({ studentId }) {
-  const [months, setMonths] = useState([]);
-  const [loading, setLoading] = useState(true);
   const now = new Date();
   const startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  const monthOptions = Array.from({ length: 12 }, (_, i) => {
+    const m = ((3 + i) % 12) + 1;
+    const y = m >= 4 ? startYear : startYear + 1;
+    return { month: m, year: y, label: new Date(y, m - 1, 1).toLocaleString("en-IN", { month: "long", year: "numeric" }) };
+  });
+  const [selectedIdx, setSelectedIdx] = useState(monthOptions.findIndex((o) => o.month === now.getMonth() + 1 && o.year === now.getFullYear()) || 0);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  const sel = monthOptions[selectedIdx] || monthOptions[0];
 
   useEffect(() => {
     if (!studentId) {
@@ -167,75 +175,132 @@ function AttendanceOverview({ studentId }) {
       return;
     }
     let cancelled = false;
-    (async () => {
-      setLoading(true);
-      const results = [];
-      for (let i = 0; i < 12; i++) {
-        const m = ((3 + i) % 12) + 1; // Apr..Mar
-        const y = m >= 4 ? startYear : startYear + 1;
-        try {
-          const { data } = await api.get("/class-attendance/parent/report", {
-            params: { studentId, month: m, year: y },
-          });
-          if (data.success) {
-            const s = data.summary || {};
-            results.push({
-              month: m,
-              year: y,
-              label: new Date(y, m - 1, 1).toLocaleString("en-IN", {
-                month: "short",
-              }),
-              present: s.present ?? 0,
-              absent: s.absent ?? 0,
-              late: s.late ?? 0,
-              total: s.total ?? 0,
-              percentage: s.percentage ?? 0,
-            });
-          } else {
-            results.push({ month: m, year: y, label: new Date(y, m - 1, 1).toLocaleString("en-IN", { month: "short" }), present: 0, absent: 0, late: 0, total: 0, percentage: 0 });
-          }
-        } catch {
-          results.push({ month: m, year: y, label: new Date(y, m - 1, 1).toLocaleString("en-IN", { month: "short" }), present: 0, absent: 0, late: 0, total: 0, percentage: 0 });
-        }
-      }
-      if (!cancelled) {
-        setMonths(results);
-        setLoading(false);
-      }
-    })();
+    setLoading(true);
+    api
+      .get("/class-attendance/parent/report", {
+        params: { studentId, month: sel.month, year: sel.year },
+      })
+      .then(({ data }) => {
+        if (cancelled) return;
+        if (data.success) setData(data);
+        else setData(null);
+      })
+      .catch(() => {
+        if (!cancelled) setData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [studentId, startYear]);
+  }, [studentId, sel.month, sel.year]);
 
-  if (loading) return <p className="text-sm text-gray-500">Loading attendance…</p>;
   if (!studentId) return null;
+  if (loading) return <p className="text-sm text-gray-500">Loading attendance…</p>;
 
-  const totalPresent = months.reduce((s, m) => s + m.present + m.late, 0);
-  const totalDays = months.reduce((s, m) => s + m.total, 0);
-  const overall = totalDays ? Math.round((totalPresent / totalDays) * 100) : 0;
+  const s = data?.summary || {};
+  const records = Array.isArray(data?.records) ? data.records : [];
+  const byDate = new Map();
+  for (const r of records) {
+    const d = r.date ? new Date(r.date) : null;
+    if (d) byDate.set(d.getDate(), r.status);
+  }
+
+  // Build calendar grid for selected month
+  const firstDay = new Date(sel.year, sel.month - 1, 1);
+  const daysInMonth = new Date(sel.year, sel.month, 0).getDate();
+  const startWeekday = firstDay.getDay(); // 0=Sun
+  const cells = [];
+  for (let i = 0; i < startWeekday; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+  const statusColor = (st) => {
+    if (st === "Present") return "bg-emerald-500 text-white";
+    if (st === "Absent") return "bg-rose-500 text-white";
+    if (st === "Late") return "bg-amber-500 text-white";
+    return "bg-gray-100 text-gray-400";
+  };
+
+  const totalDays = s.total ?? 0;
+  const presentDays = (s.present ?? 0) + (s.late ?? 0);
+  const overall = totalDays ? Math.round((presentDays / totalDays) * 100) : 0;
 
   return (
-    <div className="rounded-xl border border-gray-200 p-4">
-      <p className="text-xs font-bold uppercase text-gray-500 mb-2">
-        Attendance overview — academic year {startYear}–{startYear + 1}
-      </p>
-      <p className="text-sm font-semibold mb-3">
-        Overall: {overall}% ({totalPresent}/{totalDays} days)
-      </p>
-      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
-        {months.map((m) => (
-          <div
-            key={`${m.month}-${m.year}`}
-            className="rounded-lg border border-gray-200 p-2 text-center"
-          >
-            <p className="text-[11px] font-bold text-gray-700">{m.label}</p>
-            <p className="text-lg font-bold text-emerald-600">{m.percentage}%</p>
-            <p className="text-[9px] text-gray-500">
-              P{m.present} A{m.absent} L{m.late}
-            </p>
-          </div>
-        ))}
+    <div className="rounded-xl border border-gray-200 p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <p className="text-xs font-bold uppercase text-gray-500">
+          Attendance overview
+        </p>
+        <select
+          value={selectedIdx}
+          onChange={(e) => setSelectedIdx(Number(e.target.value))}
+          className="text-xs px-2 py-1 rounded-lg border border-gray-200 bg-white"
+        >
+          {monthOptions.map((o, i) => (
+            <option key={i} value={i}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="grid grid-cols-4 gap-2 text-center">
+        <div className="rounded-lg bg-emerald-50 p-2">
+          <p className="text-lg font-bold text-emerald-600">{s.present ?? 0}</p>
+          <p className="text-[9px] text-gray-500">Present</p>
+        </div>
+        <div className="rounded-lg bg-rose-50 p-2">
+          <p className="text-lg font-bold text-rose-600">{s.absent ?? 0}</p>
+          <p className="text-[9px] text-gray-500">Absent</p>
+        </div>
+        <div className="rounded-lg bg-amber-50 p-2">
+          <p className="text-lg font-bold text-amber-600">{s.late ?? 0}</p>
+          <p className="text-[9px] text-gray-500">Late</p>
+        </div>
+        <div className="rounded-lg bg-indigo-50 p-2">
+          <p className="text-lg font-bold text-indigo-600">{overall}%</p>
+          <p className="text-[9px] text-gray-500">Overall</p>
+        </div>
+      </div>
+
+      <div>
+        <div className="grid grid-cols-7 gap-1 text-center mb-1">
+          {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((d) => (
+            <div key={d} className="text-[10px] font-bold text-gray-500">
+              {d}
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-7 gap-1">
+          {cells.map((d, i) => {
+            if (d === null) return <div key={`e-${i}`} />;
+            const st = byDate.get(d);
+            return (
+              <div
+                key={d}
+                className={`aspect-square flex items-center justify-center rounded-md text-[11px] font-semibold ${statusColor(st)}`}
+                title={st || "No record"}
+              >
+                {d}
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex flex-wrap gap-3 mt-2 text-[10px] text-gray-500">
+          <span className="flex items-center gap-1">
+            <span className="w-3 h-3 rounded bg-emerald-500 inline-block" /> Present
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-3 h-3 rounded bg-rose-500 inline-block" /> Absent
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-3 h-3 rounded bg-amber-500 inline-block" /> Late
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-3 h-3 rounded bg-gray-100 inline-block border border-gray-200" /> No record
+          </span>
+        </div>
       </div>
     </div>
   );
