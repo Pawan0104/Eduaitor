@@ -207,13 +207,31 @@ export default function ExamPapers() {
   useEffect(() => {
     (async () => {
       try {
-        const [clsRes, subRes] = await Promise.all([
-          axios.get(`${API}/classes/all`, { withCredentials: true }),
-          axios.get(`${API}/subjects/all`, { withCredentials: true }),
-        ]);
-        setClasses(sortClassesByName(clsRes.data.classes || []));
-        setSubjects(subRes.data.subjects || []);
-      } catch (err) { console.error(err); }
+        const clsRes = await axios.get(`${API}/classes/flat`, {
+          withCredentials: true,
+        });
+        const clsList = sortClassesByName(clsRes.data.classes || []);
+        setClasses(clsList);
+        // Derive subjects from classes so teachers (without /subjects/all
+        // permission) still get a populated subject list.
+        const seen = new Set();
+        const derived = [];
+        for (const c of clsList) {
+          for (const d of c.details || []) {
+            for (const st of d.subjectTeachers || []) {
+              const s = st.subjectId;
+              if (!s) continue;
+              const id = s._id || s;
+              if (seen.has(String(id))) continue;
+              seen.add(String(id));
+              derived.push({ _id: id, name: s.name || "Subject" });
+            }
+          }
+        }
+        setSubjects(derived);
+      } catch (err) {
+        console.error(err);
+      }
     })();
   }, []);
 
@@ -417,17 +435,21 @@ export default function ExamPapers() {
     const sub = subjects.find((s) => String(s._id || s.id) === String(subjectId));
     const className = toName(paper.className) || toName(cls?.name || cls?.className);
     const subjectName = toName(paper.subjectName) || toName(sub?.name || sub?.subjectName);
-    if (!classId || !subjectId || !className || !subjectName) {
+    if (!classId || !subjectId) {
       return toast.error("Please select both class and subject before generating questions with AI");
     }
+    // Resolve names on the client when possible, but never block the request:
+    // the backend can look them up by id as a fallback.
+    const resolvedClassName = className || String(classId);
+    const resolvedSubjectName = subjectName || String(subjectId);
     const types = Object.entries(aiCount).filter(([, c]) => c > 0).map(([type, count]) => ({ type, count, marksEach: paper.questionTypes.find((t) => t.type === type)?.marksEach || 1 }));
     if (!types.length) return toast.error("Select question types with counts > 0");
     setPaper((prev) => ({ ...prev, classId, subjectId, className, subjectName }));
     setAiLoading(true);
     try {
       const { data } = await axios.post(`${API}/exam-papers/generate-ai`, {
-        className,
-        subjectName,
+        className: resolvedClassName,
+        subjectName: resolvedSubjectName,
         classId,
         subjectId,
         chapters: paper.syllabusChapters.map((c) => c.chapterName),
