@@ -11,6 +11,19 @@ import {
   changeMemberRole,
 } from "../controllers/groupController.js";
 
+import {
+  getGroupMembersResolved,
+  getGroupSubjects,
+  getGroupEvents,
+  getGroupSyllabusTerms,
+  getGroupSyllabusChapters,
+  getGroupSyllabusTopics,
+  getGroupSyllabusPdf,
+  viewGroupSyllabusPdf,
+  streamGroupChapterPdf,
+  streamGroupMessageFile,
+} from "../controllers/groupExtraController.js";
+
 import { authMiddleware } from "../auth/auth.js";
 
 const router = express.Router();
@@ -28,6 +41,21 @@ router.get("/my-groups", getMyGroups);
 
 // All school groups (admin only)
 router.get("/school-groups", getAllSchoolGroups);
+
+// Group details, members, subjects, events, files & embedded syllabus (members/admin)
+router.get("/:id/members", getGroupMembersResolved);
+router.get("/:id/subjects", getGroupSubjects);
+router.get("/:id/events", getGroupEvents);
+router.get("/:id/file-view", streamGroupMessageFile);
+router.get("/:id/syllabus/terms", getGroupSyllabusTerms);
+router.get("/:id/syllabus/chapters", getGroupSyllabusChapters);
+router.get("/:id/syllabus/topics", getGroupSyllabusTopics);
+router.get("/:id/syllabus/pdf", getGroupSyllabusPdf);
+router.get("/:id/syllabus/pdf/view", viewGroupSyllabusPdf);
+router.get(
+  "/:id/syllabus/chapters/:chapterId/pdf-view",
+  streamGroupChapterPdf,
+);
 
 // Single group
 router.get("/:id", getGroupById);

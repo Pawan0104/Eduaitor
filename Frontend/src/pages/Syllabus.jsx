@@ -21,18 +21,53 @@ import ChapterPdfViewer from "../components/ChapterPdfViewer";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
-function Syllabus() {
+const normalizeSubjectOption = (s) => {
+  if (!s) return null;
+  if (typeof s !== "object") return { _id: String(s), name: "Subject" };
+  const id = s._id || s.subjectId;
+  return id ? { ...s, _id: String(id), name: s.name || "Subject" } : null;
+};
+
+function Syllabus({
+  embedded = false,
+  readOnly = false,
+  groupId = "",
+  groupByClass = {},
+  initialClassId = "",
+  initialClassName = "",
+  initialSubjectId = "",
+  initialSubjects = [],
+  classOptions = [],
+} = {}) {
   const API = import.meta.env.VITE_API_URL;
   const navigate = useNavigate();
   const { user } = useAuth();
-  const isTeacher = user?.role === "teacher_admin";
+  const isEmbedded = Boolean(embedded || groupId);
+  const canManage = !readOnly;
+  const isTeacher =
+    user?.role === "teacher_admin" || (isEmbedded && user?.role === "teacher_admin");
   const pdfInputRef = useRef(null);
+  const chaptersReqRef = useRef(0);
+
+  const initialClassOptions =
+    classOptions.length > 0
+      ? classOptions
+      : initialClassId
+        ? [{ _id: initialClassId, name: initialClassName || "Class" }]
+        : [];
+  const initialSubjectList = initialSubjects
+    .map(normalizeSubjectOption)
+    .filter(Boolean);
 
   // ==================== STATE ====================
-  const [classes, setClasses] = useState([]);
-  const [subjects, setSubjects] = useState([]);
-  const [selectedClass, setSelectedClass] = useState("");
-  const [selectedSubject, setSelectedSubject] = useState("");
+  const [classes, setClasses] = useState(initialClassOptions);
+  const [subjects, setSubjects] = useState(initialSubjectList);
+  const [selectedClass, setSelectedClass] = useState(
+    initialClassId || initialClassOptions[0]?._id || "",
+  );
+  const [selectedSubject, setSelectedSubject] = useState(
+    initialSubjectId || "",
+  );
   const [selectedTerm, setSelectedTerm] = useState("");
   const [terms, setTerms] = useState([]);
   const [showTerm, setShowTerm] = useState(false);
@@ -47,6 +82,8 @@ function Syllabus() {
 
   const [syllabusPdf, setSyllabusPdf] = useState(null);
   const [pdfUploading, setPdfUploading] = useState(false);
+  const [pdfViewLoading, setPdfViewLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const [confirmState, setConfirmState] = useState({
     open: false,
@@ -57,8 +94,27 @@ function Syllabus() {
 
   const isMobile = window.innerWidth <= 768;
 
+  const activeGroupId = groupByClass?.[selectedClass] || groupId || "";
+  const syllabusApi = activeGroupId
+    ? `${API}/groups/${activeGroupId}/syllabus`
+    : `${API}/syllabus`;
+  const termsUrl = activeGroupId ? `${syllabusApi}/terms` : `${API}/terms`;
+
   // ==================== FETCH DATA ====================
   useEffect(() => {
+    if (isEmbedded) {
+      const opts =
+        classOptions.length > 0
+          ? classOptions
+          : initialClassId
+            ? [{ _id: initialClassId, name: initialClassName || "Class" }]
+            : [];
+      setClasses(opts);
+      if (!selectedClass && opts.length > 0) {
+        setSelectedClass(opts[0]._id);
+      }
+      return;
+    }
     const fetchClasses = async () => {
       try {
         const url = isTeacher
@@ -73,9 +129,12 @@ function Syllabus() {
       }
     };
     fetchClasses();
-  }, [API, isTeacher]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [API, isTeacher, isEmbedded, classOptions, initialClassId, initialClassName]);
 
+  // Standalone mode subjects (unchanged behavior)
   useEffect(() => {
+    if (isEmbedded) return;
     if (!selectedClass) {
       setSubjects([]);
       return;
@@ -104,7 +163,6 @@ function Syllabus() {
         .map((st) => st.subjectId);
     });
 
-    // ✅ remove duplicates
     const uniqueSubjects = Array.from(
       new Map(
         allSubjects.filter(Boolean).map((sub) => [sub._id || sub, sub]),
@@ -112,44 +170,118 @@ function Syllabus() {
     );
 
     setSubjects(uniqueSubjects);
-
-    // reset dependent states
     setSelectedSubject("");
     setChapters([]);
     setTopics({});
-  }, [selectedClass, classes, isTeacher, user?.teacher_id]);
+  }, [selectedClass, classes, isTeacher, user?.teacher_id, isEmbedded]);
+
+  // Embedded mode subjects via group-scoped endpoint (never hits /classes/* or /subjects/*)
+  useEffect(() => {
+    if (!isEmbedded) return;
+    let cancelled = false;
+    const fallback = initialSubjects
+      .map(normalizeSubjectOption)
+      .filter(Boolean);
+
+    const load = async () => {
+      if (!selectedClass) {
+        if (!cancelled) setSubjects(fallback);
+        return;
+      }
+      const gid = groupByClass?.[selectedClass] || groupId;
+      try {
+        if (!gid) {
+          if (!cancelled) setSubjects(fallback);
+          return;
+        }
+        const res = await axios.get(`${API}/groups/${gid}/subjects`, {
+          params: { classId: selectedClass },
+          withCredentials: true,
+        });
+        if (cancelled) return;
+        const list = (res.data.data || [])
+          .map(normalizeSubjectOption)
+          .filter(Boolean);
+        setSubjects(list.length ? list : fallback);
+      } catch {
+        if (!cancelled) setSubjects(fallback);
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEmbedded, selectedClass, groupId, groupByClass, API]);
+
+  // Auto-select subject in embedded mode once subjects are known
+  useEffect(() => {
+    if (!isEmbedded || !selectedClass || subjects.length === 0) return;
+    const stillValid = subjects.some(
+      (s) => String(s._id) === String(selectedSubject),
+    );
+    if (!selectedSubject || !stillValid) {
+      const preferred =
+        subjects.find((s) => String(s._id) === String(initialSubjectId)) ||
+        subjects[0];
+      setSelectedSubject(String(preferred._id));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEmbedded, subjects, selectedClass, selectedSubject, initialSubjectId]);
 
   useEffect(() => {
     if (selectedSubject && selectedClass) {
       fetchChapters();
+    } else {
+      setChapters([]);
+      setTopics({});
     }
-  }, [selectedSubject, selectedTerm]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSubject, selectedTerm, selectedClass, syllabusApi]);
 
   useEffect(() => {
-    if (selectedClass && selectedSubject && selectedTerm) {
+    if (selectedClass && selectedSubject && (selectedTerm || isEmbedded)) {
       fetchSyllabusPdf();
     } else {
       setSyllabusPdf(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedClass, selectedSubject, selectedTerm]);
+  }, [selectedClass, selectedSubject, selectedTerm, syllabusApi, isEmbedded]);
 
   const fetchTerms = async () => {
-    const res = await axios.get(`${API}/terms`, { withCredentials: true });
-    setTerms(res.data.terms);
+    try {
+      const res = await axios.get(termsUrl, { withCredentials: true });
+      const list = res.data.terms || [];
+      setTerms(list);
+      if (list.length > 0) {
+        setSelectedTerm((prev) =>
+          prev && list.some((t) => String(t._id) === String(prev))
+            ? prev
+            : String(list[0]._id),
+        );
+      }
+    } catch (err) {
+      console.error("Error fetching terms:", err);
+      setTerms([]);
+    }
   };
 
   useEffect(() => {
     fetchTerms();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [termsUrl]);
 
   const fetchSyllabusPdf = async () => {
     try {
-      const res = await axios.get(`${API}/syllabus/pdf`, {
+      if (!selectedTerm && !isEmbedded) {
+        setSyllabusPdf(null);
+        return;
+      }
+      const res = await axios.get(`${syllabusApi}/pdf`, {
         params: {
           classId: selectedClass,
           subjectId: selectedSubject,
-          termId: selectedTerm,
+          ...(selectedTerm ? { termId: selectedTerm } : {}),
         },
         withCredentials: true,
       });
@@ -161,6 +293,7 @@ function Syllabus() {
   };
 
   const handlePdfUpload = async (e) => {
+    if (!canManage) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -202,7 +335,77 @@ function Syllabus() {
     }
   };
 
+  const handleViewSyllabusPdf = async (download = false) => {
+    if (!selectedClass || !selectedSubject || (!selectedTerm && !isEmbedded)) {
+      toast.error("Select class, subject and term first");
+      return;
+    }
+    setPdfViewLoading(true);
+    try {
+      const res = await axios.get(`${syllabusApi}/pdf/view`, {
+        params: {
+          classId: selectedClass,
+          subjectId: selectedSubject,
+          ...(selectedTerm ? { termId: selectedTerm } : {}),
+          ...(download ? { download: 1 } : {}),
+        },
+        responseType: "blob",
+        withCredentials: true,
+        timeout: 120000,
+      });
+      if (res.data?.type?.includes("json")) {
+        const text = await res.data.text();
+        let msg = "Failed to open PDF";
+        try {
+          msg = JSON.parse(text)?.message || msg;
+        } catch {
+          /* ignore */
+        }
+        toast.error(msg);
+        return;
+      }
+      const blob = new Blob([res.data], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const name = syllabusPdf?.pdf?.name || "syllabus.pdf";
+      if (download) {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = name.toLowerCase().endsWith(".pdf") ? name : `${name}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } else {
+        setPdfPreview((prev) => {
+          if (prev?.url) URL.revokeObjectURL(prev.url);
+          return { url, name };
+        });
+      }
+    } catch (err) {
+      let msg = err?.response?.data?.message || "Failed to open syllabus PDF";
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const parsed = JSON.parse(await err.response.data.text());
+          if (parsed?.message) msg = parsed.message;
+        } catch {
+          /* ignore */
+        }
+      }
+      toast.error(msg);
+    } finally {
+      setPdfViewLoading(false);
+    }
+  };
+
+  const closePdfPreview = () => {
+    setPdfPreview((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  };
+
   const handlePdfDelete = async () => {
+    if (!canManage) return;
     try {
       await axios.delete(`${API}/syllabus/pdf`, {
         params: {
@@ -220,40 +423,58 @@ function Syllabus() {
   };
 
   const fetchChapters = async () => {
+    const reqId = ++chaptersReqRef.current;
     try {
-      if (!selectedClass || !selectedSubject || !selectedTerm) return;
+      if (!selectedClass || !selectedSubject) return;
+      if (!selectedTerm && !isEmbedded) return;
 
       setLoading(true);
-      const res = await axios.get(`${API}/syllabus/chapters`, {
+      const res = await axios.get(`${syllabusApi}/chapters`, {
         params: {
           classId: selectedClass,
           subjectId: selectedSubject,
-          termId: selectedTerm,
+          ...(selectedTerm ? { termId: selectedTerm } : {}),
         },
         withCredentials: true,
       });
-      setChapters(res.data.chapters || []);
-
-      // Fetch all topics for these chapters
+      if (reqId !== chaptersReqRef.current) return;
       const chaptersData = res.data.chapters || [];
+      setChapters(chaptersData);
+
+      // Fetch all topics for these chapters (batched concurrency)
       const topicsData = {};
-      for (const chapter of chaptersData) {
-        const topicsRes = await axios.get(`${API}/syllabus/topics`, {
-          params: { chapterId: chapter._id },
-          withCredentials: true,
-        });
-        topicsData[chapter._id] = topicsRes.data.topics || [];
-      }
+      const queue = [...chaptersData];
+      const workers = Array.from({ length: Math.min(6, queue.length) }, async () => {
+        while (queue.length) {
+          const chapter = queue.shift();
+          try {
+            const topicsRes = await axios.get(`${syllabusApi}/topics`, {
+              params: { chapterId: chapter._id },
+              withCredentials: true,
+            });
+            topicsData[chapter._id] = topicsRes.data.topics || [];
+          } catch {
+            topicsData[chapter._id] = [];
+          }
+        }
+      });
+      await Promise.all(workers);
+      if (reqId !== chaptersReqRef.current) return;
       setTopics(topicsData);
     } catch (err) {
       console.error("Error fetching chapters:", err);
+      if (reqId === chaptersReqRef.current) {
+        setChapters([]);
+        setTopics({});
+      }
     } finally {
-      setLoading(false);
+      if (reqId === chaptersReqRef.current) setLoading(false);
     }
   };
 
   // ==================== MODAL HANDLERS ====================
   const openChapterModal = (chapter = null) => {
+    if (!canManage) return;
     if (chapter) {
       setFormData({
         termId: chapter.termId || "",
@@ -294,6 +515,7 @@ function Syllabus() {
   };
 
   const openTopicModal = (chapterId, topic = null) => {
+    if (!canManage) return;
     if (topic) {
       setFormData({
         type: "editTopic",
@@ -328,6 +550,7 @@ function Syllabus() {
 
   // ==================== SUBMIT HANDLERS ====================
   const submitChapter = async () => {
+    if (!canManage) return;
     if (!formData.termId) {
       toast.error("Please select term");
       return;
@@ -388,6 +611,7 @@ function Syllabus() {
   };
 
   const submitTopic = async () => {
+    if (!canManage) return;
     try {
       const payload = {
         classId: selectedClass,
@@ -460,6 +684,7 @@ function Syllabus() {
     });
   };
   const handleConfirmDelete = async () => {
+    if (!canManage) return;
     try {
       if (confirmState.type === "pdf") {
         await handlePdfDelete();
@@ -493,10 +718,14 @@ function Syllabus() {
   };
 
   return (
-    <div className="min-h-screen text-[rgb(var(--text))]">
-      <div className="max-w-6xl mx-auto p-6">
+    <div
+      className={`${isEmbedded ? "min-h-0" : "min-h-screen"} text-[rgb(var(--text))]`}
+    >
+      <div
+        className={`max-w-6xl mx-auto ${isEmbedded ? "p-2 sm:p-4" : "p-6"}`}
+      >
         {/* 🔙 BACK BUTTON */}
-        {isMobile && (
+        {isMobile && !isEmbedded && (
           <div className="px-4 pt-4">
             <button
               onClick={() => navigate(-1)}
@@ -510,25 +739,40 @@ function Syllabus() {
           </div>
         )}
         {/* Header */}
-        <div className="mb-8 text-[rgb(var(--text))] flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-4xl py-1 font-bold bg-clip-text mb-2">
-              Syllabus Management
-            </h1>
-            <p className="font-bold mt-2">
-              Add chapters and topics, or import NCERT / CBSE / RBSE from the
-              global catalog.
-            </p>
+        {isEmbedded ? (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xl font-bold">Syllabus</h2>
+              <p className="text-xs text-slate-500">
+                {readOnly
+                  ? "View chapters, topics and syllabus documents for this class."
+                  : "Chapters, topics and syllabus PDF for this group."}
+              </p>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowImportCatalog(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-slate-200 bg-[rgb(var(--surface))] hover:bg-slate-50"
-          >
-            <FaCloudDownloadAlt size={16} />
-            Import from catalog
-          </button>
-        </div>
+        ) : (
+          <div className="mb-8 text-[rgb(var(--text))] flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h1 className="text-4xl py-1 font-bold bg-clip-text mb-2">
+                Syllabus Management
+              </h1>
+              <p className="font-bold mt-2">
+                Add chapters and topics, or import NCERT / CBSE / RBSE from the
+                global catalog.
+              </p>
+            </div>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setShowImportCatalog(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-slate-200 bg-[rgb(var(--surface))] hover:bg-slate-50"
+              >
+                <FaCloudDownloadAlt size={16} />
+                Import from catalog
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Filters */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
@@ -540,7 +784,14 @@ function Syllabus() {
             <div className="relative">
               <select
                 value={selectedClass}
-                onChange={(e) => setSelectedClass(e.target.value)}
+                onChange={(e) => {
+                  setSelectedClass(e.target.value);
+                  if (isEmbedded) {
+                    setSelectedSubject("");
+                    setChapters([]);
+                    setTopics({});
+                  }
+                }}
                 className="w-full px-4 py-3  border border-slate-700 rounded-lg 
                   text-[rgb(var(--text))] bg-[rgb(var(--surface))]
                 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/20 outline-none transition appearance-none cursor-pointer"
@@ -610,20 +861,24 @@ function Syllabus() {
             </div>
           </div>
         </div>
-        <div className="flex justify-stretch md:justify-end mb-8">
-          <button
-            onClick={() => setShowTerm((p) => !p)}
-            className="app-btn-primary app-btn-block md:w-auto md:min-w-[10rem]"
-          >
-            {showTerm ? "Hide Terms" : "Manage Terms"}
-          </button>
-        </div>
-        {showTerm && <TermManagement onDataChange={fetchTerms} />}
+        {canManage && !isEmbedded && (
+          <>
+            <div className="flex justify-stretch md:justify-end mb-8">
+              <button
+                onClick={() => setShowTerm((p) => !p)}
+                className="app-btn-primary app-btn-block md:w-auto md:min-w-[10rem]"
+              >
+                {showTerm ? "Hide Terms" : "Manage Terms"}
+              </button>
+            </div>
+            {showTerm && <TermManagement onDataChange={fetchTerms} />}
+          </>
+        )}
         {/* Content Area */}
         {selectedSubject && (
           <div className="space-y-4 text-[rgb(var(--text))] bg-[rgb(var(--surface))]">
             {/* Syllabus PDF upload */}
-            {selectedTerm ? (
+            {selectedTerm || isEmbedded ? (
               <div className="rounded-xl border border-slate-200 bg-[rgb(var(--bg))] p-4 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
                 <div className="flex items-start gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
@@ -642,53 +897,74 @@ function Syllabus() {
                       </p>
                     ) : (
                       <p className="text-xs text-[rgb(var(--text-muted))] mt-0.5">
-                        Upload the term syllabus as a PDF (max 10MB)
+                        {canManage
+                          ? "Upload the term syllabus as a PDF (max 10MB)"
+                          : "No syllabus PDF uploaded for this subject yet"}
                       </p>
                     )}
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <input
-                    ref={pdfInputRef}
-                    type="file"
-                    accept="application/pdf,.pdf"
-                    className="hidden"
-                    onChange={handlePdfUpload}
-                  />
+                  {canManage && (
+                    <input
+                      ref={pdfInputRef}
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      className="hidden"
+                      onChange={handlePdfUpload}
+                    />
+                  )}
                   {syllabusPdf?.pdf?.url && (
                     <>
-                      <a
-                        href={syllabusPdf.pdf.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold"
-                      >
-                        <FiDownload size={14} /> View / Download
-                      </a>
                       <button
                         type="button"
-                        onClick={() =>
-                          setConfirmState({ open: true, type: "pdf", id: null })
-                        }
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 text-rose-600 text-xs font-bold"
+                        disabled={pdfViewLoading}
+                        onClick={() => handleViewSyllabusPdf(false)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-60"
                       >
-                        <FiTrash2 size={14} /> Remove
+                        <FiFileText size={14} />{" "}
+                        {pdfViewLoading ? "Opening…" : "View"}
                       </button>
+                      <button
+                        type="button"
+                        disabled={pdfViewLoading}
+                        onClick={() => handleViewSyllabusPdf(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-600 text-emerald-700 text-xs font-bold disabled:opacity-60"
+                      >
+                        <FiDownload size={14} /> Download
+                      </button>
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmState({
+                              open: true,
+                              type: "pdf",
+                              id: null,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 text-rose-600 text-xs font-bold"
+                        >
+                          <FiTrash2 size={14} /> Remove
+                        </button>
+                      )}
                     </>
                   )}
-                  <button
-                    type="button"
-                    disabled={pdfUploading}
-                    onClick={() => pdfInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[rgb(var(--primary))] text-[rgb(var(--text))] text-xs font-bold disabled:opacity-50"
-                  >
-                    <FiUpload size={14} />
-                    {pdfUploading
-                      ? "Uploading…"
-                      : syllabusPdf?.pdf?.url
-                        ? "Replace PDF"
-                        : "Upload PDF"}
-                  </button>
+                  {canManage && (
+                    <button
+                      type="button"
+                      disabled={pdfUploading}
+                      onClick={() => pdfInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[rgb(var(--primary))] text-[rgb(var(--text))] text-xs font-bold disabled:opacity-50"
+                    >
+                      <FiUpload size={14} />
+                      {pdfUploading
+                        ? "Uploading…"
+                        : syllabusPdf?.pdf?.url
+                          ? "Replace PDF"
+                          : "Upload PDF"}
+                    </button>
+                  )}
                 </div>
               </div>
             ) : (
@@ -698,16 +974,18 @@ function Syllabus() {
             )}
 
             {/* Add Chapter Button */}
-            <div className="flex flex-wrap items-center justify-end gap-2 w-full">
-              <button
-                type="button"
-                onClick={() => openChapterModal()}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-white bg-[rgb(var(--primary))] font-semibold rounded-lg transition hover:opacity-90 cursor-pointer"
-              >
-                <FiPlus className="w-5 h-5" />
-                Add Chapter
-              </button>
-            </div>
+            {canManage && (
+              <div className="flex flex-wrap items-center justify-end gap-2 w-full">
+                <button
+                  type="button"
+                  onClick={() => openChapterModal()}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-white bg-[rgb(var(--primary))] font-semibold rounded-lg transition hover:opacity-90 cursor-pointer"
+                >
+                  <FiPlus className="w-5 h-5" />
+                  Add Chapter
+                </button>
+              </div>
+            )}
 
             {/* Loading State */}
             {loading && (
@@ -752,37 +1030,43 @@ function Syllabus() {
                         >
                           View content
                         </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openChapterModal(chapter);
-                          }}
-                          className="p-2 text-[rgb(var(--text))] bg-[rgb(var(--primary))] rounded-2xl transition cursor-pointer"
-                        >
-                          <FiEdit2 className="w-5 h-5" />
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteChapter(chapter._id);
-                          }}
-                          className="p-2 text-[rgb(var(--text))] bg-[rgb(var(--bg))] rounded-2xl transition cursor-pointer "
-                        >
-                          <FiTrash2 className="w-5 h-5" />
-                        </button>
+                        {canManage && (
+                          <>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openChapterModal(chapter);
+                              }}
+                              className="p-2 text-[rgb(var(--text))] bg-[rgb(var(--primary))] rounded-2xl transition cursor-pointer"
+                            >
+                              <FiEdit2 className="w-5 h-5" />
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                deleteChapter(chapter._id);
+                              }}
+                              className="p-2 text-[rgb(var(--text))] bg-[rgb(var(--bg))] rounded-2xl transition cursor-pointer "
+                            >
+                              <FiTrash2 className="w-5 h-5" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
 
                     {/* Topics */}
                     {expandedChapters.has(chapter._id) && (
                       <div className="border-t border-slate-700  p-4 space-y-3">
-                        <button
-                          onClick={() => openTopicModal(chapter._id)}
-                          className="flex items-center gap-2 px-3 py-2 text-sm text-[rgb(var(--text))] bg-[rgb(var(--primary))] rounded cursor-pointer transition"
-                        >
-                          <FiPlus className="w-4 h-4" />
-                          Add Topic
-                        </button>
+                        {canManage && (
+                          <button
+                            onClick={() => openTopicModal(chapter._id)}
+                            className="flex items-center gap-2 px-3 py-2 text-sm text-[rgb(var(--text))] bg-[rgb(var(--primary))] rounded cursor-pointer transition"
+                          >
+                            <FiPlus className="w-4 h-4" />
+                            Add Topic
+                          </button>
+                        )}
 
                         {topics[chapter._id]?.length > 0 ? (
                           <div className="space-y-2">
@@ -818,22 +1102,24 @@ function Syllabus() {
                                     </div>
                                   )}
                                 </div>
-                                <div className="flex items-center gap-2 ml-2">
-                                  <button
-                                    onClick={() =>
-                                      openTopicModal(chapter._id, topic)
-                                    }
-                                    className="p-1 text-[rgb(var(--text))]  transition"
-                                  >
-                                    <FiEdit2 className="w-4 h-4" />
-                                  </button>
-                                  <button
-                                    onClick={() => deleteTopic(topic._id)}
-                                    className="p-1 text-[rgb(var(--text))]  transition"
-                                  >
-                                    <FiTrash2 className="w-4 h-4" />
-                                  </button>
-                                </div>
+                                {canManage && (
+                                  <div className="flex items-center gap-2 ml-2">
+                                    <button
+                                      onClick={() =>
+                                        openTopicModal(chapter._id, topic)
+                                      }
+                                      className="p-1 text-[rgb(var(--text))]  transition"
+                                    >
+                                      <FiEdit2 className="w-4 h-4" />
+                                    </button>
+                                    <button
+                                      onClick={() => deleteTopic(topic._id)}
+                                      className="p-1 text-[rgb(var(--text))]  transition"
+                                    >
+                                      <FiTrash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             ))}
                           </div>
@@ -852,7 +1138,11 @@ function Syllabus() {
             {!loading && chapters.length === 0 && selectedSubject && (
               <div className="text-center py-12 ">
                 <p className="text-lg mb-4">No chapters created yet</p>
-                <p className="text-sm">Click "Add Chapter" to get started</p>
+                <p className="text-sm">
+                  {canManage
+                    ? 'Click "Add Chapter" to get started'
+                    : "Syllabus chapters will appear here once added."}
+                </p>
               </div>
             )}
           </div>
@@ -865,7 +1155,7 @@ function Syllabus() {
         )}
       </div>
       {/* delete modal */}
-      {confirmState.open && (
+      {canManage && confirmState.open && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 overflow-y-auto">
           <div className="text-[rgb(var(--text))] bg-[rgb(var(--surface))] rounded-2xl shadow-xl w-[90%] max-w-sm p-6 my-auto max-h-[min(92vh,880px)] overflow-y-auto">
             <h2 className="text-lg font-semibold mb-2">
@@ -907,7 +1197,7 @@ function Syllabus() {
       )}
 
       {/* MODALS */}
-      {activeModal === "chapter" && (
+      {canManage && activeModal === "chapter" && (
         <ChapterModal
           formData={formData}
           setFormData={setFormData}
@@ -917,7 +1207,7 @@ function Syllabus() {
         />
       )}
 
-      {activeModal === "topic" && (
+      {canManage && activeModal === "topic" && (
         <TopicModal
           formData={formData}
           setFormData={setFormData}
@@ -953,6 +1243,9 @@ function Syllabus() {
                 }}
                 topics={formData.topics || []}
                 source="school"
+                pdfBaseUrl={
+                  activeGroupId ? `${syllabusApi}/chapters` : ""
+                }
               />
               <div className="rounded-xl border-2 border-amber-200 bg-amber-50/70 px-4 py-4">
                 <p className="text-xs font-bold uppercase text-amber-800 mb-2">
@@ -1023,19 +1316,63 @@ function Syllabus() {
         </div>
       )}
 
-      <ImportSyllabusCatalog
-        open={showImportCatalog}
-        onClose={() => setShowImportCatalog(false)}
-        classes={classes}
-        terms={terms}
-        subjects={subjects}
-        selectedClass={selectedClass}
-        selectedSubject={selectedSubject}
-        selectedTerm={selectedTerm}
-        onImported={() => {
-          if (selectedSubject && selectedClass) fetchChapters();
-        }}
-      />
+      {!isEmbedded && canManage && (
+        <ImportSyllabusCatalog
+          open={showImportCatalog}
+          onClose={() => setShowImportCatalog(false)}
+          classes={classes}
+          terms={terms}
+          subjects={subjects}
+          selectedClass={selectedClass}
+          selectedSubject={selectedSubject}
+          selectedTerm={selectedTerm}
+          onImported={() => {
+            if (selectedSubject && selectedClass) fetchChapters();
+          }}
+        />
+      )}
+
+      {pdfPreview && (
+        <div
+          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 sm:p-6"
+          onClick={closePdfPreview}
+        >
+          <div
+            className="bg-white rounded-xl shadow-2xl w-full max-w-5xl h-[92vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-200">
+              <p className="text-sm font-semibold text-slate-800 truncate">
+                {pdfPreview.name}
+              </p>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    window.open(pdfPreview.url, "_blank", "noopener,noreferrer")
+                  }
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700"
+                >
+                  Open in new tab
+                </button>
+                <button
+                  type="button"
+                  onClick={closePdfPreview}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                  aria-label="Close PDF preview"
+                >
+                  <FiX className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            <iframe
+              title={pdfPreview.name}
+              src={pdfPreview.url}
+              className="w-full flex-1 bg-slate-100"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

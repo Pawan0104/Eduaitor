@@ -106,8 +106,43 @@ export default function CompulsorySubjects() {
     );
   }, [selectedClassId, streams]);
 
-  const saveCommonSubjects = async () => {
-    if (!selectedClass) { toast.error("Select a class first"); return; }
+  const [savingNext, setSavingNext] = useState(false);
+
+  const getSavedCommonIds = () => {
+    const ids = new Set();
+    (selectedClass?.details || []).forEach((d) =>
+      (d.subjectTeachers || []).forEach((st) => {
+        const sid = st.subjectId?._id || st.subjectId;
+        if (sid) ids.add(String(sid));
+      }),
+    );
+    return Array.from(ids).sort();
+  };
+
+  const isCommonDirty = () => {
+    if (!selectedClass) return false;
+    const saved = getSavedCommonIds().join(",");
+    const current = Array.from(commonSelected).map(String).sort().join(",");
+    return saved !== current;
+  };
+
+  const handleStepNavigate = async (targetPath) => {
+    if (savingNext) return;
+    if (!isCommonDirty()) {
+      navigate(targetPath);
+      return;
+    }
+    setSavingNext(true);
+    const okSave = await saveCommonSubjects({ silent: true });
+    setSavingNext(false);
+    if (okSave) {
+      toast.success("Common subjects saved automatically.");
+      navigate(targetPath);
+    }
+  };
+
+  const saveCommonSubjects = async ({ silent = false } = {}) => {
+    if (!selectedClass) { toast.error("Select a class first"); return false; }
     try {
       const selectedIds = Array.from(commonSelected).map(String);
       const details = (selectedClass.details || []).map((d) => {
@@ -133,10 +168,14 @@ export default function CompulsorySubjects() {
         streamIds: (selectedClass.streamIds || []).map((s) => s?._id || s),
         details,
       }, { withCredentials: true });
-      toast.success(`Saved ${selectedIds.length} common compulsory subject(s) for ${selectedClass.name}.`);
+      if (!silent) {
+        toast.success(`Saved ${selectedIds.length} common compulsory subject(s) for ${selectedClass.name}.`);
+      }
       await fetchAll();
+      return true;
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to save common subjects.");
+      return false;
     }
   };
 
@@ -357,7 +396,7 @@ export default function CompulsorySubjects() {
       </div>
 
       {/* Navbar */}
-      <AcademicSetupNav active="compulsory" />
+      <AcademicSetupNav active="compulsory" beforeNavigate={handleStepNavigate} />
 
       <div id="compulsory-subject-workspace" className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Classes Directory */}
@@ -564,7 +603,7 @@ export default function CompulsorySubjects() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => (navigate("/school/classes-subjects"))}
+                onClick={() => handleStepNavigate("/school/classes-subjects")}
                 className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-arrow-left w-3.5 h-3.5" aria-hidden="true"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></svg>
@@ -574,10 +613,11 @@ export default function CompulsorySubjects() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => (navigate("/school/optional-groups"))}
-                className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                disabled={savingNext}
+                onClick={() => handleStepNavigate("/school/optional-groups")}
+                className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
-                <span>Next: Step 3 · Optional Groups</span>
+                <span>{savingNext ? "Saving & moving next…" : "Next: Step 3 · Optional Groups"}</span>
                 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-arrow-right w-3.5 h-3.5" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
               </button>
             </div>

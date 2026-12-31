@@ -166,7 +166,7 @@ export default function ParentAssignmentResult() {
                       className={`px-2 py-0.5 rounded-full font-medium capitalize
                       ${sub.status === "graded" ? "bg-green-100 text-green-700" : "bg-blue-100 text-blue-700"}`}
                     >
-                      {sub.status}
+                      {sub.status === "graded" ? "Graded" : "Pending review"}
                     </span>
                   </div>
                 </div>
@@ -308,7 +308,9 @@ function ParentDetailView({ submission: sub, onBack }) {
         {sub.answers.map((ans, idx) => {
           const isMCQ = ans.questionType === "mcq";
           const isCorrect = ans.isCorrect;
-          const isPending = !isMCQ;
+          const isPending =
+            !isMCQ &&
+            (ans.isCorrect === null || ans.isCorrect === undefined);
 
           return (
             <div
@@ -352,7 +354,11 @@ function ParentDetailView({ submission: sub, onBack }) {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {isMCQ ? (
+                  {isPending ? (
+                    <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-100 text-amber-700">
+                      Pending review
+                    </span>
+                  ) : (
                     <span
                       className={`text-xs font-bold px-2.5 py-1 rounded-full flex items-center gap-1
                         ${
@@ -363,22 +369,18 @@ function ParentDetailView({ submission: sub, onBack }) {
                     >
                       {isCorrect ? "✓ Correct" : "✗ Incorrect"}
                     </span>
-                  ) : (
-                    <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-100 text-amber-700">
-                      Pending review
-                    </span>
                   )}
                   <span className="text-xs font-semibold text-[rgb(var(--text))]">
-                    {isMCQ ? (
+                    {isPending ? (
+                      <span className="text-[rgb(var(--text))]">?</span>
+                    ) : (
                       <span
                         className={
                           isCorrect ? "text-green-600" : "text-red-500"
                         }
                       >
-                        {ans.marksAwarded}
+                        {ans.marksAwarded ?? 0}
                       </span>
-                    ) : (
-                      <span className="text-[rgb(var(--text))]">?</span>
                     )}
                     <span className="text-[rgb(var(--text))]">
                       {" "}
@@ -524,10 +526,19 @@ function ParentDetailView({ submission: sub, onBack }) {
                         </span>
                       )}
                     </div>
-                    <div className="mt-3 flex items-center gap-2 text-xs text-amber-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
-                      <span>⏳</span>
-                      Your teacher will review and award marks for this answer
-                    </div>
+                    {isPending ? (
+                      <div className="mt-3 flex items-center gap-2 text-xs text-amber-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
+                        <span>⏳</span>
+                        Your teacher will review and award marks for this answer
+                      </div>
+                    ) : (
+                      <div
+                        className={`mt-3 flex items-center gap-2 text-xs border rounded-lg px-3 py-2
+                          ${isCorrect ? "text-green-600 bg-green-50 border-green-100" : "text-red-600 bg-red-50 border-red-100"}`}
+                      >
+                        Graded by teacher: {isCorrect ? "Correct" : "Incorrect"} · {ans.marksAwarded ?? 0}/{ans.maxMarks} marks
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -542,6 +553,9 @@ function ParentDetailView({ submission: sub, onBack }) {
         <div className="space-y-2">
           {sub.answers.map((ans, idx) => {
             const isMCQ = ans.questionType === "mcq";
+            const isPending =
+              !isMCQ &&
+              (ans.isCorrect === null || ans.isCorrect === undefined);
             return (
               <div key={idx} className="flex items-center gap-3 text-sm">
                 <span className="w-6 h-6 rounded-full bg-[rgb(var(--primary))] text-[rgb(var(--text))] text-xs font-bold flex items-center justify-center shrink-0">
@@ -553,19 +567,24 @@ function ParentDetailView({ submission: sub, onBack }) {
                 <span
                   className={`shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full
                   ${
-                    !isMCQ
+                    isPending
                       ? "bg-amber-100 text-amber-600"
                       : ans.isCorrect
                         ? "bg-green-100 text-green-700"
                         : "bg-red-100 text-red-600"
                   }`}
                 >
-                  {!isMCQ
-                    ? "Pending"
-                    : ans.isCorrect
-                      ? `+${ans.marksAwarded}`
-                      : "0"}{" "}
-                  / {ans.maxMarks}
+                  {isPending ? (
+                    "Pending review"
+                  ) : isMCQ ? (
+                    <>
+                      {ans.isCorrect ? `+${ans.marksAwarded}` : "0"} / {ans.maxMarks}
+                    </>
+                  ) : (
+                    <>
+                      {ans.isCorrect ? "✓ Correct" : "✗ Incorrect"} · {ans.marksAwarded ?? 0}/{ans.maxMarks}
+                    </>
+                  )}
                 </span>
               </div>
             );

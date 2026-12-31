@@ -41,6 +41,16 @@ const STEP_TOPIC = 3,
 const DIFFICULTY = ["easy", "medium", "hard"];
 const Q_TYPES = ["short", "long", "mcq"];
 
+const filterChaptersFor = (list, classId, subjectId) =>
+  (Array.isArray(list) ? list : []).filter((ch) => {
+    if (!ch || ch.status === "inactive") return false;
+    const chSub = ch.subjectId?._id || ch.subjectId;
+    const chCls = ch.classId?._id || ch.classId;
+    if (subjectId && chSub && String(chSub) !== String(subjectId)) return false;
+    if (classId && chCls && String(chCls) !== String(classId)) return false;
+    return true;
+  });
+
 /* ─────────────────────────────────────────────
    MAIN COMPONENT
 ───────────────────────────────────────────── */
@@ -67,6 +77,8 @@ export default function Assignment() {
   const [classes, setClasses] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [chapters, setChapters] = useState([]);
+  const [chapterSearch, setChapterSearch] = useState("");
+  const chapterReqRef = useRef(0);
   const [topics, setTopics] = useState([]);
   const [assignments, setAssignments] = useState([]);
 
@@ -154,26 +166,30 @@ export default function Assignment() {
   /* ── LOAD FOR EDIT ── */
   const loadAssignmentForEdit = async (a) => {
     setLoading(true);
+    const clsId = a.classId?._id || a.classId;
+    const subId = a.subjectId?._id || a.subjectId;
+    const chId = a.chapterId?._id || a.chapterId;
     try {
       const [subRes, chRes, topRes] = await Promise.all([
         axios.get(`${API}/teacher-academic/subjects`, {
-          params: { classId: a.classId._id },
+          params: { classId: clsId },
           withCredentials: true,
         }),
         axios.get(`${API}/teacher-academic/chapters`, {
           params: {
-            classId: a.classId._id,
-            subjectId: a.subjectId._id,
+            classId: clsId,
+            subjectId: subId,
           },
           withCredentials: true,
         }),
         axios.get(`${API}/teacher-academic/topics`, {
-          params: { chapterId: a.chapterId._id },
+          params: { chapterId: chId },
           withCredentials: true,
         }),
       ]);
       setSubjects(subRes.data.data || []);
-      setChapters(chRes.data.data || []);
+      setChapterSearch("");
+      setChapters(filterChaptersFor(chRes.data.data, clsId, subId));
       setTopics(topRes.data.data || []);
     } catch {
       /* non-critical */
@@ -211,12 +227,14 @@ export default function Assignment() {
 
   /* ── STEP HANDLERS ── */
   const pickClass = async (cls) => {
+    chapterReqRef.current += 1;
     setSelectedClass(cls);
     setSelectedSubject(null);
     setSelectedChapter(null);
     setSelectedTopics([]);
     setSubjects([]);
     setChapters([]);
+    setChapterSearch("");
     setTopics([]);
     setError("");
     setLoading(true);
@@ -255,27 +273,34 @@ export default function Assignment() {
   }, [classes, presetClassId, step, isEditMode]);
 
   const pickSubject = async (sub) => {
+    if (!selectedClass?._id || !sub?._id) return;
+    const reqId = ++chapterReqRef.current;
+    const classId = selectedClass._id;
     setSelectedSubject(sub);
     setSelectedChapter(null);
     setSelectedTopics([]);
     setChapters([]);
+    setChapterSearch("");
     setTopics([]);
     setError("");
     setLoading(true);
     try {
       const res = await axios.get(`${API}/teacher-academic/chapters`, {
-        params: { classId: selectedClass._id, subjectId: sub._id },
+        params: { classId, subjectId: sub._id },
         withCredentials: true,
       });
-      const data = res.data.data || [];
+      if (reqId !== chapterReqRef.current) return;
+      const data = filterChaptersFor(res.data.data, classId, sub._id);
       setChapters(data);
-      if (!data.length) setError("No chapters found.");
+      if (!data.length) setError("No chapters found for this class & subject.");
     } catch (err) {
-      setError(err?.response?.data?.message || "Failed to load chapters");
+      if (reqId === chapterReqRef.current) {
+        setError(err?.response?.data?.message || "Failed to load chapters");
+      }
     } finally {
-      setLoading(false);
+      if (reqId === chapterReqRef.current) setLoading(false);
     }
-    setStep(STEP_CHAPTER);
+    if (reqId === chapterReqRef.current) setStep(STEP_CHAPTER);
   };
 
   const pickChapter = async (ch) => {
@@ -910,17 +935,42 @@ export default function Assignment() {
           renderExtra={(item) => item.teacherName}
         />
       );
-    if (step === STEP_CHAPTER)
+    if (step === STEP_CHAPTER) {
+      const q = chapterSearch.trim().toLowerCase();
+      const visibleChapters = q
+        ? chapters.filter((c) => String(c.name || "").toLowerCase().includes(q))
+        : chapters;
       return (
         <CardGrid
-          label="Select a Chapter"
-          items={chapters}
+          label={`Select a Chapter${selectedSubject?.name ? ` — ${selectedSubject.name}` : ""}`}
+          subtitle={`${selectedClass?.name || ""}${selectedSubject?.name ? ` · ${selectedSubject.name}` : ""} · Showing ${visibleChapters.length} of ${chapters.length} chapters for this subject only`}
+          items={visibleChapters}
           onPick={pickChapter}
           icon="📖"
-          emptyText="No chapters."
-          onBack={() => setStep(STEP_SUBJECT)}
+          emptyText={
+            q
+              ? `No chapters match "${chapterSearch}" for ${selectedSubject?.name || "this subject"}.`
+              : `No chapters found for ${selectedClass?.name || "this class"} → ${selectedSubject?.name || "this subject"}.`
+          }
+          onBack={() => {
+            chapterReqRef.current += 1;
+            setChapterSearch("");
+            setStep(STEP_SUBJECT);
+          }}
+          headerExtra={
+            chapters.length > 3 ? (
+              <input
+                type="text"
+                value={chapterSearch}
+                onChange={(e) => setChapterSearch(e.target.value)}
+                placeholder={`Search ${selectedSubject?.name || "subject"} chapters…`}
+                className="w-full text-sm border border-gray-200 rounded-xl px-3.5 py-2.5 mb-2 bg-[rgb(var(--surface))] text-[rgb(var(--text))] focus:outline-none focus:ring-2 focus:ring-indigo-200"
+              />
+            ) : null
+          }
         />
       );
+    }
     if (step === STEP_TOPIC) return renderTopicStep();
     if (step === STEP_DETAILS)
       return (
@@ -1462,16 +1512,22 @@ function PendingQuestionCard({
 ───────────────────────────────────────────── */
 function CardGrid({
   label,
+  subtitle,
   items,
   onPick,
   icon,
   emptyText,
   onBack,
   renderExtra,
+  headerExtra,
 }) {
   return (
     <div>
       <StepHeader label={label} onBack={onBack} />
+      {subtitle && (
+        <p className="text-xs text-slate-500 -mt-1 mb-3">{subtitle}</p>
+      )}
+      {headerExtra}
 
       {items.length === 0 ? (
         <div className="text-center py-10 border-2 border-dashed border-gray-200 rounded-xl mt-4">

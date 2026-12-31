@@ -106,23 +106,45 @@ export default function ClassTest() {
   };
 
   const loadDropdowns = async () => {
-    try {
-      const [cls, sub, tea] = await Promise.all([
-        axios.get(`${API}/classes/flat`, { withCredentials: true }),
-        axios.get(`${API}/subjects/all`, { withCredentials: true }),
-        axios.get(`${API}/teachers`, { withCredentials: true }),
-      ]);
-      setClasses(sortClassesByName(cls.data.classes || []));
-      setSubjects(sub.data.subjects || []);
-      setTeachers(tea.data.data || []);
-    } catch {
-      toast.error("Error loading class/subject/teacher data");
+    // Teachers never use the teacher picker on this page, and /teachers requires
+    // the separate "All Teachers" permission (403 for most teachers). Skip it for
+    // teacher logins and settle each request independently so one failed call
+    // never discards classes/subjects.
+    const [clsRes, subRes, teaRes] = await Promise.allSettled([
+      axios.get(`${API}/classes/flat`, { withCredentials: true }),
+      axios.get(`${API}/subjects/all`, { withCredentials: true }),
+      isTeacher
+        ? Promise.resolve({ data: { data: [] } })
+        : axios.get(`${API}/teachers`, { withCredentials: true }),
+    ]);
+
+    if (clsRes.status === "fulfilled") {
+      setClasses(sortClassesByName(clsRes.value.data.classes || []));
+    } else {
+      toast.error(
+        clsRes.reason?.response?.data?.message ||
+          "Error loading class data",
+      );
+    }
+
+    if (subRes.status === "fulfilled") {
+      setSubjects(subRes.value.data.subjects || []);
+    } else {
+      toast.error(
+        subRes.reason?.response?.data?.message ||
+          "Error loading subject data",
+      );
+    }
+
+    if (teaRes.status === "fulfilled") {
+      setTeachers(teaRes.value.data.data || []);
     }
   };
 
   useEffect(() => {
     loadDropdowns();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTeacher]);
 
   useEffect(() => {
     fetchTests();
@@ -183,8 +205,12 @@ export default function ClassTest() {
   };
 
   const handleSubmit = async () => {
-    if (!form.className || !form.subject || !form.testDate || !form.startTime || !form.endTime || !form.totalMarks || !form.passingMarks) {
+    if (!form.className || !form.subject || !form.testDate || !form.startTime || !form.endTime || form.totalMarks === "" || form.passingMarks === "" || Number(form.totalMarks) <= 0 || Number(form.passingMarks) < 0) {
       toast.warning("Fill all required fields");
+      return;
+    }
+    if (Number(form.passingMarks) > Number(form.totalMarks)) {
+      toast.error("Passing marks cannot exceed total marks");
       return;
     }
     if (form.endTime <= form.startTime) {
@@ -296,6 +322,14 @@ export default function ClassTest() {
     if (!form.className) return [];
     return classes.filter((c) => String(c.classId) === String(form.className));
   }, [form.className, classes]);
+
+  const availableSubjects = useMemo(() => {
+    if (!form.className) return subjects;
+    const forClass = subjects.filter((s) =>
+      (s.classes || []).some((c) => String(c.classId) === String(form.className)),
+    );
+    return forClass.length ? forClass : subjects;
+  }, [subjects, form.className]);
 
   const field = (k) => form[k];
   const set = (k, v) => setForm((prev) => ({ ...prev, [k]: v }));
@@ -528,7 +562,7 @@ export default function ClassTest() {
                     className="w-full border border-gray-200 bg-[rgb(var(--surface))] text-[rgb(var(--text))] px-3 py-2 rounded-xl text-sm focus:outline-none focus:border-indigo-400"
                   >
                     <option value="">Select Subject</option>
-                    {subjects.map((s) => (
+                    {availableSubjects.map((s) => (
                       <option key={s._id} value={s._id}>
                         {s.name}
                       </option>

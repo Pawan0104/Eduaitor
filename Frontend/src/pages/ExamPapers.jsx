@@ -135,7 +135,7 @@ export default function ExamPapers() {
 
   function emptyPaper() {
     return {
-      examScheduleId: "", examName: "", classId: "", subjectId: "", teacherId: user?.id || "",
+      examScheduleId: "", examName: "", classId: "", subjectId: "", className: "", subjectName: "", teacherId: user?.id || "",
       examDate: "", totalMarks: 80, duration: "3 Hours", durationMinutes: 180, submissionDeadline: null,
       syllabusChapters: [], questionTypes: [],
       questions: [], status: "draft",
@@ -406,16 +406,30 @@ export default function ExamPapers() {
   }
 
   async function handleAI() {
-    if (!paper.classId || !paper.subjectId) return toast.error("Select class and subject first");
+    if (aiLoading) return;
+    const classId = paper.classId?._id || paper.classId || "";
+    const subjectId = paper.subjectId?._id || paper.subjectId || "";
+    const toName = (v) => {
+      if (v && typeof v === "object") return String(v.name || v.className || v.subjectName || "").trim();
+      return v != null ? String(v).trim() : "";
+    };
+    const cls = classes.find((c) => String(c._id || c.id) === String(classId));
+    const sub = subjects.find((s) => String(s._id || s.id) === String(subjectId));
+    const className = toName(paper.className) || toName(cls?.name || cls?.className);
+    const subjectName = toName(paper.subjectName) || toName(sub?.name || sub?.subjectName);
+    if (!classId || !subjectId || !className || !subjectName) {
+      return toast.error("Please select both class and subject before generating questions with AI");
+    }
     const types = Object.entries(aiCount).filter(([, c]) => c > 0).map(([type, count]) => ({ type, count, marksEach: paper.questionTypes.find((t) => t.type === type)?.marksEach || 1 }));
     if (!types.length) return toast.error("Select question types with counts > 0");
+    setPaper((prev) => ({ ...prev, classId, subjectId, className, subjectName }));
     setAiLoading(true);
     try {
-      const cls = classes.find((c) => (c._id || c.id) === paper.classId);
-      const sub = subjects.find((s) => (s._id || s.id) === paper.subjectId);
       const { data } = await axios.post(`${API}/exam-papers/generate-ai`, {
-        className: paper.className || cls?.name || cls?.className || "",
-        subjectName: paper.subjectName || sub?.name || sub?.subjectName || "",
+        className,
+        subjectName,
+        classId,
+        subjectId,
         chapters: paper.syllabusChapters.map((c) => c.chapterName),
         questionTypes: types,
         difficulty: aiDifficulty,
@@ -1185,7 +1199,7 @@ function CreateWizard({
                   setAssignment("");
                   setPaper((p) => ({
                     ...p, examScheduleId: e.target.value, examName: sch?.examName || "",
-                    classId: "", subjectId: "", teacherId: "", examDate: "",
+                    classId: "", subjectId: "", className: "", subjectName: "", teacherId: "", examDate: "",
                     submissionDeadline: sch?.paperSubmissionDeadline || null,
                     totalMarks: sch?.paperTotalMarks || 80,
                   }));

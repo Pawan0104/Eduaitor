@@ -263,6 +263,11 @@ const FeeStructureTab = ({ feeStructure, totalFees }) => {
       {optional.length > 0 && (
         <Section title="Optional fees" items={optional} />
       )}
+      {required.length === 0 && optional.length === 0 && (
+        <p className="text-xs text-center py-4 text-[rgb(var(--text-muted))]">
+          No pending fee heads right now.
+        </p>
+      )}
 
       {/* Total row */}
       <div className="flex items-center justify-between bg-[rgb(var(--primary))] text-white rounded-2xl px-4 py-3.5 mt-2 shadow-sm">
@@ -352,13 +357,15 @@ const PaymentHistoryTab = ({ payments, onOpenReceipt }) => {
             <span className="text-xs font-mono text-[rgb(var(--text))] bg-[rgb(var(--surface))] border border-gray-100 px-2 py-1 rounded-lg">
               {p.receiptNo}
             </span>
-            <button
-              type="button"
-              onClick={() => onOpenReceipt?.(p._id)}
-              className="text-[11px] font-bold text-emerald-700 hover:underline"
-            >
-              Download receipt
-            </button>
+            {onOpenReceipt && (
+              <button
+                type="button"
+                onClick={() => onOpenReceipt(p._id)}
+                className="text-[11px] font-bold text-emerald-700 hover:underline"
+              >
+                Download receipt
+              </button>
+            )}
           </div>
         </div>
       ))}
@@ -538,6 +545,8 @@ const SummaryTab = ({ data }) => {
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function ParentFee({ studentId, token }) {
   const [feeData, setFeeData] = useState(null);
+  const [feeProData, setFeeProData] = useState(null);
+  const [feeNewData, setFeeNewData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState("summary");
@@ -556,26 +565,75 @@ export default function ParentFee({ studentId, token }) {
     setLoading(true);
     setError(null);
     try {
-      const res = await api.get("/fees/parent/student/me");
-      setFeeData(res.data);
-      const installments = Array.isArray(res.data?.installments)
-        ? res.data.installments
+      // Fetch legacy details plus the two active fee ledgers (Fee Pro / Modified
+      // Fee Management and Fee Management (New)) so the top row and summaries
+      // never disagree.
+      const [legacyRes, feeProRes, feeNewRes] = await Promise.allSettled([
+        api.get("/fees/parent/student/me"),
+        api.get("/fees/parent/student/fee-pro"),
+        api.get("/fees/parent/student/new-fee"),
+      ]);
+
+      if (legacyRes.status !== "fulfilled") {
+        throw legacyRes.reason;
+      }
+
+      const legacy = legacyRes.value.data;
+      const fp = feeProRes.status === "fulfilled" ? feeProRes.value?.data?.data : null;
+      const fn = feeNewRes.status === "fulfilled" ? feeNewRes.value?.data?.data : null;
+      setFeeData(legacy);
+      setFeeProData(fp);
+      setFeeNewData(fn);
+
+      const fpSummary = fp?.summary || {};
+      const fnSummary = fn?.summary || {};
+      const hasFeePro =
+        !!fp &&
+        (Number(fpSummary.totalPayablePaise) > 0 ||
+          (fp.upcoming || []).length > 0 ||
+          (fp.overdue || []).length > 0 ||
+          (fp.receipts || []).length > 0);
+      const hasFeeNew =
+        !hasFeePro &&
+        !!fn &&
+        (Number(fnSummary.chargedPaise) > 0 ||
+          (fn.upcoming || []).length > 0 ||
+          (fn.overdue || []).length > 0 ||
+          (fn.receipts || []).length > 0);
+
+      const installments = Array.isArray(legacy?.installments)
+        ? legacy.installments
         : [];
       const unpaidRows = installments.filter(
         (i) => i.status !== "paid" && Number(i.dueAmount) > 0,
       );
       // Default: select first unpaid period (or none if annually already covered)
       setSelectedPeriods(unpaidRows.length ? [unpaidRows[0].key] : []);
-      const firstDue = unpaidRows.length
-        ? Number(unpaidRows[0].dueAmount) || 0
-        : Math.max(
-            0,
-            Number(res.data?.balanceDue) ||
-              Number(res.data?.totalDue) ||
-              Number(res.data?.finalFee) - Number(res.data?.totalPaid) ||
+
+      if (hasFeePro) {
+        setPayAmount(
+          Number(fpSummary.outstandingPaise) > 0
+            ? String(Number(fpSummary.outstandingPaise) / 100)
+            : "",
+        );
+      } else if (hasFeeNew) {
+        setPayAmount(
+          Number(fnSummary.outstandingPaise) > 0
+            ? String(Number(fnSummary.outstandingPaise) / 100)
+            : "",
+        );
+      } else {
+        const firstDue = unpaidRows.length
+          ? Number(unpaidRows[0].dueAmount) || 0
+          : Math.max(
               0,
-          );
-      setPayAmount(firstDue > 0 ? String(firstDue) : "");
+              Number(legacy?.balanceDue) ||
+                Number(legacy?.totalDue) ||
+                Number(legacy?.finalFee) - Number(legacy?.totalPaid) ||
+                0,
+            );
+        setPayAmount(firstDue > 0 ? String(firstDue) : "");
+      }
       setDevCheckout(null);
     } catch (e) {
       setError(
@@ -639,6 +697,12 @@ export default function ParentFee({ studentId, token }) {
   };
 
   const handleOnlinePay = async () => {
+    if (activeSource !== "legacy") {
+      toast.info(
+        "Online payment for these installments is not enabled yet. Please pay at the school fee desk.",
+      );
+      return;
+    }
     const installments = Array.isArray(feeData?.installments)
       ? feeData.installments
       : [];
@@ -846,30 +910,96 @@ export default function ParentFee({ studentId, token }) {
       </div>
     );
 
+  const fpSummary = feeProData?.summary || {};
+  const fnSummary = feeNewData?.summary || {};
+  const hasFeePro =
+    !!feeProData &&
+    (Number(fpSummary.totalPayablePaise) > 0 ||
+      Number(fpSummary.totalPaidPaise) > 0 ||
+      Number(fpSummary.lateFeePaise) > 0 ||
+      (feeProData.upcoming || []).length > 0 ||
+      (feeProData.overdue || []).length > 0 ||
+      (feeProData.receipts || []).length > 0 ||
+      (feeProData.discounts || []).length > 0);
+  const hasFeeNew =
+    !hasFeePro &&
+    !!feeNewData &&
+    (Number(fnSummary.chargedPaise) > 0 ||
+      Number(fnSummary.paidPaise) > 0 ||
+      (feeNewData.upcoming || []).length > 0 ||
+      (feeNewData.overdue || []).length > 0 ||
+      (feeNewData.receipts || []).length > 0);
+  const activeSource = hasFeePro ? "feePro" : hasFeeNew ? "feeNew" : "legacy";
+
   const {
     student,
-    feeStructure,
-    totalFee,
-    finalFee,
-    discountType,
-    discountValue,
-    discountAmount,
-    totalPaid,
-    balanceDue,
-    totalDue,
-    paidPercent,
-    payments,
-    feeFrequency,
-    installments = [],
+    feeStructure: legacyFeeStructure = [],
+    totalFee: legacyTotalFee = 0,
+    finalFee: legacyFinalFee = 0,
+    discountType: legacyDiscountType,
+    discountValue: legacyDiscountValue,
+    discountAmount: legacyDiscountAmount = 0,
+    totalPaid: legacyTotalPaid = 0,
+    balanceDue: legacyBalanceDue,
+    totalDue: legacyTotalDue,
+    paidPercent: legacyPaidPercent = 0,
+    payments: legacyPayments = [],
+    feeFrequency: legacyFeeFrequency,
+    installments: legacyInstallments = [],
   } = feeData;
 
-  const remainingDue = Math.max(
+  let feeStructure = Array.isArray(legacyFeeStructure) ? legacyFeeStructure : [];
+  let totalFee = Number(legacyTotalFee) || 0;
+  let finalFee = Number(legacyFinalFee) || 0;
+  const discountType = legacyDiscountType;
+  const discountValue = legacyDiscountValue;
+  let discountAmount = Number(legacyDiscountAmount) || 0;
+  let totalPaid = Number(legacyTotalPaid) || 0;
+  let paidPercent = Number(legacyPaidPercent) || 0;
+  let payments = Array.isArray(legacyPayments) ? legacyPayments : [];
+  let feeFrequency = legacyFeeFrequency;
+  let installments = Array.isArray(legacyInstallments) ? legacyInstallments : [];
+  let remainingDue = Math.max(
     0,
-    Number(balanceDue) ||
-      Number(totalDue) ||
+    Number(legacyBalanceDue) ||
+      Number(legacyTotalDue) ||
       Number(finalFee) - Number(totalPaid) ||
       0,
   );
+
+  if (activeSource !== "legacy") {
+    const isPro = activeSource === "feePro";
+    const s = isPro ? fpSummary : fnSummary;
+    const src = isPro ? feeProData : feeNewData;
+    const toRupees = (paise) => Math.round(Number(paise || 0)) / 100;
+
+    totalFee = toRupees(isPro ? s.totalPayablePaise : s.chargedPaise);
+    finalFee = totalFee;
+    discountAmount = isPro ? toRupees(s.discountPaise) : 0;
+    totalPaid = toRupees(isPro ? s.totalPaidPaise : s.paidPaise);
+    remainingDue = toRupees(s.outstandingPaise);
+    paidPercent =
+      finalFee > 0
+        ? Math.min(100, Math.max(0, Math.round((totalPaid / finalFee) * 100)))
+        : 0;
+
+    const dues = [...(src.overdue || []), ...(src.upcoming || [])];
+    feeStructure = dues.map((d) => ({
+      _id: String(d.id),
+      name: d.label || d.headName || "Fee installment",
+      amount: toRupees(d.outstandingPaise),
+      isOptional: false,
+    }));
+    payments = (src.receipts || []).map((r) => ({
+      _id: String(r.id),
+      amountPaid: toRupees(r.amountPaise),
+      paidDate: r.paymentDate,
+      paymentMode: r.mode || r.paymentMode || "Cash",
+      receiptNo: r.receiptNo || "—",
+    }));
+    feeFrequency = "annually";
+    installments = [];
+  }
 
   const useInstallments =
     Array.isArray(installments) &&
@@ -922,13 +1052,17 @@ export default function ParentFee({ studentId, token }) {
   };
 
   const discountSub =
-    discountAmount > 0
-      ? discountType === "Percentage"
-        ? `${discountValue}% off`
-        : discountType === "Rupees"
-          ? `${fmtINR(discountValue)} off`
-          : "Applied"
-      : "No discount";
+    activeSource !== "legacy"
+      ? discountAmount > 0
+        ? "Fee desk discount"
+        : "—"
+      : discountAmount > 0
+        ? discountType === "Percentage"
+          ? `${discountValue}% off`
+          : discountType === "Rupees"
+            ? `${fmtINR(discountValue)} off`
+            : "Applied"
+        : "No discount";
 
   return (
     <div className="min-h-screen bg-[rgb(var(--bg))]">
@@ -990,9 +1124,13 @@ export default function ParentFee({ studentId, token }) {
           />
         </div>
 
-        {/* ── Fee Management (New) read-only summary ──────────────────────── */}
-        <ParentNewFeeSummary />
-        <ParentFeeProSummary />
+        {/* ── Matching fee ledger summary (only the ledger in use) ─────────── */}
+        {activeSource === "feeNew" && (
+          <ParentNewFeeSummary key={`fee-new-${activeChildId}`} />
+        )}
+        {activeSource === "feePro" && (
+          <ParentFeeProSummary key={`fee-pro-${activeChildId}`} />
+        )}
 
         {/* ── Online payment ──────────────────────────────────────────────── */}
         <div className="mt-4 bg-[rgb(var(--surface))] rounded-2xl border border-[rgb(var(--border))] shadow-sm p-4">
@@ -1002,11 +1140,13 @@ export default function ParentFee({ studentId, token }) {
                 Pay Fee
               </p>
               <p className="text-xs text-[rgb(var(--text))] mt-0.5">
-                {remainingDue > 0
-                  ? useInstallments
-                    ? `Select periods, then pay full or partial amount online.`
-                    : "Pay full or partial remaining fee via UPI / Card / NetBanking."
-                  : "No pending dues right now. You can still open payment history below."}
+                {activeSource !== "legacy"
+                  ? "Fee account summary shown above."
+                  : remainingDue > 0
+                    ? useInstallments
+                      ? `Select periods, then pay full or partial amount online.`
+                      : "Pay full or partial remaining fee via UPI / Card / NetBanking."
+                    : "No pending dues right now. You can still open payment history below."}
               </p>
             </div>
             {remainingDue > 0 && (
@@ -1016,7 +1156,22 @@ export default function ParentFee({ studentId, token }) {
             )}
           </div>
 
-          {remainingDue > 0 ? (
+          {activeSource !== "legacy" ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[rgb(var(--bg))] border border-[rgb(var(--border))] px-3 py-3">
+              <p className="text-xs text-[rgb(var(--text-muted))] flex-1 min-w-[200px]">
+                Online payment for these installments is not enabled yet.
+                Contact the school fee desk to pay
+                {remainingDue > 0 ? ` (${fmtINR(remainingDue)} due)` : ""}.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab("history")}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-[rgb(var(--text))]"
+              >
+                View payment history
+              </button>
+            </div>
+          ) : remainingDue > 0 ? (
             <div className="space-y-3">
               {useInstallments && (
                 <div className="rounded-xl border border-slate-200 overflow-hidden">
@@ -1200,7 +1355,11 @@ export default function ParentFee({ studentId, token }) {
           {activeTab === "history" && (
             <PaymentHistoryTab
               payments={payments}
-              onOpenReceipt={(id) => navigate(`/parent/fees/receipt/${id}`)}
+              onOpenReceipt={
+                activeSource === "legacy"
+                  ? (id) => navigate(`/parent/fees/receipt/${id}`)
+                  : undefined
+              }
             />
           )}
         </div>

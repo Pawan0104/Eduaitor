@@ -6,10 +6,46 @@ import Subject from "../models/subject.js";
 import SyllabusPdf from "../models/syllabusPdf.js";
 import { uploadToCloudinary } from "../utils/uploadToCloudinary.js";
 import cloudinary from "../middlewares/cloudinary.js";
+import Term from "../models/Term.js";
+import mongoose from "mongoose";
 import {
   resolveChapterPdfUrl,
   streamPdfFromUrl,
 } from "../utils/streamChapterPdf.js";
+
+const isValidObjectId = (value) =>
+  mongoose.Types.ObjectId.isValid(String(value || ""));
+
+const assertSchoolRefs = async (
+  res,
+  schoolId,
+  { classId, subjectId, termId, chapterId } = {},
+) => {
+  const idFields = { classId, subjectId, termId, chapterId };
+  for (const [key, val] of Object.entries(idFields)) {
+    if (val !== undefined && val !== null && val !== "" && !isValidObjectId(val)) {
+      res.status(400).json({ success: false, message: `Invalid ${key}` });
+      return false;
+    }
+  }
+  if (classId && !(await Class.exists({ _id: classId, schoolId }))) {
+    res.status(404).json({ success: false, message: "Class not found in your school" });
+    return false;
+  }
+  if (subjectId && !(await Subject.exists({ _id: subjectId, schoolId }))) {
+    res.status(404).json({ success: false, message: "Subject not found in your school" });
+    return false;
+  }
+  if (termId && !(await Term.exists({ _id: termId, schoolId }))) {
+    res.status(404).json({ success: false, message: "Term not found in your school" });
+    return false;
+  }
+  if (chapterId && !(await Chapter.exists({ _id: chapterId, schoolId }))) {
+    res.status(404).json({ success: false, message: "Chapter not found in your school" });
+    return false;
+  }
+  return true;
+};
 
 // ==================== CHAPTER CONTROLLERS ====================
 
@@ -26,7 +62,7 @@ export const createChapter = async (req, res) => {
       learningOutcomes,
     } = req.body;
 
-    if (!schoolId || !classId || !subjectId || !name) {
+    if (!schoolId || !classId || !subjectId || !name || !String(name).trim()) {
       return res.status(400).json({
         success: false,
         message: "schoolId, classId, subjectId, and name are required",
@@ -37,6 +73,9 @@ export const createChapter = async (req, res) => {
         success: false,
         message: "termId is required",
       });
+    }
+    if (!(await assertSchoolRefs(res, schoolId, { classId, subjectId, termId }))) {
+      return;
     }
 
     // Get max order for this subject
@@ -86,6 +125,12 @@ export const getChapters = async (req, res) => {
         message: "TermId is required",
       });
     }
+    if (!isValidObjectId(classId) || !isValidObjectId(subjectId) || !isValidObjectId(termId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid classId, subjectId or termId",
+      });
+    }
 
     const chapters = await Chapter.find({
       schoolId,
@@ -93,7 +138,7 @@ export const getChapters = async (req, res) => {
       subjectId,
       termId,
       status: "active",
-    }).sort({ order: 1 });
+    }).sort({ order: 1, createdAt: 1 });
 
     res.json({ success: true, chapters });
   } catch (err) {
@@ -109,10 +154,10 @@ export const streamSchoolChapterPdf = async (req, res) => {
   try {
     const schoolId = req.user?.school_id;
     const { chapterId } = req.params;
-    if (!schoolId || !chapterId) {
+    if (!schoolId || !chapterId || !isValidObjectId(chapterId)) {
       return res.status(400).json({
         success: false,
-        message: "chapterId is required",
+        message: "Valid chapterId is required",
       });
     }
 
@@ -133,13 +178,11 @@ export const streamSchoolChapterPdf = async (req, res) => {
         .json({ success: false, message: "No PDF linked to this chapter" });
     }
 
-    // Cloudinary-hosted PDFs can be redirected directly; avoids server-side
-    // TLS/certificate issues when fetching from the Node process.
-    if (/^https?:\/\/[^/]*cloudinary\.com\//i.test(pdfUrl)) {
-      return res.redirect(302, pdfUrl);
-    }
-
-    await streamPdfFromUrl(res, pdfUrl);
+    await streamPdfFromUrl(res, pdfUrl, {
+      publicId: chapter.pdf?.public_id,
+      fileName: chapter.pdf?.name || `${chapter.name || "chapter"}.pdf`,
+      download: req.query.download === "1",
+    });
   } catch (err) {
     console.error("streamSchoolChapterPdf:", err);
     if (!res.headersSent) {
@@ -153,25 +196,43 @@ export const streamSchoolChapterPdf = async (req, res) => {
 
 export const updateChapter = async (req, res) => {
   try {
+    const schoolId = req.user?.school_id;
     const { chapterId } = req.params;
     const { name, description, content, learningOutcomes, termId } = req.body;
 
-    if (!chapterId) {
+    if (!schoolId || !chapterId || !isValidObjectId(chapterId)) {
       return res.status(400).json({
         success: false,
-        message: "chapterId is required",
+        message: "Valid chapterId is required",
       });
     }
+    if (termId !== undefined && termId !== null && termId !== "") {
+      if (!(await assertSchoolRefs(res, schoolId, { termId }))) return;
+    }
 
-    const updates = { name, learningOutcomes, termId };
+    const updates = {};
+    if (name !== undefined) {
+      if (!String(name).trim()) {
+        return res.status(400).json({ success: false, message: "Chapter name cannot be empty" });
+      }
+      updates.name = String(name).trim();
+    }
+    if (Array.isArray(learningOutcomes)) {
+      updates.learningOutcomes = learningOutcomes.map((x) => String(x)).filter(Boolean);
+    }
+    if (termId) updates.termId = termId;
     if (description !== undefined) updates.description = description;
     if (content !== undefined) updates.content = content;
     else if (description !== undefined) updates.content = description;
 
-    const chapter = await Chapter.findByIdAndUpdate(chapterId, updates, {
-      new: true,
-      runValidators: true,
-    });
+    const chapter = await Chapter.findOneAndUpdate(
+      { _id: chapterId, schoolId },
+      { $set: updates },
+      {
+        new: true,
+        runValidators: true,
+      },
+    );
 
     if (!chapter) {
       return res.status(404).json({
@@ -192,18 +253,27 @@ export const updateChapter = async (req, res) => {
 
 export const deleteChapter = async (req, res) => {
   try {
+    const schoolId = req.user?.school_id;
     const { chapterId } = req.params;
 
-    if (!chapterId) {
+    if (!schoolId || !chapterId || !isValidObjectId(chapterId)) {
       return res.status(400).json({
         success: false,
-        message: "chapterId is required",
+        message: "Valid chapterId is required",
       });
     }
 
-    // Delete chapter and all associated topics
-    await Topic.deleteMany({ chapterId });
-    await Chapter.findByIdAndDelete(chapterId);
+    const owned = await Chapter.findOne({ _id: chapterId, schoolId }).select("_id").lean();
+    if (!owned) {
+      return res.status(404).json({
+        success: false,
+        message: "Chapter not found",
+      });
+    }
+
+    // Delete chapter and all associated topics (scoped to school)
+    await Topic.deleteMany({ chapterId, schoolId });
+    await Chapter.deleteOne({ _id: chapterId, schoolId });
 
     res.json({
       success: true,
@@ -216,21 +286,27 @@ export const deleteChapter = async (req, res) => {
 
 export const reorderChapters = async (req, res) => {
   try {
+    const schoolId = req.user?.school_id;
     const { chapters } = req.body; // Array of {id, order}
 
-    if (!Array.isArray(chapters)) {
+    if (!schoolId || !Array.isArray(chapters) || chapters.length > 500) {
       return res.status(400).json({
         success: false,
-        message: "chapters should be an array",
+        message: "chapters should be an array (max 500 items)",
       });
     }
+    for (const ch of chapters) {
+      if (!isValidObjectId(ch?.id) || !Number.isFinite(Number(ch?.order))) {
+        return res.status(400).json({ success: false, message: "Each item needs a valid id and numeric order" });
+      }
+    }
 
-    // Bulk update orders
-    const updatePromises = chapters.map((ch) =>
-      Chapter.findByIdAndUpdate(ch.id, { order: ch.order }),
+    // Bulk update orders (scoped to school)
+    await Promise.all(
+      chapters.map((ch) =>
+        Chapter.updateOne({ _id: ch.id, schoolId }, { $set: { order: Number(ch.order) } }),
+      ),
     );
-
-    await Promise.all(updatePromises);
 
     res.json({
       success: true,
@@ -258,12 +334,21 @@ export const createTopic = async (req, res) => {
       pageTo,
     } = req.body;
 
-    if (!schoolId || !chapterId || !subjectId || !classId || !name) {
+    if (!schoolId || !chapterId || !subjectId || !classId || !name || !String(name).trim()) {
       return res.status(400).json({
         success: false,
         message:
           "schoolId, chapterId, subjectId, classId, and name are required",
       });
+    }
+    if (!(await assertSchoolRefs(res, schoolId, { chapterId }))) {
+      return;
+    }
+    const parentChapter = await Chapter.findOne({ _id: chapterId, schoolId })
+      .select("classId subjectId")
+      .lean();
+    if (!parentChapter) {
+      return res.status(404).json({ success: false, message: "Chapter not found in your school" });
     }
 
     // Get max order for this chapter
@@ -284,9 +369,9 @@ export const createTopic = async (req, res) => {
     const newTopic = new Topic({
       schoolId,
       chapterId,
-      subjectId,
-      classId,
-      name,
+      subjectId: parentChapter.subjectId || subjectId,
+      classId: parentChapter.classId || classId,
+      name: String(name).trim(),
       content: content || "",
       pageFrom: parsePage(pageFrom),
       pageTo: parsePage(pageTo),
@@ -312,10 +397,10 @@ export const getTopics = async (req, res) => {
     const schoolId = req.user?.school_id;
     const { chapterId } = req.query;
 
-    if (!schoolId || !chapterId) {
+    if (!schoolId || !chapterId || !isValidObjectId(chapterId)) {
       return res.status(400).json({
         success: false,
-        message: "schoolId and chapterId are required",
+        message: "Valid chapterId is required",
       });
     }
 
@@ -333,14 +418,15 @@ export const getTopics = async (req, res) => {
 
 export const updateTopic = async (req, res) => {
   try {
+    const schoolId = req.user?.school_id;
     const { topicId } = req.params;
     const { name, content, difficultyLevel, keywords, pageFrom, pageTo } =
       req.body;
 
-    if (!topicId) {
+    if (!schoolId || !topicId || !isValidObjectId(topicId)) {
       return res.status(400).json({
         success: false,
-        message: "topicId is required",
+        message: "Valid topicId is required",
       });
     }
 
@@ -351,16 +437,20 @@ export const updateTopic = async (req, res) => {
       return Math.floor(n);
     };
 
-    const updates = {
-      name,
-      content,
-      difficultyLevel,
-      keywords,
-    };
+    const updates = {};
+    if (name !== undefined) {
+      if (!String(name).trim()) {
+        return res.status(400).json({ success: false, message: "Topic name cannot be empty" });
+      }
+      updates.name = String(name).trim();
+    }
+    if (content !== undefined) updates.content = content;
+    if (difficultyLevel !== undefined) updates.difficultyLevel = difficultyLevel;
+    if (Array.isArray(keywords)) updates.keywords = keywords.map((x) => String(x)).filter(Boolean);
     if (pageFrom !== undefined) updates.pageFrom = parsePage(pageFrom);
     if (pageTo !== undefined) updates.pageTo = parsePage(pageTo);
 
-    const topic = await Topic.findByIdAndUpdate(topicId, updates, {
+    const topic = await Topic.findOneAndUpdate({ _id: topicId, schoolId }, { $set: updates }, {
       new: true,
       runValidators: true,
     });
@@ -384,16 +474,20 @@ export const updateTopic = async (req, res) => {
 
 export const deleteTopic = async (req, res) => {
   try {
+    const schoolId = req.user?.school_id;
     const { topicId } = req.params;
 
-    if (!topicId) {
+    if (!schoolId || !topicId || !isValidObjectId(topicId)) {
       return res.status(400).json({
         success: false,
-        message: "topicId is required",
+        message: "Valid topicId is required",
       });
     }
 
-    await Topic.findByIdAndDelete(topicId);
+    const deleted = await Topic.findOneAndDelete({ _id: topicId, schoolId });
+    if (!deleted) {
+      return res.status(404).json({ success: false, message: "Topic not found" });
+    }
 
     res.json({
       success: true,
@@ -406,20 +500,26 @@ export const deleteTopic = async (req, res) => {
 
 export const reorderTopics = async (req, res) => {
   try {
+    const schoolId = req.user?.school_id;
     const { topics } = req.body; // Array of {id, order}
 
-    if (!Array.isArray(topics)) {
+    if (!schoolId || !Array.isArray(topics) || topics.length > 500) {
       return res.status(400).json({
         success: false,
-        message: "topics should be an array",
+        message: "topics should be an array (max 500 items)",
       });
     }
+    for (const t of topics) {
+      if (!isValidObjectId(t?.id) || !Number.isFinite(Number(t?.order))) {
+        return res.status(400).json({ success: false, message: "Each item needs a valid id and numeric order" });
+      }
+    }
 
-    const updatePromises = topics.map((t) =>
-      Topic.findByIdAndUpdate(t.id, { order: t.order }),
+    await Promise.all(
+      topics.map((t) =>
+        Topic.updateOne({ _id: t.id, schoolId }, { $set: { order: Number(t.order) } }),
+      ),
     );
-
-    await Promise.all(updatePromises);
 
     res.json({
       success: true,
@@ -434,7 +534,8 @@ export const reorderTopics = async (req, res) => {
 
 export const getSyllabusStructure = async (req, res) => {
   try {
-    const { schoolId, classId, subjectId } = req.query;
+    const schoolId = req.user?.role === "super_admin" ? req.query.schoolId : req.user?.school_id;
+    const { classId, subjectId } = req.query;
 
     if (!schoolId || !classId || !subjectId) {
       return res.status(400).json({
@@ -442,13 +543,16 @@ export const getSyllabusStructure = async (req, res) => {
         message: "schoolId, classId, and subjectId are required",
       });
     }
+    if (!isValidObjectId(classId) || !isValidObjectId(subjectId)) {
+      return res.status(400).json({ success: false, message: "Invalid classId or subjectId" });
+    }
 
     const chapters = await Chapter.find({
       schoolId,
       classId,
       subjectId,
       status: "active",
-    }).sort({ order: 1 });
+    }).sort({ order: 1, createdAt: 1 });
 
     const chapterIds = chapters.map((ch) => ch._id);
     const topics = await Topic.find({
@@ -598,6 +702,12 @@ export const getSyllabusPdf = async (req, res) => {
         message: "classId, subjectId and termId are required",
       });
     }
+    if (!isValidObjectId(classId) || !isValidObjectId(subjectId) || !isValidObjectId(termId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid classId, subjectId or termId",
+      });
+    }
 
     const doc = await SyllabusPdf.findOne({
       schoolId,
@@ -612,6 +722,45 @@ export const getSyllabusPdf = async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+/** GET /syllabus/pdf/view?classId=&subjectId=&termId= — streams the PDF inline (never 401s on Cloudinary) */
+export const viewSyllabusPdf = async (req, res) => {
+  try {
+    const schoolId = req.user?.school_id;
+    const { classId, subjectId, termId } = req.query;
+    if (!schoolId || !classId || !subjectId || !termId) {
+      return res.status(400).json({
+        success: false,
+        message: "classId, subjectId and termId are required",
+      });
+    }
+    if (!isValidObjectId(classId) || !isValidObjectId(subjectId) || !isValidObjectId(termId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid classId, subjectId or termId",
+      });
+    }
+    const doc = await SyllabusPdf.findOne({
+      schoolId,
+      classId,
+      subjectId,
+      termId,
+    }).lean();
+    if (!doc?.pdf?.url) {
+      return res.status(404).json({ success: false, message: "Syllabus PDF not found" });
+    }
+    await streamPdfFromUrl(res, doc.pdf.url, {
+      publicId: doc.pdf.public_id,
+      fileName: doc.pdf.name || "syllabus.pdf",
+      download: req.query.download === "1",
+    });
+  } catch (err) {
+    console.error("viewSyllabusPdf:", err);
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, message: err.message || "Failed to load syllabus PDF" });
+    }
   }
 };
 
@@ -645,6 +794,9 @@ export const uploadSyllabusPdf = async (req, res) => {
         success: false,
         message: "Only PDF files are allowed",
       });
+    }
+    if (!(await assertSchoolRefs(res, schoolId, { classId, subjectId, termId }))) {
+      return;
     }
 
     const uploaded = await uploadToCloudinary(
@@ -709,6 +861,12 @@ export const deleteSyllabusPdf = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "classId, subjectId and termId are required",
+      });
+    }
+    if (!isValidObjectId(classId) || !isValidObjectId(subjectId) || !isValidObjectId(termId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid classId, subjectId or termId",
       });
     }
 

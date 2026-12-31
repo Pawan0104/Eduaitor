@@ -51,15 +51,20 @@ export default function TeacherAssignmentResult() {
     }
   };
 
+  const fetchSubmissions = async (assignmentId) => {
+    const res = await axios.get(
+      `${API}/assignment/teacher/${assignmentId}/submissions`,
+      {
+        withCredentials: true,
+      },
+    );
+    setSelected(res.data.data);
+    return res.data.data;
+  };
+
   const openSubmissions = async (a) => {
     try {
-      const res = await axios.get(
-        `${API}/assignment/teacher/${a._id}/submissions`,
-        {
-          withCredentials: true,
-        },
-      );
-      setSelected(res.data.data);
+      await fetchSubmissions(a._id);
       setView("submissions");
     } catch {
       toast.error("Failed to load submissions");
@@ -91,7 +96,12 @@ export default function TeacherAssignmentResult() {
     return (
       <StudentDetailView
         detail={detail}
+        setDetail={setDetail}
         onBack={() => setView("submissions")}
+        onGradesSaved={(assignmentId) => {
+          fetchSubmissions(assignmentId).catch(() => {});
+          fetchResults();
+        }}
       />
     );
 
@@ -169,9 +179,16 @@ export default function TeacherAssignmentResult() {
                 </div>
               )}
 
-              <p className="text-xs text-[rgb(var(--text))] mt-3">
-                Due: {new Date(a.dueDate).toLocaleDateString("en-IN")}
-              </p>
+              <div className="flex items-center justify-between gap-2 mt-3">
+                <p className="text-xs text-[rgb(var(--text))]">
+                  Due: {new Date(a.dueDate).toLocaleDateString("en-IN")}
+                </p>
+                {a.pendingCount > 0 && (
+                  <span className="text-xs px-2 py-0.5 rounded-full font-semibold bg-amber-100 text-amber-700">
+                    {a.pendingCount} pending review
+                  </span>
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -276,8 +293,16 @@ function SubmissionsView({ selected, onBack, onSelectStudent }) {
                         </p>
                       </div>
                     </div>
-                    <div className="col-span-2 text-center text-sm font-semibold text-[rgb(var(--text))]">
-                      {sub.totalMarksAwarded}/{sub.totalMarks}
+                    <div className="col-span-2 text-center">
+                      <p className="text-sm font-semibold text-[rgb(var(--text))]">
+                        {sub.totalMarksAwarded}/{sub.totalMarks}
+                      </p>
+                      <span
+                        className={`inline-block text-[11px] px-2 py-0.5 rounded-full font-medium mt-0.5
+                          ${sub.status === "graded" ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"}`}
+                      >
+                        {sub.status === "graded" ? "Graded" : "Pending review"}
+                      </span>
                     </div>
                     <div className="col-span-3 px-2">
                       <div className="bg-gray-100 rounded-full h-2 overflow-hidden">
@@ -316,10 +341,93 @@ function SubmissionsView({ selected, onBack, onSelectStudent }) {
 }
 
 /* ── STUDENT DETAIL ── */
-function StudentDetailView({ detail, onBack }) {
+function StudentDetailView({ detail, setDetail, onBack, onGradesSaved }) {
   const { assignment, submission } = detail;
   const s = submission.studentId;
   const p = submission.percentage;
+  const [drafts, setDrafts] = useState({});
+  const [savingGrades, setSavingGrades] = useState(false);
+
+  const nonMcqAnswers = (submission?.answers || []).filter(
+    (ans) => ans.questionType !== "mcq",
+  );
+  const pendingReviewCount = nonMcqAnswers.filter(
+    (ans) => ans.isCorrect === null || ans.isCorrect === undefined,
+  ).length;
+
+  useEffect(() => {
+    const next = {};
+    (submission?.answers || []).forEach((ans, idx) => {
+      if (ans.questionType === "mcq") return;
+      const graded = ans.isCorrect !== null && ans.isCorrect !== undefined;
+      next[Number(ans.questionIndex ?? idx)] = {
+        isCorrect: graded ? Boolean(ans.isCorrect) : true,
+        marksAwarded: graded ? (ans.marksAwarded ?? 0) : (ans.maxMarks ?? 0),
+      };
+    });
+    setDrafts(next);
+  }, [detail?.submission?._id, submission?.answers]);
+
+  const updateDraft = (key, patch) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [key]: { ...prev[key], ...patch },
+    }));
+  };
+
+  const handleSaveGrades = async () => {
+    const grades = [];
+    const answers = submission?.answers || [];
+    for (let idx = 0; idx < answers.length; idx++) {
+      const ans = answers[idx];
+      if (ans.questionType === "mcq") continue;
+      const qIndex = Number(ans.questionIndex ?? idx);
+      const draft = drafts[qIndex] || {};
+      const raw = draft.marksAwarded;
+      const marks = Number(raw);
+      const maxMarks = ans.maxMarks ?? 0;
+      if (
+        raw === "" ||
+        raw === null ||
+        raw === undefined ||
+        !Number.isFinite(marks) ||
+        marks < 0 ||
+        marks > maxMarks
+      ) {
+        toast.error(
+          `Enter marks between 0 and ${maxMarks} for question ${idx + 1}`,
+        );
+        return;
+      }
+      grades.push({
+        questionIndex: qIndex,
+        isCorrect: Boolean(draft.isCorrect),
+        marksAwarded: marks,
+      });
+    }
+
+    if (!grades.length) {
+      toast.error("No written answers to grade");
+      return;
+    }
+
+    setSavingGrades(true);
+    try {
+      const studentId = s?._id || submission.studentId;
+      const res = await axios.patch(
+        `${API}/assignment/teacher/${assignment._id}/student/${studentId}/grade`,
+        { grades },
+        { withCredentials: true },
+      );
+      toast.success(res.data.message || "Grades saved");
+      if (res.data?.data && setDetail) setDetail(res.data.data);
+      onGradesSaved?.(assignment._id);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to save grades");
+    } finally {
+      setSavingGrades(false);
+    }
+  };
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 min-h-screen bg-[rgb(var(--surface))]">
@@ -343,6 +451,20 @@ function StudentDetailView({ detail, onBack }) {
           <p className="text-sm text-[rgb(var(--text))]">
             Roll {s?.rollNo || "—"} · {assignment.title}
           </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span
+              className={`text-xs font-semibold px-2.5 py-0.5 rounded-full
+                ${submission.status === "graded" ? "bg-green-100 text-green-700" : "bg-blue-100 text-blue-700"}`}
+            >
+              {submission.status === "graded" ? "Graded" : "Pending review"}
+            </span>
+            {submission.status !== "graded" && nonMcqAnswers.length > 0 && (
+              <span className="text-xs text-amber-700 font-medium">
+                {pendingReviewCount} question
+                {pendingReviewCount !== 1 ? "s" : ""} still need review
+              </span>
+            )}
+          </div>
         </div>
         <div className="text-center">
           <div className={`text-3xl font-bold ${GRADE_COLOR(p).split(" ")[0]}`}>
@@ -400,22 +522,25 @@ function StudentDetailView({ detail, onBack }) {
         {submission.answers.map((ans, idx) => {
           const isMCQ = ans.questionType === "mcq";
           const correct = ans.isCorrect;
+          const isPending = !isMCQ && (correct === null || correct === undefined);
+          const qKey = Number(ans.questionIndex ?? idx);
+          const draft = drafts[qKey] || {};
           return (
             <div
               key={idx}
               className={`bg-[rgb(var(--surface))] rounded-2xl border shadow-sm p-5
                 ${
-                  isMCQ
-                    ? correct
+                  isPending
+                    ? "border-gray-100"
+                    : correct
                       ? "border-green-100"
                       : "border-red-100"
-                    : "border-gray-100"
                 }`}
             >
               <div className="flex items-start gap-3">
                 <span
                   className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center shrink-0
-                    ${!isMCQ ? "text-[rgb(var(--text))]" : correct ? "bg-green-100 text-green-700" : "bg-red-100 text-red-600"}`}
+                    ${isPending ? "bg-gray-100 text-[rgb(var(--text))]" : correct ? "bg-green-100 text-green-700" : "bg-red-100 text-red-600"}`}
                 >
                   {idx + 1}
                 </span>
@@ -459,15 +584,64 @@ function StudentDetailView({ detail, onBack }) {
                       })}
                     </div>
                   ) : (
-                    <div className="bg-gray-50 rounded-xl p-3 text-sm text-[rgb(var(--text))]">
-                      {ans.textAnswer || (
-                        <span className="text-gray-300">
-                          No answer provided
-                        </span>
-                      )}
+                    <div className="space-y-3">
+                      <div className="bg-gray-50 rounded-xl p-3 text-sm text-[rgb(var(--text))]">
+                        {ans.textAnswer || (
+                          <span className="text-gray-400 italic">
+                            No answer provided
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateDraft(qKey, {
+                              isCorrect: true,
+                              marksAwarded:
+                                Number(draft.marksAwarded) > 0
+                                  ? draft.marksAwarded
+                                  : (ans.maxMarks ?? 0),
+                            })
+                          }
+                          className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition cursor-pointer
+                            ${draft.isCorrect ? "bg-green-100 text-green-700 border-green-200" : "bg-[rgb(var(--surface))] text-[rgb(var(--text))] border-gray-200"}`}
+                        >
+                          ✓ Correct
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateDraft(qKey, {
+                              isCorrect: false,
+                              marksAwarded: 0,
+                            })
+                          }
+                          className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition cursor-pointer
+                            ${!draft.isCorrect ? "bg-red-100 text-red-600 border-red-200" : "bg-[rgb(var(--surface))] text-[rgb(var(--text))] border-gray-200"}`}
+                        >
+                          ✗ Incorrect
+                        </button>
+                        <div className="flex items-center gap-1.5 text-xs text-[rgb(var(--text))] ml-auto">
+                          <input
+                            type="number"
+                            min={0}
+                            max={ans.maxMarks}
+                            step="0.5"
+                            value={draft.marksAwarded ?? ""}
+                            onChange={(e) =>
+                              updateDraft(qKey, {
+                                marksAwarded: e.target.value,
+                              })
+                            }
+                            className="w-20 border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-center text-[rgb(var(--text))] bg-[rgb(var(--surface))] focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                          />
+                          <span>/ {ans.maxMarks} marks</span>
+                        </div>
+                      </div>
                     </div>
                   )}
-                  <div className="mt-2">
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
                     {isMCQ ? (
                       <span
                         className={`text-xs font-semibold px-2 py-0.5 rounded-full ${correct ? "bg-green-100 text-green-700" : "bg-red-100 text-red-600"}`}
@@ -476,9 +650,21 @@ function StudentDetailView({ detail, onBack }) {
                         {ans.maxMarks} marks
                       </span>
                     ) : (
-                      <span className="text-xs text-[rgb(var(--text))] bg-gray-100 px-2 py-0.5 rounded-full">
-                        Pending review · {ans.maxMarks} marks
-                      </span>
+                      <>
+                        <span
+                          className={`text-xs font-semibold px-2 py-0.5 rounded-full
+                            ${isPending ? "bg-amber-100 text-amber-700" : correct ? "bg-green-100 text-green-700" : "bg-red-100 text-red-600"}`}
+                        >
+                          {isPending
+                            ? "Pending review"
+                            : correct
+                              ? "✓ Correct"
+                              : "✗ Incorrect"}
+                        </span>
+                        <span className="text-xs font-semibold text-[rgb(var(--text))]">
+                          +{ans.marksAwarded ?? 0} / {ans.maxMarks}
+                        </span>
+                      </>
                     )}
                   </div>
                 </div>
@@ -487,6 +673,31 @@ function StudentDetailView({ detail, onBack }) {
           );
         })}
       </div>
+
+      {nonMcqAnswers.length > 0 && (
+        <div className="sticky bottom-4 mt-6 bg-[rgb(var(--surface))] border border-gray-200 shadow-lg rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-[rgb(var(--text))]">
+            {submission.status === "graded" ? (
+              <span className="text-green-600 font-semibold">
+                All written answers graded
+              </span>
+            ) : (
+              <span className="text-amber-600 font-semibold">
+                {pendingReviewCount} written question
+                {pendingReviewCount !== 1 ? "s" : ""} pending review
+              </span>
+            )}
+          </p>
+          <button
+            type="button"
+            onClick={handleSaveGrades}
+            disabled={savingGrades}
+            className="px-5 py-2.5 rounded-xl bg-[rgb(var(--primary))] text-white text-sm font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            {savingGrades ? "Saving..." : "Save Grades"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

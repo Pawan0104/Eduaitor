@@ -463,12 +463,18 @@ const Topbar = ({ menuPath = "/", onMenuClick }) => {
                     const isUnread = !isNotifRead(n);
                     const colors =
                       TYPE_COLORS[n.notificationType] || TYPE_COLORS.general;
+                    const openLink = getNotificationLink(n, user);
                     return (
-                      <button
+                      <div
                         key={n._id}
-                        onClick={() => handleNotifClick(n)}
-                        className={`w-full text-left px-4 py-3 transition hover:bg-[rgba(var(--primary),0.05)] flex gap-3 items-start
+                        className={`w-full text-left px-4 py-3 transition hover:bg-[rgba(var(--primary),0.05)] flex gap-3 items-start cursor-pointer
                           ${isUnread ? "bg-[rgba(var(--primary),0.04)]" : ""}`}
+                        onClick={() => handleNotifClick(n)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") handleNotifClick(n);
+                        }}
                       >
                         <div className="mt-1.5 shrink-0">
                           <span
@@ -501,7 +507,19 @@ const Topbar = ({ menuPath = "/", onMenuClick }) => {
                             {n.message}
                           </p>
                         </div>
-                      </button>
+                        {openLink && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleNotifClick(n);
+                            }}
+                            className="shrink-0 self-center text-[10px] font-bold text-[rgb(var(--primary))] border border-[rgba(var(--primary),0.35)] px-2 py-1 rounded-lg hover:bg-[rgba(var(--primary),0.08)]"
+                          >
+                            Open →
+                          </button>
+                        )}
+                      </div>
                     );
                   })
                 )}

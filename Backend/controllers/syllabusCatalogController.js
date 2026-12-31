@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import SyllabusBoard from "../models/syllabusBoard.js";
 import SyllabusBook from "../models/syllabusBook.js";
 import SyllabusTemplateChapter from "../models/syllabusTemplateChapter.js";
@@ -615,11 +616,11 @@ export const streamTemplateChapterPdf = async (req, res) => {
         .json({ success: false, message: "No PDF linked to this chapter" });
     }
 
-    if (/^https?:\/\/[^/]*cloudinary\.com\//i.test(pdfUrl)) {
-      return res.redirect(302, pdfUrl);
-    }
-
-    await streamPdfFromUrl(res, pdfUrl);
+    await streamPdfFromUrl(res, pdfUrl, {
+      publicId: chapter.pdf?.public_id,
+      fileName: chapter.pdf?.name || `${chapter.name || "chapter"}.pdf`,
+      download: req.query.download === "1",
+    });
   } catch (err) {
     console.error("streamTemplateChapterPdf:", err);
     if (!res.headersSent) {
@@ -816,6 +817,30 @@ export const importBooksToSchool = async (req, res) => {
         message: "classId and termId are required",
       });
     }
+    if (
+      !mongoose.Types.ObjectId.isValid(String(classId)) ||
+      !mongoose.Types.ObjectId.isValid(String(termId)) ||
+      bookIds.some((id) => !mongoose.Types.ObjectId.isValid(String(id))) ||
+      (forcedSubjectId &&
+        !mongoose.Types.ObjectId.isValid(String(forcedSubjectId)))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid classId, termId, subjectId or bookIds",
+      });
+    }
+    if (forcedSubjectId && bookIds.length > 1) {
+      return res.status(400).json({
+        success: false,
+        message: "subjectId can only be forced when importing a single book",
+      });
+    }
+    if (!["merge", "replace"].includes(mode)) {
+      return res.status(400).json({
+        success: false,
+        message: "mode must be 'merge' or 'replace'",
+      });
+    }
 
     const schoolClass = await Class.findOne({ _id: classId, schoolId });
     if (!schoolClass) {
@@ -843,15 +868,49 @@ export const importBooksToSchool = async (req, res) => {
         message: "No active books found for import",
       });
     }
+    if (books.length !== new Set(bookIds.map(String)).size) {
+      return res.status(400).json({
+        success: false,
+        message: "One or more selected books are not active or do not exist",
+      });
+    }
+
+    const { allowCrossClass = false } = req.body;
+    const extractGrade = (label) => {
+      const m = String(label || "").match(/\b(\d{1,2})\b/);
+      if (!m) return null;
+      const n = Number(m[1]);
+      return n >= 1 && n <= 12 ? String(n) : null;
+    };
+    const targetGrade = extractGrade(schoolClass.name);
+    if (!allowCrossClass && targetGrade) {
+      const mismatched = books.filter((b) => {
+        const bg = extractGrade(b.className);
+        return bg && bg !== targetGrade;
+      });
+      if (mismatched.length) {
+        return res.status(400).json({
+          success: false,
+          message: `Selected book(s) belong to a different class (${Array.from(
+            new Set(mismatched.map((b) => `Class ${b.className}`)),
+          ).join(", ")}) and cannot be imported into ${schoolClass.name}. Select books of the matching class only.`,
+        });
+      }
+    }
+
+    let forcedSubject = null;
+    if (forcedSubjectId && bookIds.length === 1) {
+      forcedSubject = await Subject.findOne({ _id: forcedSubjectId, schoolId });
+      if (!forcedSubject) {
+        return res.status(404).json({
+          success: false,
+          message: "Target subject not found in your school",
+        });
+      }
+    }
 
     const ensureSubject = async (subjectName) => {
-      if (forcedSubjectId && bookIds.length === 1) {
-        const existing = await Subject.findOne({
-          _id: forcedSubjectId,
-          schoolId,
-        });
-        if (existing) return existing;
-      }
+      if (forcedSubject) return forcedSubject;
       let subject = await Subject.findOne({
         schoolId,
         name: new RegExp(`^${escapeRegex(subjectName)}$`, "i"),
@@ -877,7 +936,7 @@ export const importBooksToSchool = async (req, res) => {
     /** Ensure subject appears in class syllabus dropdown (subjectTeachers) */
     const ensureSubjectOnClass = async (subject) => {
       let changed = false;
-      const cls = await Class.findById(classId);
+      const cls = await Class.findOne({ _id: classId, schoolId });
       if (!cls?.details?.length) return;
 
       for (const detail of cls.details) {
@@ -900,12 +959,17 @@ export const importBooksToSchool = async (req, res) => {
     let topicsCreated = 0;
     let chaptersSkipped = 0;
     const imported = [];
+    const replacedSubjectIds = new Set();
 
     for (const book of books) {
       const subject = await ensureSubject(book.subjectName);
       await ensureSubjectOnClass(subject);
 
-      if (mode === "replace") {
+      if (
+        mode === "replace" &&
+        !replacedSubjectIds.has(String(subject._id))
+      ) {
+        replacedSubjectIds.add(String(subject._id));
         const existingChapters = await Chapter.find({
           schoolId,
           classId,
@@ -914,8 +978,11 @@ export const importBooksToSchool = async (req, res) => {
         }).select("_id");
         const existingIds = existingChapters.map((c) => c._id);
         if (existingIds.length) {
-          await Topic.deleteMany({ chapterId: { $in: existingIds } });
-          await Chapter.deleteMany({ _id: { $in: existingIds } });
+          await Topic.deleteMany({ schoolId, chapterId: { $in: existingIds } });
+          await Chapter.deleteMany({
+            schoolId,
+            _id: { $in: existingIds },
+          });
         }
       }
 

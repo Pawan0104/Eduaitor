@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Group from "../models/group.js";
 import Message from "../models/message.js";
 import Student from "../models/student.js";
@@ -409,6 +410,10 @@ export const getAllSchoolGroups = async (req, res) => {
 export const getGroupById = async (req, res) => {
   try {
     const { userId, userType, schoolId } = normalizeUser(req.user);
+
+    if (!schoolId || !mongoose.Types.ObjectId.isValid(String(req.params.id || ""))) {
+      return res.status(400).json({ success: false, message: "Invalid group id" });
+    }
 
     const group = await Group.findOne({ _id: req.params.id, schoolId })
       .populate("classId", "name")

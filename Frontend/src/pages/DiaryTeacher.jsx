@@ -159,6 +159,9 @@ function SingleFileInput({ value, onChange, id }) {
   );
 }
 
+const hasEntryAttachments = (entries) =>
+  (entries || []).some((e) => (e.attachments || []).some((a) => a?.url));
+
 function AttachmentLinks({ entries }) {
   const seen = new Set();
   const atts = [];
@@ -167,14 +170,12 @@ function AttachmentLinks({ entries }) {
       if (!a?.url || seen.has(a.url)) continue;
       seen.add(a.url);
       atts.push(a);
-      break;
     }
   }
-  const single = atts.slice(0, 1);
-  if (!single.length) return null;
+  if (!atts.length) return null;
   return (
     <div className="mt-1.5 flex flex-wrap gap-3">
-      {single.map((att, ai) => (
+      {atts.map((att, ai) => (
         <a
           key={`${att.url}-${ai}`}
           href={att.url}
@@ -245,7 +246,7 @@ function EditDiaryModal({ row, onClose, onSaved }) {
   const handleSave = async () => {
     const errs = {};
     if (!form.date) errs.date = "Date is required";
-    if (form.homework.trim() && !form.dueDate) {
+    if ((form.homework.trim() || files.homework) && !form.dueDate) {
       errs.dueDate = "Due date is required for homework";
     }
     setErrors(errs);
@@ -426,7 +427,7 @@ function EditDiaryModal({ row, onClose, onSaved }) {
                 />
 
                 {sec.type === "homework" && (
-                  <Field label="Due date (required when homework is filled)" error={errors.dueDate}>
+                  <Field label="Due date (required for homework)" error={errors.dueDate}>
                     <input
                       type="date"
                       value={form.dueDate}
@@ -618,7 +619,10 @@ function AddDiaryModal({
       files.homework ||
       files.remark;
     if (!hasAny) {
-      errs.form = "Please fill at least one of classwork, homework or remarks";
+      toast.warn(
+        "Add text or an attachment in classwork, homework or remarks to save an entry",
+      );
+      return;
     }
     if ((form.homework.trim() || files.homework) && !form.dueDate) {
       errs.dueDate = "Due date is required for homework";
@@ -825,8 +829,6 @@ function AddDiaryModal({
               onChange={(f) => setFiles((s) => ({ ...s, remark: f }))}
             />
           </div>
-
-          {errors.form && <p className="text-xs text-red-500">{errors.form}</p>}
 
           <div className="flex justify-end gap-2 pt-1">
             <button
@@ -1076,7 +1078,9 @@ export default function DiaryTeacher() {
       );
   }, [visibleEntries, classes, user?.fullName]);
 
-  const hasRemarks = rows.some((r) => r.remarkText || r.remarkEntries.length > 0);
+  const hasRemarks = rows.some(
+    (r) => r.remarkText || hasEntryAttachments(r.remarkEntries),
+  );
   const viewRow = useMemo(
     () => rows.find((r) => r.key === viewRowKey) || null,
     [rows, viewRowKey],
@@ -1275,28 +1279,38 @@ export default function DiaryTeacher() {
                     <td className="px-3 py-3 text-[13px]">{row.subjectName}</td>
                     <td className="px-3 py-3 text-[13px]">{row.memberName}</td>
                     <td className="px-3 py-3">
-                      {row.classworkText ? (
+                      {row.classworkText ||
+                      hasEntryAttachments(row.classworkEntries) ? (
                         <button
                           type="button"
-                          title={row.classworkText}
+                          title={row.classworkText || "View attachment"}
                           onClick={() => setViewRowKey(row.key)}
                           className={cellLink}
                         >
-                          {row.classworkText}
+                          {row.classworkText || (
+                            <span className="inline-flex items-center gap-1">
+                              <FaPaperclip size={11} /> Attachment
+                            </span>
+                          )}
                         </button>
                       ) : (
                         <span />
                       )}
                     </td>
                     <td className="px-3 py-3">
-                      {row.homeworkText ? (
+                      {row.homeworkText ||
+                      hasEntryAttachments(row.homeworkEntries) ? (
                         <button
                           type="button"
-                          title={row.homeworkText}
+                          title={row.homeworkText || "View attachment"}
                           onClick={() => setViewRowKey(row.key)}
                           className={cellLink}
                         >
-                          {row.homeworkText}
+                          {row.homeworkText || (
+                            <span className="inline-flex items-center gap-1">
+                              <FaPaperclip size={11} /> Attachment
+                            </span>
+                          )}
                         </button>
                       ) : (
                         <span />
@@ -1304,14 +1318,19 @@ export default function DiaryTeacher() {
                     </td>
                     {hasRemarks && (
                       <td className="px-3 py-3">
-                        {row.remarkText ? (
+                        {row.remarkText ||
+                        hasEntryAttachments(row.remarkEntries) ? (
                           <button
                             type="button"
-                            title={row.remarkText}
+                            title={row.remarkText || "View attachment"}
                             onClick={() => setViewRowKey(row.key)}
                             className={cellLink}
                           >
-                            {row.remarkText}
+                            {row.remarkText || (
+                              <span className="inline-flex items-center gap-1">
+                                <FaPaperclip size={11} /> Attachment
+                              </span>
+                            )}
                           </button>
                         ) : (
                           <span />
@@ -1391,36 +1410,49 @@ export default function DiaryTeacher() {
                 </table>
               </div>
 
-              <div>
-                <p className="font-semibold text-slate-700">Classwork</p>
-                <p className="mt-1 whitespace-pre-wrap text-slate-700">
-                  {viewRow.classworkText || ""}
-                </p>
-                <AttachmentLinks entries={viewRow.classworkEntries} />
-              </div>
+              {(viewRow.classworkText ||
+                hasEntryAttachments(viewRow.classworkEntries)) && (
+                <div>
+                  <p className="font-semibold text-slate-700">Classwork</p>
+                  {viewRow.classworkText && (
+                    <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                      {viewRow.classworkText}
+                    </p>
+                  )}
+                  <AttachmentLinks entries={viewRow.classworkEntries} />
+                </div>
+              )}
 
-              <div>
-                <p className="font-semibold text-slate-700">Homework</p>
-                <p className="mt-1 whitespace-pre-wrap text-slate-700">
-                  {viewRow.homeworkText || ""}
-                </p>
-                {viewRow.dueDate && (
-                  <p className="mt-1 text-xs text-amber-700 font-medium">
-                    Due date:{" "}
-                    {fmtShort(
-                      startOfDay(new Date(`${viewRow.dueDate}T00:00:00`)),
-                    )}
-                  </p>
-                )}
-                <AttachmentLinks entries={viewRow.homeworkEntries} />
-              </div>
+              {(viewRow.homeworkText ||
+                hasEntryAttachments(viewRow.homeworkEntries)) && (
+                <div>
+                  <p className="font-semibold text-slate-700">Homework</p>
+                  {viewRow.homeworkText && (
+                    <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                      {viewRow.homeworkText}
+                    </p>
+                  )}
+                  {viewRow.dueDate && (
+                    <p className="mt-1 text-xs text-amber-700 font-medium">
+                      Due date:{" "}
+                      {fmtShort(
+                        startOfDay(new Date(`${viewRow.dueDate}T00:00:00`)),
+                      )}
+                    </p>
+                  )}
+                  <AttachmentLinks entries={viewRow.homeworkEntries} />
+                </div>
+              )}
 
-              {(viewRow.remarkText || viewRow.remarkEntries.length > 0) && (
+              {(viewRow.remarkText ||
+                hasEntryAttachments(viewRow.remarkEntries)) && (
                 <div>
                   <p className="font-semibold text-slate-700">Remarks</p>
-                  <p className="mt-1 whitespace-pre-wrap text-slate-700">
-                    {viewRow.remarkText}
-                  </p>
+                  {viewRow.remarkText && (
+                    <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                      {viewRow.remarkText}
+                    </p>
+                  )}
                   <AttachmentLinks entries={viewRow.remarkEntries} />
                 </div>
               )}

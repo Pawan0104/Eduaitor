@@ -42,7 +42,8 @@ export const createDiary = async (req, res) => {
     const files = Array.isArray(req.files) ? req.files : [];
     const attachments = [];
     for (const file of files) {
-      const uploaded = await uploadToCloudinary(file, "diary");
+      const resourceType = file.mimetype === "application/pdf" ? "raw" : "auto";
+      const uploaded = await uploadToCloudinary(file, "diary", resourceType);
       attachments.push({
         url: uploaded.url,
         public_id: uploaded.public_id,
@@ -59,7 +60,7 @@ export const createDiary = async (req, res) => {
       content: String(req.body.content ?? ""),
       dueDate: req.body.dueDate || undefined,
       ...(req.body.date ? { date: req.body.date } : {}),
-      attachments: attachments.slice(0, 1),
+      attachments: attachments.slice(0, 3),
       schoolId: req.user.school_id,
       teacherId: req.user.teacher_id,
       // Multipart requests can lose AsyncLocalStorage, so prefer req.academicYear
@@ -195,8 +196,10 @@ export const updateDiary = async (req, res) => {
     const files = Array.isArray(req.files) ? req.files : [];
     if (files.length > 0) {
       const uploadedList = [];
-      for (const file of files.slice(0, 1)) {
-        const uploaded = await uploadToCloudinary(file, "diary");
+      for (const file of files.slice(0, 3)) {
+        const resourceType =
+          file.mimetype === "application/pdf" ? "raw" : "auto";
+        const uploaded = await uploadToCloudinary(file, "diary", resourceType);
         uploadedList.push({
           url: uploaded.url,
           public_id: uploaded.public_id,

@@ -159,7 +159,6 @@ const MENU_ICONS = {
   "Notices & Messages": MessageSquare,
   Notices: Bell,
   Notifications: Bell,
-  "Pages taught": BookOpen,
   "Pay Fee": CreditCard,
   Registration: ClipboardCheck,
   "Registration & Enquiry": ClipboardList,
@@ -356,7 +355,6 @@ const ITEM_GROUP_KEYS = {
   "Create Assignment": "dailyClassroom",
   "Assignment Result": "dailyClassroom",
   "My Assignments": "dailyClassroom",
-  "Pages taught": "dailyClassroom",
   "School Diary": "dailyClassroom",
   Diary: "dailyClassroom",
   Group: "dailyClassroom",
@@ -1070,11 +1068,6 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       module: "classes",
     },
     {
-      name: "Syllabus",
-      path: "/teacher/syllabus",
-      module: "syllabus",
-    },
-    {
       name: "Assignment",
       module: "assignments",
       children: [
@@ -1101,11 +1094,6 @@ const Sidebar = ({ closeSidebar, unreadMessages = 0 }) => {
       name: "Diary",
       path: "/teacher/diary",
       module: "diary",
-    },
-    {
-      name: "Pages taught",
-      path: "/teacher/page-progress",
-      module: "assignments",
     },
     {
       name: "Subject Content",

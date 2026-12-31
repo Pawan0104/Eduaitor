@@ -110,7 +110,7 @@ export const SUB_MODULES = [
   { id: "fees.defaulters", label: "Fee Defaulters", module: "fees", routes: ["/school/defaulters", "/staff/defaulters"], api: ["/fees/*"] },
 
   // â”€â”€ Communication â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  { id: "groups.group", label: "Groups", module: "groups", routes: ["/school/group", "/teacher/group", "/staff/group", "/student/group"], api: ["/groups/*"] },
+  { id: "groups.group", label: "Groups", module: "groups", routes: ["/school/group", "/teacher/group", "/parent/group", "/staff/group", "/student/group"], api: ["/groups/*"] },
   { id: "diary.view", label: "Diary", module: "diary", routes: ["/school/diary", "/teacher/diary", "/staff/diary", "/student/diary"], api: ["/diary/*"] },
   { id: "notices.list", label: "Notices", module: "notices", routes: ["/school/notice", "/teacher/notice", "/staff/notice", "/parent/notice", "/student/notice"], api: ["/notices/*"] },
   { id: "events.list", label: "Events", module: "events", routes: ["/school/event", "/school/event/:id", "/teacher/event", "/teacher/event/:id", "/staff/event", "/staff/event/:id", "/parent/event", "/parent/event/:id", "/student/event", "/student/event/:id"], api: ["/events/*"] },

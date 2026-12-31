@@ -1,5 +1,8 @@
 import { sortClassesByName } from "../utils/sortClasses";
 import { useState, useEffect, useRef, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
+import Syllabus from "./Syllabus";
+import GroupDetailPanel from "../components/GroupDetailPanel";
 import axios from "axios";
 import { toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
@@ -99,6 +102,13 @@ const GROUP_TYPE_META = {
     bg: "bg-fuchsia-500",
     soft: "bg-fuchsia-50",
     text: "text-fuchsia-600",
+  },
+  subject: {
+    label: "Subject",
+    Icon: FiHash,
+    bg: "bg-sky-500",
+    soft: "bg-sky-50",
+    text: "text-sky-600",
   },
 };
 
@@ -239,7 +249,7 @@ const inp =
 
 // ─── CREATE GROUP MODAL ───────────────────────────────────────────────────────
 // Only rendered for school_admin, but guard is also in the parent
-function CreateGroupModal({ onClose, onCreated }) {
+function CreateGroupModal({ onClose, onCreated, isAdmin = false }) {
   const [form, setForm] = useState({
     name: "",
     type: "custom",
@@ -366,11 +376,17 @@ function CreateGroupModal({ onClose, onCreated }) {
             onChange={(e) => setForm({ ...form, type: e.target.value })}
             className={inp}
           >
-            {Object.entries(GROUP_TYPE_META).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v.label}
-              </option>
-            ))}
+            {Object.entries(GROUP_TYPE_META)
+              .filter(([k]) =>
+                isAdmin
+                  ? true
+                  : !["announcement", "broadcast"].includes(k),
+              )
+              .map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v.label}
+                </option>
+              ))}
           </select>
           {isBroadcast && (
             <p className="text-[11px] text-gray-400 mt-0.5">
@@ -2161,6 +2177,9 @@ export default function Groups() {
   const [showCreate, setShowCreate] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
   const [mobileView, setMobileView] = useState("list");
+  const [activeTab, setActiveTab] = useState("messages");
+  const [syllabusSubjectId, setSyllabusSubjectId] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState(null);
 
@@ -2255,6 +2274,29 @@ export default function Groups() {
     fetchGroups();
   }, [fetchGroups]);
 
+  // Deep-link support: /parent/group?open=<groupId>&tab=messages
+  useEffect(() => {
+    const openId = searchParams.get("open");
+    if (!openId || groups.length === 0) return;
+    const found = groups.find((g) => String(g._id) === String(openId));
+    const apply = (g) => {
+      if (!g) return;
+      setSelected(g);
+      setMobileView("chat");
+      setActiveTab(searchParams.get("tab") || "messages");
+    };
+    if (found) {
+      apply(found);
+      return;
+    }
+    api
+      .get(`/groups/${openId}`)
+      .then(({ data }) => {
+        if (data.success) apply(data.data);
+      })
+      .catch(() => {});
+  }, [groups, searchParams]);
+
   // Only school_admin can create groups
   const isAdmin = currentUser?.role === "school_admin";
   const isTeacher = currentUser?.role === "teacher_admin";
@@ -2300,8 +2342,8 @@ export default function Groups() {
                 </span>
               </div>
 
-              {/* ✅ Only school_admin sees the New button */}
-              {isAdmin && (
+              {/* ✅ school_admin & teacher_admin see the New button */}
+              {(isAdmin || isTeacher) && (
                 <button
                   onClick={() => setShowCreate(true)}
                   className="flex items-center gap-1.5 px-3 py-1.5 text-[rgb(var(--text))] bg-[rgb(var(--primary))] text-xs font-semibold rounded-xl hover:[rgb(var(--primary-light))] transition-colors shadow-sm"
@@ -2380,6 +2422,8 @@ export default function Groups() {
                   onClick={() => {
                     setSelected(g);
                     setMobileView("chat");
+                    setActiveTab("overview");
+                    setSyllabusSubjectId("");
                   }}
                 />
               ))
@@ -2392,18 +2436,37 @@ export default function Groups() {
           className={`flex-1 min-w-0 h-full overflow-hidden  flex flex-col ${mobileView === "list" ? "hidden md:flex" : "flex"}`}
         >
           {selected ? (
-            <ChatWindow
+            <GroupDetailPanel
               key={selected._id}
               group={selected}
               currentUser={currentUser}
               userLookup={userLookup}
+              activeTab={activeTab}
+              setActiveTab={setActiveTab}
+              syllabusSubjectId={syllabusSubjectId}
+              setSyllabusSubjectId={setSyllabusSubjectId}
+              onBack={() => setMobileView("list")}
               onGroupUpdated={(updated) => {
                 setGroups((prev) =>
                   prev.map((g) => (g._id === updated._id ? updated : g)),
                 );
                 setSelected(updated);
               }}
-              onBack={() => setMobileView("list")}
+              renderMessages={() => (
+                <ChatWindow
+                  key={selected._id}
+                  group={selected}
+                  currentUser={currentUser}
+                  userLookup={userLookup}
+                  onGroupUpdated={(updated) => {
+                    setGroups((prev) =>
+                      prev.map((g) => (g._id === updated._id ? updated : g)),
+                    );
+                    setSelected(updated);
+                  }}
+                  onBack={() => setMobileView("list")}
+                />
+              )}
             />
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center bg-gray-50 text-center px-6">
@@ -2443,8 +2506,9 @@ export default function Groups() {
       )}
 
       {/* Only school_admin can open this modal */}
-      {showCreate && isAdmin && (
+      {showCreate && (isAdmin || isTeacher) && (
         <CreateGroupModal
+          isAdmin={isAdmin}
           onClose={() => setShowCreate(false)}
           onCreated={(g) => {
             setGroups((prev) => [g, ...prev]);

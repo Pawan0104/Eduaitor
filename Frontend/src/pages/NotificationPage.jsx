@@ -925,12 +925,13 @@ useEffect(() => {
               {(() => {
                 const link = taskLinkFor(selectedNotif.notificationType, user, selectedNotif);
                 if (!link) return null;
+                const isGroupLink = /\/group(\?|$)/.test(link);
                 return (
                   <button
                     onClick={() => navigate(link)}
                     className="inline-flex items-center gap-1.5 text-sm font-semibold text-white bg-[rgb(var(--primary))] px-4 py-2 rounded-xl mb-4 hover:opacity-90 transition active:scale-95"
                   >
-                    Open Page →
+                    {isGroupLink ? "Open Group →" : "Open Page →"}
                   </button>
                 );
               })()}

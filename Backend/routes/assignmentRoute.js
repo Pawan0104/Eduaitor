@@ -20,6 +20,7 @@ import {
   getStudentSubmissionDetail,
   getTeacherAssignmentResults,
   getMySubmissionHistory,
+  gradeStudentSubmission,
 } from "../controllers/submissionController.js";
 
 import { authMiddleware } from "../auth/auth.js";
@@ -43,6 +44,10 @@ router.get("/student/:id", getAssignmentForStudent);
 
 router.patch("/publish/:id", togglePublishAssignment);
 
+router.patch(
+  "/teacher/:assignmentId/student/:studentId/grade",
+  gradeStudentSubmission,
+);
 router.get(
   "/teacher/:assignmentId/student/:studentId",
   getStudentSubmissionDetail,

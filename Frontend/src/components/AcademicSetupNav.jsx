@@ -68,7 +68,7 @@ function StepIcon({ stepKey }) {
   return null;
 }
 
-export default function AcademicSetupNav({ active }) {
+export default function AcademicSetupNav({ active, beforeNavigate }) {
   const navigate = useNavigate();
 
   return (
@@ -90,7 +90,9 @@ export default function AcademicSetupNav({ active }) {
             type="button"
             aria-current={isActive ? "step" : undefined}
             onClick={() => {
-              if (!isActive && STEP_ROUTES[tab.key]) navigate(STEP_ROUTES[tab.key]);
+              if (isActive || !STEP_ROUTES[tab.key]) return;
+              if (beforeNavigate) beforeNavigate(STEP_ROUTES[tab.key]);
+              else navigate(STEP_ROUTES[tab.key]);
             }}
             className={`px-3 py-2.5 rounded-lg border text-left transition flex items-start gap-2.5 cursor-pointer ${activeCls}`}
           >

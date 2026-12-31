@@ -52,22 +52,34 @@ const joinText = (list) =>
     .filter(Boolean)
     .join("\n\n");
 
+const hasEntryAttachments = (entries) =>
+  (entries || []).some((e) => (e.attachments || []).some((a) => a?.url));
+
 function SectionAttachment({ entries }) {
-  const att = (entries || [])
-    .flatMap((e) => e.attachments || [])
-    .find((a) => a?.url);
-  if (!att) return null;
+  const seen = new Set();
+  const atts = [];
+  for (const e of entries || []) {
+    for (const a of e.attachments || []) {
+      if (!a?.url || seen.has(a.url)) continue;
+      seen.add(a.url);
+      atts.push(a);
+    }
+  }
+  if (!atts.length) return null;
   return (
-    <div className="mt-1.5">
-      <a
-        href={att.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-xs text-blue-600 underline inline-flex items-center gap-1"
-      >
-        <FaPaperclip size={10} />
-        {att.name || "Attachment"}
-      </a>
+    <div className="mt-1.5 flex flex-wrap gap-3">
+      {atts.map((att, ai) => (
+        <a
+          key={`${att.url}-${ai}`}
+          href={att.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-xs text-blue-600 underline inline-flex items-center gap-1"
+        >
+          <FaPaperclip size={10} />
+          {att.name || "Attachment"}
+        </a>
+      ))}
     </div>
   );
 }
@@ -207,15 +219,23 @@ function DiaryParent() {
           classwork: [],
           homework: [],
           remark: [],
+          classworkEntries: [],
+          homeworkEntries: [],
+          remarkEntries: [],
           entries: [],
         });
       }
       const row = map.get(key);
       const text = String(entry.content || "").trim();
-      if (text) {
-        if (entry.type === "classwork") row.classwork.push(text);
-        else if (entry.type === "homework") row.homework.push(text);
-        else row.remark.push(text);
+      if (entry.type === "classwork") {
+        row.classworkEntries.push(entry);
+        if (text) row.classwork.push(text);
+      } else if (entry.type === "homework") {
+        row.homeworkEntries.push(entry);
+        if (text) row.homework.push(text);
+      } else {
+        row.remarkEntries.push(entry);
+        if (text) row.remark.push(text);
       }
       row.entries.push(entry);
     }
@@ -236,7 +256,9 @@ function DiaryParent() {
       );
   }, [visibleEntries]);
 
-  const hasRemarks = rows.some((r) => r.remarkText);
+  const hasRemarks = rows.some(
+    (r) => r.remarkText || hasEntryAttachments(r.remarkEntries),
+  );
 
   const quickRanges = [
     { key: "today", label: "Today" },
@@ -408,28 +430,38 @@ function DiaryParent() {
                     <td className="px-3 py-3 text-[13px]">{row.subjectName}</td>
                     <td className="px-3 py-3 text-[13px]">{row.memberName}</td>
                     <td className="px-3 py-3">
-                      {row.classworkText ? (
+                      {row.classworkText ||
+                      hasEntryAttachments(row.classworkEntries) ? (
                         <button
                           type="button"
-                          title={row.classworkText}
+                          title={row.classworkText || "View attachment"}
                           onClick={() => setViewRow(row)}
                           className={cellLink}
                         >
-                          {row.classworkText}
+                          {row.classworkText || (
+                            <span className="inline-flex items-center gap-1">
+                              <FaPaperclip size={11} /> Attachment
+                            </span>
+                          )}
                         </button>
                       ) : (
                         <span />
                       )}
                     </td>
                     <td className="px-3 py-3">
-                      {row.homeworkText ? (
+                      {row.homeworkText ||
+                      hasEntryAttachments(row.homeworkEntries) ? (
                         <button
                           type="button"
-                          title={row.homeworkText}
+                          title={row.homeworkText || "View attachment"}
                           onClick={() => setViewRow(row)}
                           className={cellLink}
                         >
-                          {row.homeworkText}
+                          {row.homeworkText || (
+                            <span className="inline-flex items-center gap-1">
+                              <FaPaperclip size={11} /> Attachment
+                            </span>
+                          )}
                         </button>
                       ) : (
                         <span />
@@ -437,14 +469,19 @@ function DiaryParent() {
                     </td>
                     {hasRemarks && (
                       <td className="px-3 py-3">
-                        {row.remarkText ? (
+                        {row.remarkText ||
+                        hasEntryAttachments(row.remarkEntries) ? (
                           <button
                             type="button"
-                            title={row.remarkText}
+                            title={row.remarkText || "View attachment"}
                             onClick={() => setViewRow(row)}
                             className={cellLink}
                           >
-                            {row.remarkText}
+                            {row.remarkText || (
+                              <span className="inline-flex items-center gap-1">
+                                <FaPaperclip size={11} /> Attachment
+                              </span>
+                            )}
                           </button>
                         ) : (
                           <span />
@@ -513,35 +550,42 @@ function DiaryParent() {
                 </table>
               </div>
 
-              <div>
-                <p className="font-semibold text-slate-700">Classwork</p>
-                <p className="mt-1 whitespace-pre-wrap text-slate-700">
-                  {viewRow.classworkText || ""}
-                </p>
-                <SectionAttachment
-                  entries={viewRow.entries.filter((e) => e.type === "classwork")}
-                />
-              </div>
+              {(viewRow.classworkText ||
+                hasEntryAttachments(viewRow.classworkEntries)) && (
+                <div>
+                  <p className="font-semibold text-slate-700">Classwork</p>
+                  {viewRow.classworkText && (
+                    <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                      {viewRow.classworkText}
+                    </p>
+                  )}
+                  <SectionAttachment entries={viewRow.classworkEntries} />
+                </div>
+              )}
 
-              <div>
-                <p className="font-semibold text-slate-700">Homework</p>
-                <p className="mt-1 whitespace-pre-wrap text-slate-700">
-                  {viewRow.homeworkText || ""}
-                </p>
-                <SectionAttachment
-                  entries={viewRow.entries.filter((e) => e.type === "homework")}
-                />
-              </div>
+              {(viewRow.homeworkText ||
+                hasEntryAttachments(viewRow.homeworkEntries)) && (
+                <div>
+                  <p className="font-semibold text-slate-700">Homework</p>
+                  {viewRow.homeworkText && (
+                    <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                      {viewRow.homeworkText}
+                    </p>
+                  )}
+                  <SectionAttachment entries={viewRow.homeworkEntries} />
+                </div>
+              )}
 
-              {viewRow.remarkText && (
+              {(viewRow.remarkText ||
+                hasEntryAttachments(viewRow.remarkEntries)) && (
                 <div>
                   <p className="font-semibold text-slate-700">Remarks</p>
-                  <p className="mt-1 whitespace-pre-wrap text-slate-700">
-                    {viewRow.remarkText}
-                  </p>
-                  <SectionAttachment
-                    entries={viewRow.entries.filter((e) => e.type === "remark")}
-                  />
+                  {viewRow.remarkText && (
+                    <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                      {viewRow.remarkText}
+                    </p>
+                  )}
+                  <SectionAttachment entries={viewRow.remarkEntries} />
                 </div>
               )}
             </div>

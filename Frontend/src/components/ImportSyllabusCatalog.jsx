@@ -1,10 +1,23 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { sortClassesByName } from "../utils/sortClasses";
 import axios from "axios";
 import { toast } from "react-toastify";
 import { FiX } from "react-icons/fi";
 
 const API = import.meta.env.VITE_API_URL;
+
+const gradeNumberOf = (label) => {
+  const m = String(label || "").match(/\b(\d{1,2})\b/);
+  return m ? String(Number(m[1])) : "";
+};
+
+const catalogClassForGrade = (board, gradeNum) => {
+  if (!board?.books?.length || !gradeNum) return "";
+  const hit = board.books.find(
+    (b) => gradeNumberOf(b.className) === String(gradeNum),
+  );
+  return hit ? hit.className : "";
+};
 
 /**
  * Modal for school/teacher/staff to import books from Super Admin catalog.
@@ -36,6 +49,24 @@ export default function ImportSyllabusCatalog({
   const [targetTermId, setTargetTermId] = useState(selectedTerm || "");
   const [targetSubjectId, setTargetSubjectId] = useState(selectedSubject || "");
   const [mode, setMode] = useState("merge");
+  const [allowOtherClass, setAllowOtherClass] = useState(false);
+  const importingRef = useRef(false);
+
+  const targetClassObj = useMemo(
+    () =>
+      (classes || []).find((c) =>
+        String(c._id || c.classId) === String(targetClassId),
+      ),
+    [classes, targetClassId],
+  );
+  const targetGradeNum = gradeNumberOf(
+    targetClassObj?.name || targetClassObj?.className,
+  );
+
+  const board = useMemo(
+    () => catalog.find((b) => b._id === boardId),
+    [catalog, boardId],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -45,6 +76,8 @@ export default function ImportSyllabusCatalog({
     setSelectedBookIds([]);
     setBoardId("");
     setClassName("");
+    setAllowOtherClass(false);
+    importingRef.current = false;
     setMode("merge");
 
     const load = async () => {
@@ -65,11 +98,6 @@ export default function ImportSyllabusCatalog({
     };
     load();
   }, [open, selectedClass, selectedSubject, selectedTerm]);
-
-  const board = useMemo(
-    () => catalog.find((b) => b._id === boardId),
-    [catalog, boardId],
-  );
 
   const classOptions = useMemo(() => {
     if (!board?.books?.length) return [];
@@ -95,24 +123,40 @@ export default function ImportSyllabusCatalog({
     setSelectedBookIds(books.map((b) => b._id));
   };
 
+  const isCrossClass = Boolean(
+    className &&
+      targetGradeNum &&
+      gradeNumberOf(className) !== String(targetGradeNum),
+  );
+
   const handleImport = async () => {
+    if (importingRef.current) return;
     if (!selectedBookIds.length) {
       return toast.error("Select at least one book");
     }
     if (!targetClassId || !targetTermId) {
       return toast.error("Choose target class and term");
     }
+    if (isCrossClass && !allowOtherClass) {
+      return toast.error(
+        "Selected books belong to a different class. Choose books of the target class or confirm cross-class import.",
+      );
+    }
 
+    importingRef.current = true;
     setImporting(true);
     try {
       const body = {
-        bookIds: selectedBookIds,
+        bookIds: Array.from(new Set(selectedBookIds)),
         classId: targetClassId,
         termId: targetTermId,
         mode,
       };
       if (selectedBookIds.length === 1 && targetSubjectId) {
         body.subjectId = targetSubjectId;
+      }
+      if (isCrossClass && allowOtherClass) {
+        body.allowCrossClass = true;
       }
 
       const res = await axios.post(`${API}/syllabus-catalog/import`, body, {
@@ -124,6 +168,7 @@ export default function ImportSyllabusCatalog({
     } catch (err) {
       toast.error(err.response?.data?.message || "Import failed");
     } finally {
+      importingRef.current = false;
       setImporting(false);
     }
   };
@@ -170,8 +215,13 @@ export default function ImportSyllabusCatalog({
                     className={fieldCls}
                     value={boardId}
                     onChange={(e) => {
+                      const nextBoard =
+                        catalog.find((b) => b._id === e.target.value) || null;
                       setBoardId(e.target.value);
-                      setClassName("");
+                      setClassName(
+                        catalogClassForGrade(nextBoard, targetGradeNum),
+                      );
+                      setAllowOtherClass(false);
                       setSelectedBookIds([]);
                     }}
                   >
@@ -191,6 +241,7 @@ export default function ImportSyllabusCatalog({
                     disabled={!boardId}
                     onChange={(e) => {
                       setClassName(e.target.value);
+                      setAllowOtherClass(false);
                       setSelectedBookIds([]);
                     }}
                   >
@@ -253,13 +304,52 @@ export default function ImportSyllabusCatalog({
                 </div>
               </div>
 
+              {isCrossClass && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
+                  <p className="font-semibold">
+                    Warning: selected catalog books are for Class {className}, not
+                    the target class.
+                  </p>
+                  <p>
+                    Importing them will mix another class&apos;s chapters into
+                    this class and its subjects. Choose Catalog class ={" "}
+                    {targetGradeNum || "matching class"} above to avoid this.
+                  </p>
+                  <label className="flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={allowOtherClass}
+                      onChange={(e) => setAllowOtherClass(e.target.checked)}
+                    />
+                    Import cross-class books anyway (intentional)
+                  </label>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="text-xs font-medium">Import into class</label>
                   <select
                     className={fieldCls}
                     value={targetClassId}
-                    onChange={(e) => setTargetClassId(e.target.value)}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setTargetClassId(nextId);
+                      setSelectedBookIds([]);
+                      setAllowOtherClass(false);
+                      if (String(nextId) !== String(selectedClass || "")) {
+                        setTargetSubjectId("");
+                      }
+                      const nextCls = (classes || []).find(
+                        (c) => String(c._id || c.classId) === String(nextId),
+                      );
+                      const nextGrade = gradeNumberOf(
+                        nextCls?.name || nextCls?.className,
+                      );
+                      if (board) {
+                        setClassName(catalogClassForGrade(board, nextGrade));
+                      }
+                    }}
                   >
                     <option value="">Select class…</option>
                     {sortClassesByName(classes).map((c) => (

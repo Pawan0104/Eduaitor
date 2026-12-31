@@ -525,7 +525,36 @@ const parsePaperAIQuestions = (aiResponse) => {
 
 export const generateAIQuestions = async (req, res) => {
   try {
-    const { className, subjectName, chapters, questionTypes, difficulty, count } = req.body;
+    let { className, subjectName } = req.body;
+    const { chapters, questionTypes, difficulty, count } = req.body;
+
+    const toName = (v) => {
+      if (v && typeof v === "object") {
+        return String(v.name || v.className || v.subjectName || "").trim();
+      }
+      return v != null ? String(v).trim() : "";
+    };
+    className = toName(className);
+    subjectName = toName(subjectName);
+
+    if (!className || !subjectName) {
+      const isObjId = (v) => /^[0-9a-fA-F]{24}$/.test(String(v || ""));
+      const classId = req.body.classId?._id || req.body.classId;
+      const subjectId = req.body.subjectId?._id || req.body.subjectId;
+      const schoolId = req.user?.school_id || req.user?.schoolId;
+
+      const [cls, sub] = await Promise.all([
+        !className && isObjId(classId)
+          ? Class.findOne({ _id: classId, schoolId }).select("name").lean().catch(() => null)
+          : Promise.resolve(null),
+        !subjectName && isObjId(subjectId)
+          ? Subject.findOne({ _id: subjectId, schoolId }).select("name").lean().catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (!className && cls?.name) className = String(cls.name).trim();
+      if (!subjectName && sub?.name) subjectName = String(sub.name).trim();
+    }
+
     if (!className || !subjectName) {
       return res.status(400).json({ success: false, message: "className and subjectName required" });
     }

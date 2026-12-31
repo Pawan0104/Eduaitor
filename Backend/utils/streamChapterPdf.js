@@ -1,22 +1,33 @@
+import cloudinary, { applyCloudinaryConfig } from "../middlewares/cloudinary.js";
+
 /**
- * Stream a chapter PDF for in-app viewing.
- * - Uploaded Cloudinary URLs: redirect (or stream)
- * - NCERT URLs: server-side fetch + pipe (avoids X-Frame-Options / CORS)
- * Only allows https hosts we trust.
+ * Stream a PDF for in-app viewing (backend proxy, never redirects to Cloudinary PDF URL).
+ * - Cloudinary `image/upload` PDFs return HTTP 401 on direct URLs because the account
+ *   restricts public PDF delivery. Cloudinary's signed `private_download_url` bypasses
+ *   this restriction and returns the real PDF bytes (200 OK).
+ * - `raw/upload` and NCERT URLs are fetched directly server-side.
+ * - Always serves with Content-Type: application/pdf and Content-Disposition: inline.
  */
 
 const ALLOWED_HOSTS = new Set([
   "ncert.nic.in",
   "www.ncert.nic.in",
   "res.cloudinary.com",
+  "api.cloudinary.com",
 ]);
 
 export const isAllowedPdfUrl = (raw) => {
   try {
     const u = new URL(String(raw));
-    if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+    if (u.protocol === "http:") {
+      // Only allow plain HTTP for local loopback (tests / local dev)
+      if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(u.hostname)) {
+        return false;
+      }
+      return true;
+    }
+    if (u.protocol !== "https:") return false;
     if (ALLOWED_HOSTS.has(u.hostname)) return true;
-    // Cloudinary sometimes uses subdomains
     if (u.hostname.endsWith(".cloudinary.com")) return true;
     return false;
   } catch {
@@ -31,12 +42,70 @@ export const resolveChapterPdfUrl = (chapter) => {
   return "";
 };
 
+const parseCloudinaryPdf = (pdfUrl) => {
+  try {
+    const u = new URL(String(pdfUrl));
+    if (!/(^|\.)cloudinary\.com$/.test(u.hostname)) return null;
+    const m = u.pathname.match(/^\/([^/]+)\/(image|raw|video)\/upload\/(?:v\d+\/)?(.+)$/);
+    if (!m) return null;
+    const [, cloudName, resourceType, rest] = m;
+    const extMatch = rest.match(/\.([a-zA-Z0-9]+)$/);
+    const format = extMatch ? extMatch[1].toLowerCase() : "pdf";
+    const publicIdWithExt = rest;
+    const publicIdNoExt = extMatch
+      ? rest.slice(0, rest.length - extMatch[0].length)
+      : rest;
+    return { cloudName, resourceType, publicIdWithExt, publicIdNoExt, format };
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Resolve a fetchable URL that actually returns PDF bytes (not Cloudinary's 401 page).
+ */
+export const resolveDeliverablePdfUrl = (pdfUrl, publicId) => {
+  const parsed = parseCloudinaryPdf(pdfUrl);
+  if (!parsed) return pdfUrl;
+
+  // Raw uploads are publicly deliverable and work directly.
+  if (parsed.resourceType === "raw" || parsed.resourceType === "video") {
+    return pdfUrl;
+  }
+
+  // image/upload PDFs are blocked with 401 on public delivery URLs.
+  // private_download_url uses the admin API with a valid signature to fetch the bytes.
+  applyCloudinaryConfig();
+  const pid = publicId || parsed.publicIdNoExt;
+  if (!pid) return pdfUrl;
+  try {
+    return cloudinary.utils.private_download_url(pid, parsed.format || "pdf", {
+      resource_type: parsed.resourceType || "image",
+      type: "upload",
+      attachment: false,
+    });
+  } catch {
+    return pdfUrl;
+  }
+};
+
+const safePdfFileName = (name, fallback = "document.pdf") => {
+  const base = String(name || fallback)
+    .split(/[\\/]/).pop()
+    .replace(/[^a-zA-Z0-9._ -]/g, "_")
+    .trim();
+  const withExt = base.toLowerCase().endsWith(".pdf") ? base : `${base || "document"}.pdf`;
+  return withExt || fallback;
+};
+
 /**
  * @param {import('express').Response} res
  * @param {string} pdfUrl
+ * @param {{ publicId?: string, fileName?: string, download?: boolean }} [opts]
  */
-export const streamPdfFromUrl = async (res, pdfUrl) => {
-  if (!pdfUrl || !isAllowedPdfUrl(pdfUrl)) {
+export const streamPdfFromUrl = async (res, pdfUrl, opts = {}) => {
+  const fetchUrl = resolveDeliverablePdfUrl(pdfUrl, opts.publicId);
+  if (!fetchUrl || !isAllowedPdfUrl(fetchUrl)) {
     res.status(400).json({
       success: false,
       message: "PDF URL is missing or not allowed",
@@ -44,32 +113,55 @@ export const streamPdfFromUrl = async (res, pdfUrl) => {
     return;
   }
 
-  const upstream = await fetch(pdfUrl, {
+  const upstream = await fetch(fetchUrl, {
     headers: {
-      "User-Agent":
-        "EduaitorSyllabusViewer/1.0 (educational; +https://eduaitor.local)",
+      "User-Agent": "EduaitorSyllabusViewer/1.0",
       Accept: "application/pdf,*/*",
     },
     redirect: "follow",
+    signal: AbortSignal.timeout(90000),
   });
 
-  if (!upstream.ok) {
-    res.status(upstream.status === 404 ? 404 : 502).json({
+  const contentLength = Number(upstream.headers.get("content-length") || 0);
+  const MAX_BYTES = 60 * 1024 * 1024;
+  if (contentLength && contentLength > MAX_BYTES) {
+    res.status(413).json({
       success: false,
-      message: `Could not fetch PDF (${upstream.status})`,
+      message: "PDF is too large to stream (max 60MB)",
     });
     return;
   }
 
-  const contentType =
-    upstream.headers.get("content-type") || "application/pdf";
-  res.setHeader("Content-Type", contentType);
-  res.setHeader("Content-Disposition", "inline; filename=\"chapter.pdf\"");
-  res.setHeader("Cache-Control", "private, max-age=3600");
-  // Allow frontend on another origin to use the blob after fetch
-  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (!upstream.ok) {
+    res.status(upstream.status === 404 ? 404 : 502).json({
+      success: false,
+      message: `Could not fetch PDF from storage (${upstream.status})`,
+    });
+    return;
+  }
 
   const buf = Buffer.from(await upstream.arrayBuffer());
+  const isPdfBytes = buf.length > 4 && buf.subarray(0, 4).toString("latin1") === "%PDF";
+  if (buf.length > MAX_BYTES) {
+    res.status(413).json({
+      success: false,
+      message: "PDF is too large to stream (max 60MB)",
+    });
+    return;
+  }
+  if (!isPdfBytes) {
+    res.status(502).json({
+      success: false,
+      message: "Stored file could not be read as a PDF",
+    });
+    return;
+  }
+
+  const disposition = opts.download ? "attachment" : "inline";
+  const fileName = safePdfFileName(opts.fileName);
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `${disposition}; filename="${fileName}"`);
+  res.setHeader("Cache-Control", "private, max-age=3600");
   res.setHeader("Content-Length", buf.length);
   res.status(200).end(buf);
 };

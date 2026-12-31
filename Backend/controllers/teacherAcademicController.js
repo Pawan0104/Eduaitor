@@ -1,19 +1,33 @@
+import mongoose from "mongoose";
 import Teacher from "../models/teacher.js";
 import Class from "../models/class.js";
 import Chapter from "../models/chapter.js";
 import Topic from "../models/topic.js";
+import Subject from "../models/subject.js";
+
+const isValidObjectId = (value) =>
+  mongoose.Types.ObjectId.isValid(String(value || ""));
+
+const isSchoolStaffRole = (role) =>
+  role === "school_admin" || role === "staff_admin" || role === "super_admin";
 
 /* ================= GET TEACHER CLASSES ================= */
 
 export const getTeacherClasses = async (req, res) => {
   try {
     const teacherId = req.user?.teacher_id;
+    const schoolId = req.user?.school_id;
 
     if (!teacherId) {
       return res.status(400).json({ message: "teacherId is required" });
     }
+    if (schoolId && !isValidObjectId(teacherId)) {
+      return res.status(400).json({ message: "Invalid teacherId" });
+    }
 
-    const teacher = await Teacher.findById(teacherId);
+    const teacher = await Teacher.findOne(
+      schoolId ? { _id: teacherId, schoolId } : { _id: teacherId },
+    );
 
     if (!teacher) {
       return res.status(404).json({ message: "Teacher not found" });
@@ -53,16 +67,23 @@ export const getTeacherClasses = async (req, res) => {
 export const getSubjectsByClass = async (req, res) => {
   try {
     const teacherId = req.user?.teacher_id;
+    const schoolId = req.user?.school_id;
     const { classId } = req.query;
 
     if (!classId) {
       return res.status(400).json({ message: "classId is required" });
     }
+    if (!isValidObjectId(classId)) {
+      return res.status(400).json({ message: "Invalid classId" });
+    }
+    if (!schoolId) {
+      return res.status(403).json({ message: "School not identified" });
+    }
 
-    // Populate subjects inside each detail entry
-    const cls = await Class.findById(classId).populate(
+    // Populate subjects inside each detail entry (strictly within caller's school)
+    const cls = await Class.findOne({ _id: classId, schoolId }).populate(
       "details.subjectTeachers.subjectId",
-      "name status",
+      "name status schoolId",
     );
 
     if (!cls) {
@@ -79,9 +100,16 @@ export const getSubjectsByClass = async (req, res) => {
 
         const s = st.subjectId;
 
-        if (s && s._id) {
+        if (
+          s &&
+          s._id &&
+          (!s.schoolId || String(s.schoolId) === String(schoolId)) &&
+          s.status !== "Inactive"
+        ) {
           subjectMap.set(s._id.toString(), {
-            ...s.toObject(),
+            _id: s._id,
+            name: s.name,
+            status: s.status,
           });
         }
       });
@@ -101,7 +129,7 @@ export const getSubjectsByClass = async (req, res) => {
 export const getChaptersBySubject = async (req, res) => {
   try {
     const schoolId = req.user?.school_id;
-    const { classId, subjectId } = req.query;
+    const { classId, subjectId, termId } = req.query;
     const teacherId = req.user?.teacher_id;
 
     if (!classId || !subjectId || !schoolId) {
@@ -109,33 +137,79 @@ export const getChaptersBySubject = async (req, res) => {
         message: "classId, subjectId, schoolId are required",
       });
     }
-
-    const teacher = await Teacher.findById(teacherId);
-    if (!teacher) {
-      return res.status(403).json({
-        message: "Teacher profile not found",
+    if (!isValidObjectId(classId) || !isValidObjectId(subjectId)) {
+      return res.status(400).json({
+        message: "Invalid classId or subjectId",
       });
     }
-
-    const assigned = Array.isArray(teacher.assignedClasses)
-      ? teacher.assignedClasses
-      : [];
-    const isAllowed = assigned.some((c) => c.toString() === classId);
-
-    if (!isAllowed) {
-      return res.status(403).json({
-        message: "Unauthorized class access",
-      });
+    if (termId && !isValidObjectId(termId)) {
+      return res.status(400).json({ message: "Invalid termId" });
     }
 
-    const chapters = await Chapter.find({
+    // Both class and subject must belong to the caller's school
+    const cls = await Class.findOne({ _id: classId, schoolId }).lean();
+    if (!cls) {
+      return res.status(404).json({ message: "Class not found" });
+    }
+    const subjectExists = await Subject.exists({ _id: subjectId, schoolId });
+    if (!subjectExists) {
+      return res.status(404).json({ message: "Subject not found" });
+    }
+
+    if (!isSchoolStaffRole(req.user?.role)) {
+      if (!teacherId) {
+        return res.status(403).json({ message: "Teacher profile not found" });
+      }
+      const teacher = await Teacher.findOne({ _id: teacherId, schoolId }).lean();
+      if (!teacher) {
+        return res.status(403).json({
+          message: "Teacher profile not found",
+        });
+      }
+
+      const assigned = Array.isArray(teacher.assignedClasses)
+        ? teacher.assignedClasses
+        : [];
+      const teachesSubjectInClass = (cls.details || []).some((d) =>
+        (d.subjectTeachers || []).some(
+          (st) =>
+            String(st.subjectId) === String(subjectId) &&
+            st.teacherId &&
+            String(st.teacherId) === String(teacherId),
+        ),
+      );
+      const isAllowed =
+        assigned.some((c) => String(c) === String(classId)) ||
+        teachesSubjectInClass;
+
+      if (!isAllowed) {
+        return res.status(403).json({
+          message: "Unauthorized class access",
+        });
+      }
+    }
+
+    const filter = {
       classId,
       subjectId,
       schoolId,
       status: "active",
-    }).sort({ order: 1 });
+    };
+    if (termId) filter.termId = termId;
 
-    res.json({ success: true, data: chapters });
+    const chapters = await Chapter.find(filter)
+      .sort({ order: 1, createdAt: 1, _id: 1 })
+      .lean();
+
+    // Extra safety: never leak another class or subject's chapters
+    const scoped = chapters.filter(
+      (ch) =>
+        String(ch.classId) === String(classId) &&
+        String(ch.subjectId) === String(subjectId) &&
+        String(ch.schoolId) === String(schoolId),
+    );
+
+    res.json({ success: true, data: scoped });
   } catch (err) {
     console.error("getChapters:", err);
     res.status(500).json({ success: false, message: err.message });
@@ -153,6 +227,14 @@ export const getTopicsByChapter = async (req, res) => {
       return res.status(400).json({
         message: "chapterId and schoolId are required",
       });
+    }
+    if (!isValidObjectId(chapterId)) {
+      return res.status(400).json({ message: "Invalid chapterId" });
+    }
+
+    const chapterExists = await Chapter.exists({ _id: chapterId, schoolId });
+    if (!chapterExists) {
+      return res.status(404).json({ message: "Chapter not found" });
     }
 
     const topics = await Topic.find({

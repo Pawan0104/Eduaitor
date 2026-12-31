@@ -20,6 +20,7 @@ export default function ChapterPdfViewer({
   chapter,
   topics = [],
   source = "catalog",
+  pdfBaseUrl = "",
   className = "",
 }) {
   const directUrl = useMemo(
@@ -57,9 +58,11 @@ export default function ChapterPdfViewer({
       // Prefer authenticated stream so NCERT PDFs render in-app
       if (chapterId) {
         setLoading(true);
+        setBlobUrl("");
         try {
-          const path =
-            source === "school"
+          const path = pdfBaseUrl
+            ? `${pdfBaseUrl}/${chapterId}/pdf-view`
+            : source === "school"
               ? `${API}/syllabus/chapters/${chapterId}/pdf-view`
               : `${API}/syllabus-catalog/chapters/${chapterId}/pdf-view`;
           const res = await axios.get(path, {
@@ -116,7 +119,7 @@ export default function ChapterPdfViewer({
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [chapterId, directUrl, source]);
+  }, [chapterId, directUrl, source, pdfBaseUrl]);
 
   const viewerSrc = useMemo(() => {
     if (!blobUrl) return "";
@@ -124,9 +127,12 @@ export default function ChapterPdfViewer({
     return `${base}#page=${page}`;
   }, [blobUrl, page]);
 
-  const openExternal = (url) => {
-    if (!url) return;
-    const base = url.split("#")[0];
+  const openExternal = () => {
+    // Prefer the already-fetched blob URL (works even when Cloudinary's direct
+    // image/upload PDF URL is restricted with 401).
+    const target = blobUrl || viewerSrc || directUrl;
+    if (!target) return;
+    const base = target.split("#")[0];
     window.open(`${base}#page=${page}`, "_blank", "noopener,noreferrer");
   };
 
@@ -193,7 +199,7 @@ export default function ChapterPdfViewer({
           </button>
           <button
             type="button"
-            onClick={() => openExternal(directUrl || viewerSrc)}
+            onClick={openExternal}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-emerald-300 text-emerald-900 bg-white"
           >
             <FaExternalLinkAlt size={10} /> Open
@@ -245,9 +251,9 @@ export default function ChapterPdfViewer({
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-6 text-center space-y-3">
           <p className="text-sm text-slate-700">{error}</p>
           <div className="flex flex-wrap justify-center gap-2">
-            {directUrl ? (
+            {blobUrl ? (
               <a
-                href={`${directUrl.split("#")[0]}#page=${page}`}
+                href={`${blobUrl.split("#")[0]}#page=${page}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-700 text-white"

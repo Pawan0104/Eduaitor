@@ -124,7 +124,6 @@ export default function TeacherMenu() {
       ],
     },
     { name: "My Classes", icon: <HiAcademicCap />, path: "/teacher/class", module: "classes" },
-    { name: "Syllabus", icon: <FaBook />, path: "/teacher/syllabus", module: "syllabus" },
     {
       name: "Assignment",
       icon: <GiSchoolBag />,
@@ -147,7 +146,6 @@ export default function TeacherMenu() {
     },
     { name: "Timetable", icon: <FaClock />, path: "/teacher/timetable", module: "timetable" },
     { name: "Diary", icon: <FaBookOpen />, path: "/teacher/diary", module: "diary" },
-    { name: "Pages taught", icon: <FaBookOpen />, path: "/teacher/page-progress", module: "assignments" },
     { name: "Group", icon: <FaUsers />, path: "/teacher/group", module: "groups" },
     { name: "Notices", icon: <FaBell />, path: "/teacher/notice", module: "notices" },
     { name: "Events", icon: <FaCalendar />, path: "/teacher/event", module: "events" },

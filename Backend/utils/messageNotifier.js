@@ -267,6 +267,8 @@ export const notifyGroupStudentsOfMessage = async ({
     title: `New message in ${group.name || "Group"}`,
     message: `${senderName ? `${senderName}: ` : ""}${preview || "New message."}`,
     systemKey,
-    link: "/parent/groups",
+    // Role-neutral frontend normalizer rewrites the /parent/group prefix to the
+    // recipient's own base (/teacher/group, /student/group, etc.).
+    link: `/parent/group?open=${String(group._id)}`,
   });
 };

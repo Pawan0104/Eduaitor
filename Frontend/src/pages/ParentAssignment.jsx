@@ -157,9 +157,13 @@ export default function ParentAssignment() {
                     </p>
                   </div>
                   <span
-                    className={`shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold capitalize ${STATUS_COLOR[tag]}`}
+                    className={`shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold ${STATUS_COLOR[tag]}`}
                   >
-                    {tag}
+                    {submitted
+                      ? a.mySubmission.status === "graded"
+                        ? "Graded"
+                        : "Submitted · Pending review"
+                      : tag}
                   </span>
                 </div>
 
@@ -481,7 +485,9 @@ function ReportView({ report, onBack }) {
           {a.answers.map((ans, idx) => {
             const isMCQ = ans.questionType === "mcq";
             const isCorrect = ans.isCorrect;
-            const isPending = !isMCQ;
+            const isPending =
+              !isMCQ &&
+              (ans.isCorrect === null || ans.isCorrect === undefined);
 
             return (
               <div
@@ -525,7 +531,11 @@ function ReportView({ report, onBack }) {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {isMCQ ? (
+                    {isPending ? (
+                      <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-100 text-amber-700">
+                        Pending review
+                      </span>
+                    ) : (
                       <span
                         className={`text-xs font-bold px-2.5 py-1 rounded-full
                           ${
@@ -536,22 +546,18 @@ function ReportView({ report, onBack }) {
                       >
                         {isCorrect ? "✓ Correct" : "✗ Incorrect"}
                       </span>
-                    ) : (
-                      <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-100 text-amber-700">
-                        Pending review
-                      </span>
                     )}
                     <span className="text-xs font-semibold text-[rgb(var(--text))]">
-                      {isMCQ ? (
+                      {isPending ? (
+                        <span className="text-[rgb(var(--text))]">?</span>
+                      ) : (
                         <span
                           className={
                             isCorrect ? "text-green-600" : "text-red-500"
                           }
                         >
-                          {ans.marksAwarded}
+                          {ans.marksAwarded ?? 0}
                         </span>
-                      ) : (
-                        <span className="text-[rgb(var(--text))]">?</span>
                       )}
                       <span className="text-[rgb(var(--text))]">
                         {" "}
@@ -653,10 +659,19 @@ function ReportView({ report, onBack }) {
                           </span>
                         )}
                       </div>
-                      <div className="mt-3 flex items-center gap-2 text-xs text-amber-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
-                        <span>⏳</span>
-                        Your teacher will review and award marks for this answer
-                      </div>
+                      {isPending ? (
+                        <div className="mt-3 flex items-center gap-2 text-xs text-amber-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
+                          <span>⏳</span>
+                          Your teacher will review and award marks for this answer
+                        </div>
+                      ) : (
+                        <div
+                          className={`mt-3 flex items-center gap-2 text-xs border rounded-lg px-3 py-2
+                            ${isCorrect ? "text-green-700 bg-green-50 border-green-100" : "text-red-600 bg-red-50 border-red-100"}`}
+                        >
+                          Graded by teacher: {isCorrect ? "Correct" : "Incorrect"} · {ans.marksAwarded ?? 0}/{ans.maxMarks} marks
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

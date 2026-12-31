@@ -24,7 +24,19 @@ export const getNotificationLink = (notif, user) => {
             : null;
   if (!base) return null;
 
-  let link = notif.link;
+  let link = notif.link ? String(notif.link) : null;
+  if (link) {
+    // Normalize group URLs across roles and old plural paths:
+    // /parent/groups, /student/groups/<id>, /groups, /parent/group -> <base>/group
+    const m = link.match(/^\/(?:school|teacher|staff|parent|student)\/groups?(?:\/([^?]+))?(.*)$/);
+    if (m) {
+      const gid = m[1] ? decodeURIComponent(m[1]) : null;
+      const qs = m[2] || "";
+      link = gid && !qs.includes("open=") ? `${base}/group?open=${encodeURIComponent(gid)}` : `${base}/group${qs}`;
+    } else if (link === "/groups" || link.startsWith("/groups?") || link.startsWith("/groups/")) {
+      link = `${base}/group${link.replace(/^\/groups/, "")}`;
+    }
+  }
   if (link && isParent && String(link).startsWith("/student/")) {
     link = link.replace(/^\/student\//, "/parent/");
   }
@@ -35,6 +47,11 @@ export const getNotificationLink = (notif, user) => {
 
   const title = String(notif.title || "").toLowerCase();
   const type = String(notif.notificationType || "").toLowerCase();
+
+  // Group message notifications (including older ones saved without a link)
+  if (type === "group" || /^new message in\b/.test(title) || title.includes("group message")) {
+    return `${base}/group`;
+  }
 
   if (title.includes("leave")) {
     if (user?.role === "school_admin" || user?.role === "staff_admin") {
