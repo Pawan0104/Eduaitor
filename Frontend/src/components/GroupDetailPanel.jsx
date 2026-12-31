@@ -161,19 +161,59 @@ function AttendanceOverview({ studentId }) {
   const monthOptions = Array.from({ length: 12 }, (_, i) => {
     const m = ((3 + i) % 12) + 1;
     const y = m >= 4 ? startYear : startYear + 1;
-    return { month: m, year: y, label: new Date(y, m - 1, 1).toLocaleString("en-IN", { month: "long", year: "numeric" }) };
+    return { month: m, year: y, label: new Date(y, m - 1, 1).toLocaleString("en-IN", { month: "short" }) };
   });
-  const [selectedIdx, setSelectedIdx] = useState(monthOptions.findIndex((o) => o.month === now.getMonth() + 1 && o.year === now.getFullYear()) || 0);
-  const [data, setData] = useState(null);
+
+  const [view, setView] = useState("year"); // "year" | "month"
+  const [selectedIdx, setSelectedIdx] = useState(monthOptions.findIndex((o) => o.month === now.getMonth() + 1 && o.year === now.getFullYear()));
+  const [yearData, setYearData] = useState(null);
+  const [monthData, setMonthData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const sel = monthOptions[selectedIdx] || monthOptions[0];
+  const sel = monthOptions[selectedIdx >= 0 ? selectedIdx : 0];
 
+  // Fetch all 12 months for the year view
   useEffect(() => {
     if (!studentId) {
       setLoading(false);
       return;
     }
+    let cancelled = false;
+    setLoading(true);
+    (async () => {
+      const results = [];
+      for (let i = 0; i < 12; i++) {
+        const o = monthOptions[i];
+        try {
+          const { data } = await api.get("/class-attendance/parent/report", {
+            params: { studentId, month: o.month, year: o.year },
+          });
+          if (data.success) {
+            const s = data.summary || {};
+            const td = s.total ?? 0;
+            const pd = (s.present ?? 0) + (s.late ?? 0);
+            results.push({ ...o, present: s.present ?? 0, absent: s.absent ?? 0, late: s.late ?? 0, total: td, percentage: td ? Math.round((pd / td) * 100) : 0 });
+          } else {
+            results.push({ ...o, present: 0, absent: 0, late: 0, total: 0, percentage: 0 });
+          }
+        } catch {
+          results.push({ ...o, present: 0, absent: 0, late: 0, total: 0, percentage: 0 });
+        }
+      }
+      if (!cancelled) {
+        setYearData(results);
+        setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentId, startYear]);
+
+  // Fetch selected month detail when entering month view
+  useEffect(() => {
+    if (view !== "month" || !studentId) return;
     let cancelled = false;
     setLoading(true);
     api
@@ -182,11 +222,11 @@ function AttendanceOverview({ studentId }) {
       })
       .then(({ data }) => {
         if (cancelled) return;
-        if (data.success) setData(data);
-        else setData(null);
+        if (data.success) setMonthData(data);
+        else setMonthData(null);
       })
       .catch(() => {
-        if (!cancelled) setData(null);
+        if (!cancelled) setMonthData(null);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -194,23 +234,63 @@ function AttendanceOverview({ studentId }) {
     return () => {
       cancelled = true;
     };
-  }, [studentId, sel.month, sel.year]);
+  }, [view, studentId, sel.month, sel.year]);
 
   if (!studentId) return null;
+
+  // ── Year view ──────────────────────────────────────────────────────────────
+  if (view === "year") {
+    if (loading && !yearData) return <p className="text-sm text-gray-500">Loading attendance…</p>;
+    const months = yearData || [];
+    const totalPresent = months.reduce((s, m) => s + (m.present ?? 0) + (m.late ?? 0), 0);
+    const totalDays = months.reduce((s, m) => s + (m.total ?? 0), 0);
+    const overall = totalDays ? Math.round((totalPresent / totalDays) * 100) : 0;
+    return (
+      <div className="rounded-xl border border-gray-200 p-4 space-y-3">
+        <p className="text-xs font-bold uppercase text-gray-500">
+          Attendance overview — academic year {startYear}–{startYear + 1}
+        </p>
+        <p className="text-sm font-semibold">
+          Overall: {overall}% ({totalPresent}/{totalDays} days)
+        </p>
+        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
+          {months.map((m, i) => (
+            <button
+              key={i}
+              onClick={() => {
+                setSelectedIdx(i);
+                setView("month");
+              }}
+              className="rounded-lg border border-gray-200 p-2 text-center hover:bg-indigo-50 transition"
+            >
+              <p className="text-[11px] font-bold text-gray-700">{m.label}</p>
+              <p className="text-lg font-bold text-emerald-600">{m.percentage}%</p>
+              <p className="text-[9px] text-gray-500">
+                P{m.present} A{m.absent} L{m.late}
+              </p>
+            </button>
+          ))}
+        </div>
+        <p className="text-[10px] text-gray-400">
+          Click a month to view date-wise attendance.
+        </p>
+      </div>
+    );
+  }
+
+  // ── Month view ─────────────────────────────────────────────────────────────
   if (loading) return <p className="text-sm text-gray-500">Loading attendance…</p>;
 
-  const s = data?.summary || {};
-  const records = Array.isArray(data?.records) ? data.records : [];
+  const s = monthData?.summary || {};
+  const records = Array.isArray(monthData?.records) ? monthData.records : [];
   const byDate = new Map();
   for (const r of records) {
     const d = r.date ? new Date(r.date) : null;
     if (d) byDate.set(d.getDate(), r.status);
   }
-
-  // Build calendar grid for selected month
   const firstDay = new Date(sel.year, sel.month - 1, 1);
   const daysInMonth = new Date(sel.year, sel.month, 0).getDate();
-  const startWeekday = firstDay.getDay(); // 0=Sun
+  const startWeekday = firstDay.getDay();
   const cells = [];
   for (let i = 0; i < startWeekday; i++) cells.push(null);
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
@@ -221,7 +301,6 @@ function AttendanceOverview({ studentId }) {
     if (st === "Late") return "bg-amber-500 text-white";
     return "bg-gray-100 text-gray-400";
   };
-
   const totalDays = s.total ?? 0;
   const presentDays = (s.present ?? 0) + (s.late ?? 0);
   const overall = totalDays ? Math.round((presentDays / totalDays) * 100) : 0;
@@ -229,20 +308,15 @@ function AttendanceOverview({ studentId }) {
   return (
     <div className="rounded-xl border border-gray-200 p-4 space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <p className="text-xs font-bold uppercase text-gray-500">
-          Attendance overview
-        </p>
-        <select
-          value={selectedIdx}
-          onChange={(e) => setSelectedIdx(Number(e.target.value))}
-          className="text-xs px-2 py-1 rounded-lg border border-gray-200 bg-white"
+        <button
+          onClick={() => setView("year")}
+          className="text-xs px-2.5 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50"
         >
-          {monthOptions.map((o, i) => (
-            <option key={i} value={i}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+          ← Back to year
+        </button>
+        <p className="text-xs font-bold uppercase text-gray-500">
+          {sel.label} {sel.year}
+        </p>
       </div>
 
       <div className="grid grid-cols-4 gap-2 text-center">
