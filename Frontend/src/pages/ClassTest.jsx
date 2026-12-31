@@ -106,33 +106,50 @@ export default function ClassTest() {
   };
 
   const loadDropdowns = async () => {
-    // Teachers never use the teacher picker on this page, and /teachers requires
-    // the separate "All Teachers" permission (403 for most teachers). Skip it for
-    // teacher logins and settle each request independently so one failed call
-    // never discards classes/subjects.
-    const [clsRes, subRes, teaRes] = await Promise.allSettled([
+    // /subjects/all requires the "classes.subjects" submodule which many
+    // teachers don't have; derive subjects from the (teacher-scoped) class list
+    // instead so the page works for every role without 403s.
+    const [clsRes, teaRes] = await Promise.allSettled([
       axios.get(`${API}/classes/flat`, { withCredentials: true }),
-      axios.get(`${API}/subjects/all`, { withCredentials: true }),
       isTeacher
         ? Promise.resolve({ data: { data: [] } })
         : axios.get(`${API}/teachers`, { withCredentials: true }),
     ]);
 
     if (clsRes.status === "fulfilled") {
-      setClasses(sortClassesByName(clsRes.value.data.classes || []));
+      const clsList = sortClassesByName(clsRes.value.data.classes || []);
+      setClasses(clsList);
+      // Derive unique subjects from classes' subjectTeachers (works for all roles)
+      const seen = new Set();
+      const derived = [];
+      for (const c of clsList) {
+        for (const d of c.details || []) {
+          for (const st of d.subjectTeachers || []) {
+            const s = st.subjectId;
+            if (!s) continue;
+            const id = s._id || s;
+            if (seen.has(String(id))) continue;
+            seen.add(String(id));
+            derived.push({
+              _id: id,
+              name: s.name || "Subject",
+              classes: clsList
+                .filter((cc) =>
+                  (cc.details || []).some((dd) =>
+                    (dd.subjectTeachers || []).some(
+                      (sst) => String(sst.subjectId?._id || sst.subjectId) === String(id),
+                    ),
+                  ),
+                )
+                .map((cc) => cc._id),
+            });
+          }
+        }
+      }
+      setSubjects(derived);
     } else {
       toast.error(
-        clsRes.reason?.response?.data?.message ||
-          "Error loading class data",
-      );
-    }
-
-    if (subRes.status === "fulfilled") {
-      setSubjects(subRes.value.data.subjects || []);
-    } else {
-      toast.error(
-        subRes.reason?.response?.data?.message ||
-          "Error loading subject data",
+        clsRes.reason?.response?.data?.message || "Error loading class data",
       );
     }
 
