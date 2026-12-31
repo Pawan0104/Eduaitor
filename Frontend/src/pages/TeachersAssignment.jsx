@@ -412,14 +412,6 @@ export default function TeachersAssignment() {
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">Teachers pulled live from Staff Panel ({teacherOptions.length} Active Teaching Staff).</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={saveAssignments}
-                    disabled={!activeDetail || saving}
-                    className="px-4 py-2 rounded-lg bg-[#4834b8] hover:bg-[#3a289c] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {saving ? "Saving…" : "Save Assignments"}
-                  </button>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
