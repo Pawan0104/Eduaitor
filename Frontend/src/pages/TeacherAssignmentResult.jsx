@@ -278,7 +278,8 @@ function SubmissionsView({ selected, onBack, onSelectStudent }) {
                 return (
                   <div
                     key={sub._id}
-                    className="grid grid-cols-12 items-center px-5 py-3.5  transition"
+                    onClick={() => onSelectStudent(s?._id)}
+                    className="grid grid-cols-12 items-center px-5 py-3.5 transition cursor-pointer hover:bg-gray-50"
                   >
                     <div className="col-span-4 flex items-center gap-3">
                       <span className="w-7 h-7 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center justify-center shrink-0">
@@ -324,10 +325,13 @@ function SubmissionsView({ selected, onBack, onSelectStudent }) {
                     </div>
                     <div className="col-span-1 text-center">
                       <button
-                        onClick={() => onSelectStudent(s?._id)}
-                        className="text-xs text-[rgb(var(--primary))] hover:text-[rgb(var(--primary-dark))] font-semibold hover:underline cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectStudent(s?._id);
+                        }}
+                        className="text-xs text-white bg-[rgb(var(--primary))] hover:opacity-90 font-semibold px-3 py-1.5 rounded-lg cursor-pointer"
                       >
-                        View
+                        Grade
                       </button>
                     </div>
                   </div>
