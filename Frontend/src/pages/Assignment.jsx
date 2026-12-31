@@ -46,8 +46,8 @@ const filterChaptersFor = (list, classId, subjectId) =>
     if (!ch || ch.status === "inactive") return false;
     const chSub = ch.subjectId?._id || ch.subjectId;
     const chCls = ch.classId?._id || ch.classId;
-    if (subjectId && chSub && String(chSub) !== String(subjectId)) return false;
-    if (classId && chCls && String(chCls) !== String(classId)) return false;
+    if (subjectId && String(chSub || "") !== String(subjectId)) return false;
+    if (classId && String(chCls || "") !== String(classId)) return false;
     return true;
   });
 
