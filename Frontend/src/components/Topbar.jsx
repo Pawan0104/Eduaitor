@@ -134,11 +134,8 @@ const Topbar = ({ menuPath = "/", onMenuClick }) => {
       handleMarkAsRead(notif._id);
     }
     setOpenNotif(false);
-    const target = getNotificationLink(notif, user);
-    if (target) {
-      navigate(target);
-      return;
-    }
+    // Always open the notification detail page instead of jumping to the
+    // originating screen, so users can review the notification in context.
     navigate(`${basePath}/notification`, { state: { selectedId: notif._id } });
   };
 
