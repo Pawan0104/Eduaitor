@@ -1001,6 +1001,19 @@ export default function ParentFee({ studentId, token }) {
     installments = [];
   }
 
+  // Guard against data mismatch: if the fee-structure rows all show 0 (or are
+  // empty) while a due amount exists in the summary, surface a single total-due
+  // row so the top list never disagrees with the summary below.
+  const rowsAllZero =
+    !Array.isArray(feeStructure) ||
+    feeStructure.length === 0 ||
+    feeStructure.every((r) => !Number(r?.amount));
+  if (rowsAllZero && Number(remainingDue) > 0) {
+    feeStructure = [
+      { _id: "total-due", name: "Total Fees Due", amount: Number(remainingDue), isOptional: false },
+    ];
+  }
+
   const useInstallments =
     Array.isArray(installments) &&
     installments.length > 0 &&
