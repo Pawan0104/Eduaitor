@@ -425,23 +425,49 @@ export default function ExamPapers() {
 
   async function handleAI() {
     if (aiLoading) return;
-    const classId = paper.classId?._id || paper.classId || "";
-    const subjectId = paper.subjectId?._id || paper.subjectId || "";
+    const classId = String(paper.classId?._id || paper.classId || "").trim();
+    const subjectId = String(paper.subjectId?._id || paper.subjectId || "").trim();
     const toName = (v) => {
       if (v && typeof v === "object") return String(v.name || v.className || v.subjectName || "").trim();
       return v != null ? String(v).trim() : "";
     };
-    const cls = classes.find((c) => String(c._id || c.id) === String(classId));
-    const sub = subjects.find((s) => String(s._id || s.id) === String(subjectId));
+    // Ensure class/subject lists are loaded (teachers may not have /subjects/all).
+    let clsList = classes;
+    let subList = subjects;
+    if (!clsList.length || !subList.length) {
+      try {
+        const r = await axios.get(`${API}/classes/flat`, { withCredentials: true });
+        clsList = sortClassesByName(r.data.classes || []);
+        setClasses(clsList);
+        const seen = new Set();
+        const derived = [];
+        for (const c of clsList) {
+          for (const d of c.details || []) {
+            for (const st of d.subjectTeachers || []) {
+              const s = st.subjectId;
+              if (!s) continue;
+              const id = s._id || s;
+              if (seen.has(String(id))) continue;
+              seen.add(String(id));
+              derived.push({ _id: id, name: s.name || "Subject" });
+            }
+          }
+        }
+        setSubjects(derived);
+        subList = derived;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    const cls = clsList.find((c) => String(c._id || c.id) === classId);
+    const sub = subList.find((s) => String(s._id || s.id) === subjectId);
     const className = toName(paper.className) || toName(cls?.name || cls?.className);
     const subjectName = toName(paper.subjectName) || toName(sub?.name || sub?.subjectName);
     if (!classId || !subjectId) {
       return toast.error("Please select both class and subject before generating questions with AI");
     }
-    // Resolve names on the client when possible, but never block the request:
-    // the backend can look them up by id as a fallback.
-    const resolvedClassName = className || String(classId);
-    const resolvedSubjectName = subjectName || String(subjectId);
+    const resolvedClassName = className || classId;
+    const resolvedSubjectName = subjectName || subjectId;
     const types = Object.entries(aiCount).filter(([, c]) => c > 0).map(([type, count]) => ({ type, count, marksEach: paper.questionTypes.find((t) => t.type === type)?.marksEach || 1 }));
     if (!types.length) return toast.error("Select question types with counts > 0");
     setPaper((prev) => ({ ...prev, classId, subjectId, className, subjectName }));
