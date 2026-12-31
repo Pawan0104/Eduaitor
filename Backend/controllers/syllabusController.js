@@ -802,7 +802,7 @@ export const uploadSyllabusPdf = async (req, res) => {
     const uploaded = await uploadToCloudinary(
       file,
       "syllabus/pdfs",
-      "image",
+      "raw",
     );
 
     const existing = await SyllabusPdf.findOne({

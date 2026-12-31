@@ -76,7 +76,11 @@ export const resolveDeliverablePdfUrl = (pdfUrl, publicId) => {
   // image/upload PDFs are blocked with 401 on public delivery URLs.
   // private_download_url uses the admin API with a valid signature to fetch the bytes.
   applyCloudinaryConfig();
-  const pid = publicId || parsed.publicIdNoExt;
+  // Strip any trailing extension from the supplied public_id so we never
+  // double-append the format when building private_download_url.
+  const cleanPid = String(publicId || parsed.publicIdNoExt || "")
+    .replace(/\.[a-zA-Z0-9]+$/, "");
+  const pid = cleanPid || parsed.publicIdNoExt;
   if (!pid) return pdfUrl;
   try {
     return cloudinary.utils.private_download_url(pid, parsed.format || "pdf", {
@@ -113,7 +117,7 @@ export const streamPdfFromUrl = async (res, pdfUrl, opts = {}) => {
     return;
   }
 
-  const upstream = await fetch(fetchUrl, {
+  let upstream = await fetch(fetchUrl, {
     headers: {
       "User-Agent": "EduaitorSyllabusViewer/1.0",
       Accept: "application/pdf,*/*",
@@ -121,6 +125,18 @@ export const streamPdfFromUrl = async (res, pdfUrl, opts = {}) => {
     redirect: "follow",
     signal: AbortSignal.timeout(90000),
   });
+
+  // Fallback: if the signed URL didn't return PDF bytes, try the direct storage URL.
+  if (!upstream.ok && pdfUrl && pdfUrl !== fetchUrl) {
+    try {
+      const alt = await fetch(pdfUrl, {
+        headers: { "User-Agent": "EduaitorSyllabusViewer/1.0", Accept: "application/pdf,*/*" },
+        redirect: "follow",
+        signal: AbortSignal.timeout(90000),
+      });
+      if (alt.ok) upstream = alt;
+    } catch { /* ignore */ }
+  }
 
   const contentLength = Number(upstream.headers.get("content-length") || 0);
   const MAX_BYTES = 60 * 1024 * 1024;
